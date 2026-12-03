@@ -155,6 +155,23 @@ Future<void> pumpCircle(
 }
 
 void main() {
+  testWidgets('My Circle shows a decorative galaxy without replacing controls',
+      (tester) async {
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [connection('avery', 'Avery')],
+    );
+    final galaxy = find.byWidgetPredicate((widget) =>
+        widget is Image &&
+        widget.image is AssetImage &&
+        (widget.image as AssetImage).assetName ==
+            'assets/circle/galaxy_light.webp');
+    expect(galaxy, findsOneWidget);
+    expect(tester.widget<Image>(galaxy).excludeFromSemantics, isTrue);
+    expect(find.text('Connected to you'), findsOneWidget);
+    expect(find.text('View'), findsOneWidget);
+  });
+
   testWidgets(
     'rapid Next presses advance from the pending target, not the old panel',
     (tester) async {

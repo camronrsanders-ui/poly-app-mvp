@@ -28,3 +28,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/circle/galaxy_dark.webp
+    - assets/circle/galaxy_light.webp

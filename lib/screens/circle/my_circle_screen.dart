@@ -3354,9 +3354,6 @@ class _WorldDock extends StatelessWidget {
               right: 10,
             ),
             decoration: BoxDecoration(
-              color: colors.surface.withAlpha(
-                246,
-              ),
               border: Border(
                 left: BorderSide(
                   color: colors.outlineVariant.withAlpha(90),
@@ -3993,70 +3990,23 @@ class _SpatialBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(0, -.12),
-          radius: 1.12,
-          colors: [
-            colors.primaryContainer.withAlpha(115),
-            colors.surface,
-            colors.surface,
-          ],
-          stops: const [
-            0,
-            .57,
-            1,
-          ],
-        ),
-      ),
-      child: CustomPaint(
-        painter: _SpatialDustPainter(
-          primary: colors.primary,
-          secondary: colors.secondary,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Static, bounded-size artwork stays outside the orbit's animated
+    // repaint boundary and carries no person information or interactions.
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: ColoredBox(
+          color: dark ? const Color(0xff070a18) : const Color(0xfff8f8fd),
+          child: Image.asset(
+            dark
+                ? 'assets/circle/galaxy_dark.webp'
+                : 'assets/circle/galaxy_light.webp',
+            fit: BoxFit.cover,
+            excludeFromSemantics: true,
+          ),
         ),
       ),
     );
-  }
-}
-
-class _SpatialDustPainter extends CustomPainter {
-  const _SpatialDustPainter({
-    required this.primary,
-    required this.secondary,
-  });
-
-  final Color primary;
-  final Color secondary;
-
-  @override
-  void paint(
-    Canvas canvas,
-    Size size,
-  ) {
-    for (var i = 0; i < 38; i++) {
-      final x = ((i * 73) % 997) / 997 * size.width;
-
-      final y = ((i * 131 + 47) % 991) / 991 * size.height;
-
-      canvas.drawCircle(
-        Offset(x, y),
-        i % 7 == 0 ? 1.5 : .7,
-        Paint()
-          ..color = (i.isEven ? primary : secondary).withAlpha(
-            i % 7 == 0 ? 30 : 14,
-          ),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(
-    covariant _SpatialDustPainter oldDelegate,
-  ) {
-    return oldDelegate.primary != primary || oldDelegate.secondary != secondary;
   }
 }
 
