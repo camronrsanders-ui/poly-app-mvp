@@ -166,6 +166,74 @@ void main() {
   for (final reduced in [false, true]) {
     testWidgets(
       reduced
+          ? 'Reduce Motion keeps the backdrop still'
+          : 'the galaxy moves independently and shares the scene pause control',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          enableIdleOrbit: true,
+          reduceMotion: reduced,
+          loadConnections: () async => [connection('Avery', 'Avery')],
+        );
+        // With only one person the orbit itself does not rotate.
+        final orbit =
+            tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+          find.byWidgetPredicate(isSpatialOrbit),
+        );
+        final controller = orbit.controller!;
+        final people = controller.normalizedPositions;
+        final finder = find.byKey(const ValueKey('circle-galaxy-drift'));
+        Offset offset() {
+          final v = tester.widget<Transform>(finder).transform.getTranslation();
+          return Offset(v.x, v.y);
+        }
+
+        final first = offset();
+        final originalImage = tester.element(find.byWidgetPredicate((widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage)
+                .assetName
+                .endsWith('galaxy_light.webp')));
+        await tester.pump(const Duration(seconds: 5));
+        expect(controller.normalizedPositions, people);
+        expect(find.text('Avery, 30'), findsOneWidget);
+        if (reduced) {
+          expect(offset(), first);
+          expect(find.byTooltip('Pause scene motion'), findsNothing);
+          return;
+        }
+
+        expect((offset() - first).distance, greaterThan(3));
+        expect(originalImage.mounted, isTrue);
+        await tester.tap(find.byTooltip('Pause scene motion'));
+        await tester.pump();
+        final paused = offset();
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), paused);
+        await tester.tap(find.byTooltip('Resume scene motion'));
+        await tester.pump();
+        expect((offset() - paused).distance, lessThan(.001));
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), isNot(paused));
+
+        final beforeSwitch = offset();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), beforeSwitch);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect((offset() - beforeSwitch).distance, lessThan(.001));
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), isNot(beforeSwitch));
+      },
+    );
+  }
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      reduced
           ? 'system Reduce Motion blocks continuous orbit drift'
           : 'natural drift keeps the same focus and can be paused and resumed',
       (tester) async {
@@ -187,19 +255,19 @@ void main() {
         await tester.pump(const Duration(seconds: 3));
         final afterDrift = controller.normalizedPositions;
         if (reduced) {
-          expect(find.byTooltip('Pause orbit drift'), findsNothing);
+          expect(find.byTooltip('Pause scene motion'), findsNothing);
           expect(afterDrift, first);
           return;
         }
         expect(
             (afterDrift['Ana']! - first['Ana']!).distance, greaterThan(.005));
         expect(find.text('Ana, 30'), findsOneWidget);
-        await tester.tap(find.byTooltip('Pause orbit drift'));
+        await tester.tap(find.byTooltip('Pause scene motion'));
         await tester.pump();
         final paused = controller.normalizedPositions;
         await tester.pump(const Duration(seconds: 3));
         expect(controller.normalizedPositions, paused);
-        await tester.tap(find.byTooltip('Resume orbit drift'));
+        await tester.tap(find.byTooltip('Resume scene motion'));
         await tester.pump();
         expect(controller.normalizedPositions, paused);
         await tester.pump(const Duration(seconds: 3));

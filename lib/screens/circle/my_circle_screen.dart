@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -1475,10 +1476,12 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             )
             .toSet();
 
+    final sceneMotionEnabled = widget.enableIdleOrbit && !_orbitPaused;
+
     return Stack(
       children: [
-        const Positioned.fill(
-          child: _SpatialBackground(),
+        Positioned.fill(
+          child: _SpatialBackground(driftEnabled: sceneMotionEnabled),
         ),
         SafeArea(
           bottom: false,
@@ -1520,8 +1523,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                           controller: _orbitController,
                           cinematic: true,
                           allowOpeningDrift: false,
-                          continuousDrift:
-                              widget.enableIdleOrbit && !_orbitPaused,
+                          continuousDrift: sceneMotionEnabled,
                           allowCinematicEntry: _pendingWorldId == null,
                           hiddenItemIds: migratingIds,
                           topologyLinks: topologyLinks,
@@ -1579,15 +1581,14 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                       ),
                     if (widget.enableIdleOrbit &&
                         !_reduceMotion &&
-                        _pendingWorldId == null &&
-                        active.people.length > 1)
+                        _pendingWorldId == null)
                       Positioned(
                         top: 8,
                         right: 14,
                         child: IconButton.filledTonal(
                           tooltip: _orbitPaused
-                              ? 'Resume orbit drift'
-                              : 'Pause orbit drift',
+                              ? 'Resume scene motion'
+                              : 'Pause scene motion',
                           onPressed: () => setState(() {
                             _orbitPaused = !_orbitPaused;
                           }),
@@ -3991,25 +3992,118 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
   }
 }
 
-class _SpatialBackground extends StatelessWidget {
-  const _SpatialBackground();
+class _SpatialBackground extends StatefulWidget {
+  const _SpatialBackground({this.driftEnabled = false});
+
+  final bool driftEnabled;
+
+  @override
+  State<_SpatialBackground> createState() => _SpatialBackgroundState();
+}
+
+class _SpatialBackgroundState extends State<_SpatialBackground>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _drift;
+  bool _foreground = true;
+  bool _tickerEnabled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
+    _drift = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 66),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncDrift();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpatialBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.driftEnabled != widget.driftEnabled) _syncDrift();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncDrift();
+  }
+
+  void _syncDrift() {
+    final media = MediaQuery.maybeOf(context);
+    final canDrift = widget.driftEnabled &&
+        _foreground &&
+        _tickerEnabled &&
+        media?.disableAnimations != true &&
+        media?.accessibleNavigation != true;
+    if (canDrift) {
+      // repeat starts from the existing phase, so resume never jumps.
+      if (!_drift.isAnimating) _drift.repeat();
+    } else {
+      _drift.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _drift.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    // Static, bounded-size artwork stays outside the orbit's animated
-    // repaint boundary and carries no person information or interactions.
+    // The decoded, decorative artwork does not rebuild each tick. Only
+    // its composited position changes, separately from the people.
     return IgnorePointer(
-      child: RepaintBoundary(
-        child: ColoredBox(
-          color: dark ? const Color(0xff070a18) : const Color(0xfff8f8fd),
-          child: Image.asset(
-            dark
-                ? 'assets/circle/galaxy_dark.webp'
-                : 'assets/circle/galaxy_light.webp',
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
-          ),
+      child: ClipRect(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = math.min(22.0, constraints.maxWidth * .047);
+            final vertical = math.min(13.0, constraints.maxHeight * .034);
+            return AnimatedBuilder(
+              animation: _drift,
+              child: Transform.scale(
+                scale: 1.10,
+                child: RepaintBoundary(
+                  child: ColoredBox(
+                    color: dark
+                        ? const Color(0xff070a18)
+                        : const Color(0xfff8f8fd),
+                    child: Image.asset(
+                      dark
+                          ? 'assets/circle/galaxy_dark.webp'
+                          : 'assets/circle/galaxy_light.webp',
+                      fit: BoxFit.cover,
+                      excludeFromSemantics: true,
+                    ),
+                  ),
+                ),
+              ),
+              builder: (context, artwork) {
+                final phase = 2 * math.pi * _drift.value;
+                return Transform.translate(
+                  key: const ValueKey('circle-galaxy-drift'),
+                  offset: Offset(
+                    horizontal * math.sin(phase),
+                    vertical * math.sin(phase * 2) * .65,
+                  ),
+                  child: artwork,
+                );
+              },
+            );
+          },
         ),
       ),
     );
