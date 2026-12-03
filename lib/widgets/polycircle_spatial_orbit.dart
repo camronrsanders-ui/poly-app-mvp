@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+
+import 'celestial_portrait.dart';
 
 class PolycircleSpatialOrbitController {
   Map<String, Offset> _normalizedPositions = const <String, Offset>{};
@@ -18,6 +20,10 @@ class PolycircleSpatialOrbitController {
   }
 
   void Function(String id)? _focusItemHandler;
+  String? _pendingFocusId;
+
+  /// An intentional focus destination that has not landed yet.
+  String? get pendingFocusId => _pendingFocusId;
 
   /// Brings the person with [id] into focus, sliding the rendered
   /// window first when they are outside it. No-op when no orbit is
@@ -60,6 +66,77 @@ class SpatialOrbitVisuals {
   }
 }
 
+/// Pure focus and release motion, shared by taps and drag settles.
+class OrbitFocusMotion {
+  const OrbitFocusMotion._();
+
+  static Duration duration(double correction) => Duration(
+        milliseconds: (210 + correction.abs().clamp(0, math.pi) * 91).round(),
+      );
+
+  static Curve curve(double correction, double velocity, Duration duration) {
+    final seconds = duration.inMicroseconds / Duration.microsecondsPerSecond;
+    final slope = correction == 0
+        ? 0.0
+        : (velocity * seconds / correction).clamp(0.0, 2.4).toDouble();
+    return _FocusHermiteCurve(slope);
+  }
+}
+
+class _FocusHermiteCurve extends Curve {
+  const _FocusHermiteCurve(this.slope);
+
+  final double slope;
+
+  @override
+  double transformInternal(double t) =>
+      t * t * (3 - 2 * t) + slope * t * (1 - t) * (1 - t);
+}
+
+/// A flick travels freely before landing on the nearest reachable slot
+/// in its direction. One cubic matches the release speed and slows to
+/// zero, so there is no separate brake or visible snap.
+class OrbitSpinMotion {
+  const OrbitSpinMotion._(this.destination, this.distance, this.duration);
+
+  final int destination;
+  final double distance;
+  final Duration duration;
+
+  static OrbitSpinMotion? plan({
+    required double frontRelativeRotation,
+    required double velocity,
+    required int count,
+  }) {
+    final speed = velocity.abs();
+    if (count < 2 || speed < 1.1) return null;
+
+    final spacing = 2 * math.pi / count;
+    final naturalTravel = velocity * (.43 + .064 * speed);
+    final slot = ((frontRelativeRotation + naturalTravel) / spacing).round();
+    final distance = slot * spacing - frontRelativeRotation;
+    if (distance * velocity <= 0) return null;
+
+    // 3 is the normalized curve's exact starting slope.
+    final seconds = 3 * distance.abs() / speed;
+    if (seconds < .42 || seconds > 3.85) return null;
+    return OrbitSpinMotion._(
+      (-slot) % count,
+      distance,
+      Duration(microseconds: (seconds * 1e6).round()),
+    );
+  }
+
+  static const Curve curve = _SpinCoastCurve();
+}
+
+class _SpinCoastCurve extends Curve {
+  const _SpinCoastCurve();
+
+  @override
+  double transformInternal(double t) => 1 - (1 - t) * (1 - t) * (1 - t);
+}
+
 class PolycircleTopologyLink {
   const PolycircleTopologyLink({
     required this.fromId,
@@ -86,6 +163,10 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
     this.controller,
     this.hiddenItemIds = const <String>{},
     this.topologyLinks = const <PolycircleTopologyLink>[],
+    this.cinematic = false,
+    this.allowCinematicEntry = true,
+    this.continuousDrift = false,
+    this.allowOpeningDrift = true,
     this.height = 380,
     this.maxVisibleItems = 12,
   });
@@ -121,6 +202,10 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
 
   final List<PolycircleTopologyLink> topologyLinks;
 
+  final bool cinematic;
+  final bool allowCinematicEntry;
+  final bool continuousDrift;
+  final bool allowOpeningDrift;
   final double height;
   final int maxVisibleItems;
 
@@ -129,11 +214,80 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
       _PolycircleSpatialOrbitState<T>();
 }
 
+enum _OrbitLayer { owner }
+
 class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const double _focusAngle = math.pi / 2;
 
   late final AnimationController _motion;
+  late final AnimationController _entrance;
+  late final AnimationController _ambient;
+  bool _ambientEngaged = false;
+
+  late final Ticker _idleDrift;
+  Duration _lastDriftFrame = Duration.zero;
+  final Set<int> _heldPointers = {};
+  bool _foreground = true;
+  bool _routeTicking = true;
+  double _driftDirection = 1;
+
+  // One lap in 76s with a smooth take-up after the thumb lets go.
+  // Advances only the camera angle: it never chooses or ranks a person.
+  double _idleDistance(Duration elapsed) {
+    final t = math.max(0.0, elapsed.inMicroseconds / 1e6 - 1.1);
+    const ramp = .82;
+    return (t - ramp * (1 - math.exp(-t / ramp))) * (2 * math.pi / 76);
+  }
+
+  void _onIdleDrift(Duration elapsed) {
+    // Slow drift needs fewer paint updates than a direct gesture.
+    if (elapsed - _lastDriftFrame < const Duration(milliseconds: 32)) return;
+    final step = _idleDistance(elapsed) - _idleDistance(_lastDriftFrame);
+    _lastDriftFrame = elapsed;
+    if (step == 0) return;
+    setState(() {
+      _rotation = _focusAngle +
+          _normalize(_rotation - _focusAngle + _driftDirection * step);
+    });
+  }
+
+  void _syncIdleDrift() {
+    final canDrift = widget.cinematic &&
+        widget.continuousDrift &&
+        widget.allowCinematicEntry &&
+        widget.items.length > 1 &&
+        _foreground &&
+        _routeTicking &&
+        !_reduceMotion &&
+        _heldPointers.isEmpty &&
+        !_dragging &&
+        _targetIndex == null;
+    if (canDrift) {
+      if (_idleDrift.isActive) return;
+      _lastDriftFrame = Duration.zero;
+      _idleDrift.start();
+    } else {
+      _idleDrift.stop();
+    }
+  }
+
+  // A short opening drift instead of an endless ticker: visual only.
+  // It never makes a new person focused and pauses at the first touch.
+  double get _ambientAngle {
+    if (!_ambientEngaged) return 0;
+    final t = ((_ambient.value - .13) / .87).clamp(0.0, 1.0).toDouble();
+    return .08 * Curves.easeInOutSine.transform(t);
+  }
+
+  void _consumeAmbient({bool keepVisualPosition = true}) {
+    if (!_ambientEngaged) return;
+    if (keepVisualPosition) _rotation += _ambientAngle;
+    _ambientEngaged = false;
+    _ambient.stop();
+  }
+
+  bool? _previousReduceMotion;
 
   double _rotation = _focusAngle;
   double _angularVelocity = 0;
@@ -141,9 +295,19 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   double? _lastPointerAngle;
 
   int _focusedIndex = 0;
-  int _lastHapticIndex = 0;
 
   String? _lastPublishedId;
+  int? _targetIndex;
+  bool _coasting = false;
+  bool _caughtSpin = false;
+  Duration? _lastPointerAt;
+
+  void _cancelTravel() {
+    _motion.stop();
+    _coasting = false;
+    _targetIndex = null;
+    widget.controller?._pendingFocusId = null;
+  }
 
   /// The focused person's stable identity. List positions shift as
   /// people are added, removed, or reordered; focus must follow the
@@ -218,6 +382,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   void _detachController(PolycircleSpatialOrbitController? controller) {
     if (controller?._focusItemHandler == _focusById) {
       controller?._focusItemHandler = null;
+      controller?._pendingFocusId = null;
     }
   }
 
@@ -231,6 +396,20 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       vsync: this,
     )..addListener(_motionFrame);
 
+    _entrance = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 660));
+
+    _idleDrift = createTicker(_onIdleDrift);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+    _ambient = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 6500),
+    )..addListener(() {
+        if (_ambientEngaged && mounted) setState(() {});
+      });
+
     _focusedId = widget.items.isEmpty
         ? null
         : widget.itemId(
@@ -241,10 +420,48 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = _reduceMotion;
+    _routeTicking = TickerMode.valuesOf(context).enabled;
+    if (_previousReduceMotion == null) {
+      if (widget.cinematic && widget.allowCinematicEntry && !reduced) {
+        _entrance.forward();
+        if (widget.items.length > 1 &&
+            !widget.continuousDrift &&
+            widget.allowOpeningDrift) {
+          _ambientEngaged = true;
+          _ambient.forward();
+        }
+      } else {
+        _entrance.value = 1;
+      }
+    } else if (reduced && !_previousReduceMotion!) {
+      _consumeAmbient(keepVisualPosition: false);
+      _entrance.value = 1;
+      final index = _targetIndex;
+      if (index != null && index < _items.length) {
+        _cancelTravel();
+        _rotation += _normalize(_focusAngle - _angleForIndex(index));
+        _focusedIndex = index;
+        _setMotionValueSilently(_rotation);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _publishFocus(_focusedIndex, haptic: false);
+        });
+      }
+    }
+    _previousReduceMotion = reduced;
+    _syncIdleDrift();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
 
     _detachController(widget.controller);
+    _entrance.dispose();
+    _ambient.dispose();
+    _idleDrift.dispose();
 
     _motion
       ..removeListener(_motionFrame)
@@ -255,6 +472,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncIdleDrift();
     if (state != AppLifecycleState.paused &&
         state != AppLifecycleState.inactive) {
       return;
@@ -263,10 +482,26 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // Never leave a drag or a fling half-finished behind the app
     // switcher: on return the orbit must show a settled, truthful
     // focus rather than a ghost of an interrupted gesture.
-    _motion.stop();
+    final destination = _targetIndex;
+    final hadInteraction = _dragging || destination != null;
+    _heldPointers.clear();
+    // Ambient movement (including a paused angle) must not pick a
+    // different person when backgrounded.
+    _consumeAmbient();
+    _entrance.value = 1;
+    if (!hadInteraction) return;
+    _cancelTravel();
     _dragging = false;
     _lastPointerAngle = null;
     _angularVelocity = 0;
+    setState(() {
+      final index = destination ?? _nearestIndexFor(_rotation);
+      _rotation += _normalize(_focusAngle - _angleForIndex(index));
+      _focusedIndex = index;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _publishFocus(_focusedIndex, haptic: false);
+    });
   }
 
   @override
@@ -285,7 +520,14 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     final newIds = widget.items.map(widget.itemId).toList(growable: false);
 
+    if (!widget.allowCinematicEntry && oldWidget.allowCinematicEntry) {
+      // Freeze where the member positions were sampled for migration.
+      if (_coasting) _cancelTravel();
+      _consumeAmbient();
+      _entrance.value = 1;
+    }
     if (_sameIds(oldIds, newIds)) {
+      _syncIdleDrift();
       return;
     }
 
@@ -293,7 +535,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // or a different world). Settle any in-flight gesture, then
     // re-anchor focus on the same PERSON — never silently on whoever
     // inherited their slot.
-    _motion.stop();
+    _consumeAmbient(keepVisualPosition: false);
+    _cancelTravel();
     _dragging = false;
     _lastPointerAngle = null;
     _angularVelocity = 0;
@@ -302,6 +545,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       _focusedIndex = 0;
       _focusedId = null;
       _windowStart = 0;
+      _syncIdleDrift();
       return;
     }
 
@@ -337,6 +581,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
         );
 
     _setMotionValueSilently(_rotation);
+    _syncIdleDrift();
 
     if (_focusedId != _lastPublishedId) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -440,13 +685,9 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     final item = _items[index];
     final id = widget.itemId(item);
 
+    final changed = _focusedId != id;
     _focusedId = id;
-
-    if (haptic && index != _lastHapticIndex) {
-      _lastHapticIndex = index;
-
-      HapticFeedback.selectionClick();
-    }
+    if (haptic && changed) HapticFeedback.selectionClick();
 
     if (id == _lastPublishedId) return;
 
@@ -460,21 +701,9 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     }
 
     final next = _motion.value;
-    final nearest = _nearestIndexFor(next);
-
-    final changed = nearest != _focusedIndex;
-
-    setState(() {
-      _rotation = next;
-      _focusedIndex = nearest;
-    });
-
-    if (changed) {
-      _publishFocus(
-        nearest,
-        haptic: true,
-      );
-    }
+    // A deliberate destination owns the trip. Intermediate neighbors
+    // never take over the panel or fire selection haptics.
+    setState(() => _rotation = next);
   }
 
   double _pointerAngle(
@@ -491,19 +720,35 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     return math.atan2(dy, dx);
   }
 
+  void _catchSpin(PointerDownEvent event) {
+    _heldPointers.add(event.pointer);
+    _syncIdleDrift();
+    _caughtSpin = _coasting;
+    if (_coasting) setState(_cancelTravel);
+  }
+
+  void _releasePointer(PointerEvent event) {
+    _heldPointers.remove(event.pointer);
+    _syncIdleDrift();
+  }
+
   void _beginDrag(
     Offset position,
     Offset center,
+    Duration? timeStamp,
   ) {
-    _motion.stop();
+    _consumeAmbient();
+    _entrance.value = 1;
+    setState(_cancelTravel);
 
     _dragging = true;
+    _caughtSpin = false;
     _angularVelocity = 0;
 
-    _lastPointerAngle = _pointerAngle(
-      position,
-      center,
-    );
+    _lastPointerAt = timeStamp;
+    _lastPointerAngle = (position - center).distance < 24
+        ? null
+        : _pointerAngle(position, center);
 
     HapticFeedback.lightImpact();
   }
@@ -511,8 +756,13 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   void _updateDrag(
     Offset position,
     Offset center,
+    Duration? timeStamp,
   ) {
-    if (!_dragging || _lastPointerAngle == null || _items.isEmpty) {
+    if (!_dragging || _items.isEmpty) return;
+    if ((position - center).distance < 24) {
+      _lastPointerAngle = null;
+      _lastPointerAt = timeStamp;
+      _angularVelocity = 0;
       return;
     }
 
@@ -521,13 +771,22 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       center,
     );
 
-    final delta = _normalize(
-      current - _lastPointerAngle!,
-    );
-
+    final previous = _lastPointerAngle;
+    final previousAt = _lastPointerAt;
     _lastPointerAngle = current;
+    _lastPointerAt = timeStamp;
+    if (previous == null) return;
 
-    _angularVelocity = (_angularVelocity * .52) + (delta * 34);
+    final delta = _normalize(current - previous);
+    final elapsed = timeStamp == null || previousAt == null
+        ? 1 / 60
+        : ((timeStamp - previousAt).inMicroseconds / 1e6)
+            .clamp(1 / 240, .10)
+            .toDouble();
+    final measured = (delta / elapsed).clamp(-8.0, 8.0).toDouble();
+    final blend = 1 - math.exp(-elapsed / .055);
+    _angularVelocity += (measured - _angularVelocity) * blend;
+    if (delta.abs() > .002) _driftDirection = delta.sign;
 
     final nextRotation = _rotation + delta;
 
@@ -550,105 +809,141 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     }
   }
 
-  Future<void> _endDrag() async {
-    if (!_dragging || _items.isEmpty) {
-      return;
-    }
-
+  Future<void> _endDrag({
+    bool allowFling = true,
+    DragEndDetails? details,
+    Offset? center,
+  }) async {
+    if (!_dragging || _items.isEmpty) return;
     _dragging = false;
+    final hadTangent = _lastPointerAngle != null;
     _lastPointerAngle = null;
-
-    _motion.stop();
-    _motion.value = _rotation;
-
-    final velocity = _angularVelocity.clamp(-4.4, 4.4).toDouble();
-
-    // Reduced motion: a drag ends where the finger leaves it. No
-    // inertia-driven travel after release.
-    if (!_reduceMotion && velocity.abs() > .08) {
-      await _motion.animateWith(
-        FrictionSimulation(
-          .27,
-          _rotation,
-          velocity,
-        ),
-      );
+    _lastPointerAt = null;
+    var velocity = 0.0;
+    if (!_reduceMotion && allowFling && details != null && center != null) {
+      final ray = details.localPosition - center;
+      final v = details.velocity.pixelsPerSecond;
+      // Project Flutter's release velocity onto the ellipse's tangent.
+      // A held release or a throw toward the center adds no spin.
+      if (hadTangent && ray.distance >= 24 && v.distance > 0) {
+        final y = ray.dy * 1.65;
+        final tangent =
+            (ray.dx * v.dy * 1.65 - y * v.dx) / (ray.dx * ray.dx + y * y);
+        if (tangent.abs() > .08) {
+          final filtered = tangent.sign == _angularVelocity.sign
+              ? tangent * .75 + _angularVelocity * .25
+              : tangent;
+          velocity = filtered.clamp(-9.2, 9.2).toDouble();
+        }
+      }
     }
-
-    if (!mounted) return;
-
-    await _focusIndex(
-      _nearestIndexFor(
-        _rotation,
-      ),
-    );
+    if (!_reduceMotion) {
+      final spin = OrbitSpinMotion.plan(
+        frontRelativeRotation: _rotation - _focusAngle,
+        velocity: velocity,
+        count: _items.length,
+      );
+      if (spin != null) {
+        _driftDirection = spin.distance.sign;
+        await _travelToIndex(
+          spin.destination,
+          _rotation + spin.distance,
+          spin.duration,
+          OrbitSpinMotion.curve,
+          coast: true,
+        );
+        return;
+      }
+    }
+    final index = _nearestIndexFor(_rotation);
+    await _focusIndex(index, entryVelocity: velocity);
   }
 
   Future<void> _focusIndex(
     int index, {
     bool openIfAlreadyFocused = false,
+    double? entryVelocity,
   }) async {
-    if (_items.isEmpty || index < 0 || index >= _items.length) {
-      return;
-    }
+    final items = _items;
+    if (index < 0 || index >= items.length) return;
+    final id = widget.itemId(items[index]);
+    if (widget.hiddenItemIds.contains(id)) return;
 
-    if (index == _focusedIndex && openIfAlreadyFocused) {
+    if (index == _focusedIndex &&
+        openIfAlreadyFocused &&
+        _targetIndex == null &&
+        !_caughtSpin) {
+      if (_ambientEngaged) setState(_consumeAmbient);
+      _entrance.value = 1;
       HapticFeedback.mediumImpact();
-
-      widget.onOpen(
-        _items[index],
-      );
-
+      widget.onOpen(items[index]);
       return;
     }
 
-    _motion.stop();
-
-    final current = _angleForIndex(index);
-
-    final correction = _normalize(
-      _focusAngle - current,
-    );
-
+    _caughtSpin = false;
+    _idleDrift.stop();
+    if (widget.continuousDrift) _consumeAmbient();
+    final carriedVelocity =
+        entryVelocity ?? (_targetIndex == null ? 0.0 : _motion.velocity);
+    _entrance.value = 1;
+    _cancelTravel();
+    _dragging = false;
+    final correction = _normalize(_focusAngle - _angleForIndex(index));
     final target = _rotation + correction;
-
-    if (_reduceMotion) {
-      // Reduced motion: focus changes are immediate. No camera
-      // travel, no easing — the person is simply focused now.
+    if (_reduceMotion || correction.abs() < .001) {
       setState(() {
         _rotation = target;
         _focusedIndex = index;
       });
-
-      _publishFocus(
-        index,
-        haptic: true,
-      );
-
+      _setMotionValueSilently(target);
+      _publishFocus(index, haptic: true);
+      _syncIdleDrift();
       return;
     }
 
-    _motion.value = _rotation;
-
-    await _motion.animateTo(
-      target,
-      duration: const Duration(
-        milliseconds: 390,
-      ),
-      curve: Curves.easeOutCubic,
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      _rotation = target;
-      _focusedIndex = index;
-    });
-
-    _publishFocus(
+    final duration = OrbitFocusMotion.duration(correction);
+    await _travelToIndex(
       index,
-      haptic: true,
+      target,
+      duration,
+      OrbitFocusMotion.curve(correction, carriedVelocity, duration),
     );
+  }
+
+  Future<void> _travelToIndex(
+    int index,
+    double target,
+    Duration duration,
+    Curve curve, {
+    bool coast = false,
+  }) async {
+    final id = widget.itemId(_items[index]);
+    if (widget.hiddenItemIds.contains(id)) return;
+    _setMotionValueSilently(_rotation);
+    setState(() {
+      _coasting = coast;
+      _targetIndex = index;
+      // Previous/Next steps from the visible focus, not an inertial prediction.
+      widget.controller?._pendingFocusId = coast ? null : id;
+    });
+    try {
+      await _motion
+          .animateTo(target, duration: duration, curve: curve)
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+
+    if (!mounted || _targetIndex != index) return;
+    setState(() {
+      _rotation = _focusAngle + _normalize(target - _focusAngle);
+      _focusedIndex = index;
+      _coasting = false;
+      _targetIndex = null;
+      widget.controller?._pendingFocusId = null;
+    });
+    _publishFocus(index, haptic: true);
+    _syncIdleDrift();
   }
 
   /// Focuses the person with [id] wherever they are in the roster,
@@ -656,21 +951,30 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   /// is what keeps every authorized person reachable past the
   /// render cap.
   void _focusById(String id) {
-    if (_focusedId == id) {
-      return;
-    }
-
+    if (widget.controller?.pendingFocusId == id) return;
     final rosterIndex = _rosterIndexOfId(id);
-
-    if (rosterIndex < 0) {
+    if (rosterIndex < 0) return;
+    final localIndex = rosterIndex - _windowStart;
+    final alreadyFront = localIndex >= 0 &&
+        localIndex < _items.length &&
+        _normalize(_focusAngle - _angleForIndex(localIndex)).abs() < .001;
+    if (_focusedId == id &&
+        _targetIndex == null &&
+        !_caughtSpin &&
+        (alreadyFront || !widget.continuousDrift && widget.allowOpeningDrift)) {
       return;
     }
 
+    final oldStart = _windowStart;
     _ensureWindowContains(rosterIndex);
+    if (oldStart != _windowStart) {
+      final previousIndex =
+          _focusedId == null ? -1 : _rosterIndexOfId(_focusedId!);
+      final local = previousIndex - _windowStart;
+      _focusedIndex = local >= 0 && local < _items.length ? local : -1;
+    }
 
-    _focusIndex(
-      rosterIndex - _windowStart,
-    );
+    _focusIndex(rosterIndex - _windowStart);
   }
 
   @override
@@ -725,9 +1029,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               projected.add(
                 projector.project(
                   index: index,
-                  angle: _angleForIndex(
-                    index,
-                  ),
+                  angle: _angleForIndex(index, _rotation + _ambientAngle),
                 ),
               );
             }
@@ -780,139 +1082,168 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                 ),
               );
 
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanStart: (details) {
-                _beginDrag(
-                  details.localPosition,
-                  center,
-                );
-              },
-              onPanUpdate: (details) {
-                _updateDrag(
-                  details.localPosition,
-                  center,
-                );
-              },
-              onPanEnd: (_) {
-                _endDrag();
-              },
-              onPanCancel: () {
-                _endDrag();
-              },
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _SpatialAtmospherePainter(
-                        center: center,
-                        radius: radius,
-                        primary: colors.primary,
-                      ),
-                    ),
-                  ),
-
-                  if (widget.topologyLinks.isNotEmpty)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: _TopologyPainter(
-                            links: widget.topologyLinks,
-                            nodes: nodeById,
-                            center: center,
-                            focusedId: focusedId,
-                            hiddenItemIds: widget.hiddenItemIds,
-                            primary: colors.primary,
-                            secondary: colors.secondary,
+            return Listener(
+              onPointerDown: _catchSpin,
+              onPointerUp: _releasePointer,
+              onPointerCancel: _releasePointer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (details) {
+                  _beginDrag(
+                    details.localPosition,
+                    center,
+                    details.sourceTimeStamp,
+                  );
+                },
+                onPanUpdate: (details) {
+                  _updateDrag(
+                    details.localPosition,
+                    center,
+                    details.sourceTimeStamp,
+                  );
+                },
+                onPanEnd: (details) {
+                  _endDrag(details: details, center: center);
+                },
+                onPanCancel: () {
+                  _endDrag(allowFling: false);
+                },
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (widget.cinematic)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _OrbitParallaxStarsPainter(
+                              rotation:
+                                  _reduceMotion ? 0 : _rotation + _ambientAngle,
+                              dark: colors.brightness == Brightness.dark,
+                            ),
                           ),
+                        ),
+                      ),
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _SpatialAtmospherePainter(
+                          center: center,
+                          radius: radius,
+                          primary: colors.primary,
                         ),
                       ),
                     ),
 
-                  // Rear half of the actual
-                  // projected orbital plane.
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _ProjectedRingPainter(
-                        projector: projector,
-                        front: false,
-                        primary: colors.primary,
-                        secondary: colors.secondary,
-                      ),
-                    ),
-                  ),
-
-                  // Members physically behind
-                  // YOU are painted first.
-                  for (final node in backNodes)
-                    _buildNode(
-                      context: context,
-                      node: node,
-                    ),
-
-                  // The center sphere occludes
-                  // distant members.
-                  Positioned(
-                    left: center.dx - 52,
-                    top: center.dy - 52,
-                    child: SizedBox(
-                      width: 104,
-                      height: 104,
-                      child: widget.centerBuilder?.call(
-                            context,
-                          ) ??
-                          _SpatialCenter(
-                            colors: colors,
+                    if (widget.topologyLinks.isNotEmpty)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _TopologyPainter(
+                              links: widget.topologyLinks,
+                              nodes: nodeById,
+                              center: center,
+                              focusedId: focusedId,
+                              hiddenItemIds: widget.hiddenItemIds,
+                              primary: colors.primary,
+                              secondary: colors.secondary,
+                            ),
                           ),
-                    ),
-                  ),
+                        ),
+                      ),
 
-                  // Front orbital rail literally
-                  // crosses in front of YOU.
-                  Positioned.fill(
-                    child: IgnorePointer(
+                    // Rear half of the actual
+                    // projected orbital plane.
+                    Positioned.fill(
                       child: CustomPaint(
                         painter: _ProjectedRingPainter(
                           projector: projector,
-                          front: true,
+                          front: false,
+                          cinematic: widget.cinematic,
                           primary: colors.primary,
                           secondary: colors.secondary,
                         ),
                       ),
                     ),
-                  ),
 
-                  // Foreground members pass
-                  // in front of the center.
-                  for (final node in frontNodes)
-                    _buildNode(
-                      context: context,
-                      node: node,
+                    // Members physically behind
+                    // YOU are painted first.
+                    for (final node in backNodes)
+                      _buildNode(
+                        context: context,
+                        node: node,
+                        sceneCenter: center,
+                      ),
+
+                    // Members cross the depth boundary and move between
+                    // keyed siblings. Keep the owner subtree mounted so its
+                    // completed photo Future cannot fall back to waiting.
+                    Positioned(
+                      key: const ValueKey(_OrbitLayer.owner),
+                      left: center.dx - 52,
+                      top: center.dy - 52,
+                      child: SizedBox(
+                        width: 104,
+                        height: 104,
+                        child: widget.centerBuilder?.call(
+                              context,
+                            ) ??
+                            _SpatialCenter(
+                              colors: colors,
+                            ),
+                      ),
                     ),
 
-                  // Relationship terminology belongs above
-                  // the physical scene so avatars and the
-                  // orbital rail cannot cover it.
-                  if (widget.topologyLinks.isNotEmpty)
+                    // Front orbital rail literally
+                    // crosses in front of YOU.
                     Positioned.fill(
                       child: IgnorePointer(
                         child: CustomPaint(
-                          painter: _TopologyLabelPainter(
-                            links: widget.topologyLinks,
-                            nodes: nodeById,
-                            center: center,
-                            focusedId: focusedId,
-                            hiddenItemIds: widget.hiddenItemIds,
+                          painter: _ProjectedRingPainter(
+                            projector: projector,
+                            front: true,
+                            cinematic: widget.cinematic,
                             primary: colors.primary,
                             secondary: colors.secondary,
-                            surface: colors.surface,
-                            onSurface: colors.onSurface,
                           ),
                         ),
                       ),
                     ),
-                ],
+
+                    // Foreground members pass
+                    // in front of the center.
+                    for (final node in frontNodes)
+                      _buildNode(
+                        context: context,
+                        node: node,
+                        sceneCenter: center,
+                      ),
+
+                    // Relationship terminology belongs above
+                    // the physical scene so avatars and the
+                    // orbital rail cannot cover it.
+                    if (widget.topologyLinks.isNotEmpty)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _TopologyLabelPainter(
+                              links: widget.topologyLinks,
+                              nodes: nodeById,
+                              center: center,
+                              focusedId: focusedId,
+                              hiddenItemIds: widget.hiddenItemIds,
+                              primary: colors.primary,
+                              secondary: colors.secondary,
+                              surface: colors.surface,
+                              onSurface: colors.onSurface,
+                              fontFamily: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.fontFamily,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             );
           },
@@ -924,6 +1255,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   Widget _buildNode({
     required BuildContext context,
     required _ProjectedNode node,
+    required Offset sceneCenter,
   }) {
     final colors = Theme.of(context).colorScheme;
 
@@ -958,18 +1290,21 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // Perspective already alters
     // scale. Depth adds another
     // controlled layer of emphasis.
-    final visualScale = (node.perspective * (.78 + depth01 * .20))
-        .clamp(
-          .53,
-          1.30,
-        )
-        .toDouble();
+    final rawScale = node.perspective * (.78 + depth01 * .20);
+    final visualScale =
+        (widget.cinematic ? .86 + (rawScale - .86) * .39 : rawScale)
+            .clamp(
+              .53,
+              1.30,
+            )
+            .toDouble();
 
-    final finalScale = focused ? visualScale * 1.12 : visualScale;
+    final finalScale =
+        focused ? visualScale * (widget.cinematic ? 1.06 : 1.12) : visualScale;
 
     final opacity = focused
         ? 1.0
-        : (.36 + depth01 * .64)
+        : (widget.cinematic ? .82 + depth01 * .18 : .36 + depth01 * .64)
             .clamp(
               0.0,
               1.0,
@@ -982,7 +1317,13 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     final displayedSize = baseSize * finalScale;
 
+    final towardOwner = sceneCenter - node.position;
+    final viewLight = towardOwner / math.max(towardOwner.distance, 36);
+    final lightFrom =
+        Offset(viewLight.dx * .48 - .11, viewLight.dy * .28 - .39);
+
     return Positioned(
+      key: ValueKey(widget.itemId(item)),
       left: node.position.dx - displayedSize / 2,
       top: node.position.dy - displayedSize / 2,
       child: Semantics(
@@ -998,64 +1339,84 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               openIfAlreadyFocused: true,
             );
           },
-          child: Opacity(
-            opacity: opacity,
+          child: AnimatedBuilder(
+            animation: _entrance,
+            builder: (context, child) {
+              if (_reduceMotion || !widget.cinematic) {
+                return Opacity(opacity: opacity, child: child);
+              }
+              // Render order supplies only a transient reveal delay, not rank.
+              final delay = node.index / math.max(1, _items.length - 1) * .42;
+              final t =
+                  ((_entrance.value - delay) / .58).clamp(0.0, 1.0).toDouble();
+              final reveal = .22 + .78 * Curves.easeOut.transform(t);
+              return Opacity(opacity: opacity * reveal, child: child);
+            },
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: displayedSize,
-                  height: displayedSize,
-                  padding: EdgeInsets.all(
-                    focused ? 3 : 2,
-                  ),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                if (widget.cinematic)
+                  CelestialPortrait(
+                    diameter: displayedSize,
+                    focused: focused,
+                    depth: depth01,
+                    lightFrom: lightFrom,
+                    child: widget.avatarBuilder(context, item, focused),
+                  )
+                else
+                  Container(
+                    width: displayedSize,
+                    height: displayedSize,
+                    padding: EdgeInsets.all(
+                      focused ? 3 : 2,
+                    ),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
 
-                    // A highlight and a darker
-                    // lower-right edge makes the
-                    // photo frame read as a sphere.
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.white.withAlpha(
-                          node.depth >= 0 ? 245 : 170,
-                        ),
-                        colors.secondaryContainer,
-                        colors.primary.withAlpha(
-                          focused ? 215 : 110,
+                      // A highlight and a darker
+                      // lower-right edge makes the
+                      // photo frame read as a sphere.
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.white.withAlpha(
+                            node.depth >= 0 ? 245 : 170,
+                          ),
+                          colors.secondaryContainer,
+                          colors.primary.withAlpha(
+                            focused ? 215 : 110,
+                          ),
+                        ],
+                      ),
+
+                      border: Border.all(
+                        color: focused ? colors.primary : colors.outlineVariant,
+                        width: focused ? 3 : 1.2,
+                      ),
+
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.primary.withAlpha(
+                            focused ? 68 : (8 + depth01 * 32).round(),
+                          ),
+                          blurRadius: focused ? 28 : 8 + depth01 * 18,
+                          spreadRadius: focused ? 4 : 0,
+                          offset: Offset(
+                            0,
+                            4 + depth01 * 8,
+                          ),
                         ),
                       ],
                     ),
-
-                    border: Border.all(
-                      color: focused ? colors.primary : colors.outlineVariant,
-                      width: focused ? 3 : 1.2,
-                    ),
-
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.primary.withAlpha(
-                          focused ? 68 : (8 + depth01 * 32).round(),
-                        ),
-                        blurRadius: focused ? 28 : 8 + depth01 * 18,
-                        spreadRadius: focused ? 4 : 0,
-                        offset: Offset(
-                          0,
-                          4 + depth01 * 8,
-                        ),
+                    child: ClipOval(
+                      child: widget.avatarBuilder(
+                        context,
+                        item,
+                        focused,
                       ),
-                    ],
-                  ),
-                  child: ClipOval(
-                    child: widget.avatarBuilder(
-                      context,
-                      item,
-                      focused,
                     ),
                   ),
-                ),
                 if (focused) ...[
                   const SizedBox(
                     height: 7,
@@ -1444,6 +1805,7 @@ class _TopologyLabelPainter extends CustomPainter {
     required this.secondary,
     required this.surface,
     required this.onSurface,
+    required this.fontFamily,
   });
 
   final List<PolycircleTopologyLink> links;
@@ -1458,6 +1820,7 @@ class _TopologyLabelPainter extends CustomPainter {
   final Color secondary;
   final Color surface;
   final Color onSurface;
+  final String? fontFamily;
 
   Offset? _pointFor(String id) {
     if (id == '__owner__') {
@@ -1552,6 +1915,7 @@ class _TopologyLabelPainter extends CustomPainter {
           text: link.label,
           style: TextStyle(
             color: onSurface,
+            fontFamily: fontFamily,
             fontSize: 10,
             fontWeight: FontWeight.w800,
             letterSpacing: .15,
@@ -1623,6 +1987,7 @@ class _TopologyLabelPainter extends CustomPainter {
           rect.top + verticalPadding,
         ),
       );
+      textPainter.dispose();
     }
   }
 
@@ -1638,7 +2003,8 @@ class _TopologyLabelPainter extends CustomPainter {
         oldDelegate.primary != primary ||
         oldDelegate.secondary != secondary ||
         oldDelegate.surface != surface ||
-        oldDelegate.onSurface != onSurface;
+        oldDelegate.onSurface != onSurface ||
+        oldDelegate.fontFamily != fontFamily;
   }
 }
 
@@ -1710,6 +2076,7 @@ class _ProjectedRingPainter extends CustomPainter {
   const _ProjectedRingPainter({
     required this.projector,
     required this.front,
+    required this.cinematic,
     required this.primary,
     required this.secondary,
   });
@@ -1717,6 +2084,7 @@ class _ProjectedRingPainter extends CustomPainter {
   final _OrbitProjector projector;
 
   final bool front;
+  final bool cinematic;
 
   final Color primary;
   final Color secondary;
@@ -1726,6 +2094,56 @@ class _ProjectedRingPainter extends CustomPainter {
     Canvas canvas,
     Size size,
   ) {
+    if (cinematic) {
+      // The orbit is a quiet guide, not a row of individually lit dashes.
+      final path = Path();
+      const segments = 66;
+      final start = front ? 0.0 : math.pi;
+      for (var i = 0; i <= segments; i++) {
+        final angle = start + math.pi * i / segments;
+        final point = projector.project(index: i, angle: angle).position;
+        if (i == 0) {
+          path.moveTo(point.dx, point.dy);
+        } else {
+          path.lineTo(point.dx, point.dy);
+        }
+      }
+      final railBounds = Rect.fromCenter(
+        center: projector.center,
+        width: projector.radius * 2.25,
+        height: projector.radius,
+      );
+      if (front) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5
+            ..color = const Color(0x215779ed),
+        );
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = front ? 1.45 : .75
+          ..shader = LinearGradient(
+            colors: front
+                ? const [
+                    Color(0x35b6cdff),
+                    Color(0x81bcdbff),
+                    Color(0x5d9487ed)
+                  ]
+                : const [
+                    Color(0x34b6cdff),
+                    Color(0x16b6cdff),
+                    Color(0x30a296ef)
+                  ],
+          ).createShader(railBounds),
+      );
+      return;
+    }
+
     const segmentCount = 132;
 
     // Main physical orbital rail.
@@ -1842,7 +2260,48 @@ class _ProjectedRingPainter extends CustomPainter {
     return oldDelegate.projector.center != projector.center ||
         oldDelegate.projector.radius != projector.radius ||
         oldDelegate.front != front ||
+        oldDelegate.cinematic != cinematic ||
         oldDelegate.primary != primary ||
         oldDelegate.secondary != secondary;
   }
+}
+
+/// Stable stars are decorative, never derived from people or activity.
+class _OrbitParallaxStarsPainter extends CustomPainter {
+  const _OrbitParallaxStarsPainter({
+    required this.rotation,
+    required this.dark,
+  });
+
+  final double rotation;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final paint = Paint();
+    final pan = math.sin(rotation);
+    final lift = math.cos(rotation) - 1;
+    for (var i = 1; i <= 35; i++) {
+      final layer = (i % 3) + 1;
+      final nx = .04 + .92 * ((i * 317) % 997) / 997;
+      final ny = .10 + .80 * ((i * 463) % 991) / 991;
+      // Fade the outer stars into the surrounding static sky without
+      // drawing another background over the nebula.
+      final fade = (1 - (ny - .5).abs() * 2).clamp(0.0, 1.0);
+      final alpha = ((18 + layer * (dark ? 29 : 16)) * fade).round();
+      paint.color = (dark ? const Color(0xffddeaff) : const Color(0xff546ca1))
+          .withAlpha(alpha);
+      canvas.drawCircle(
+        Offset(nx * size.width + pan * layer * 3,
+            ny * size.height + lift * layer * 2),
+        i % 7 == 0 ? 1.15 : .60,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OrbitParallaxStarsPainter oldDelegate) =>
+      oldDelegate.rotation != rotation || oldDelegate.dark != dark;
 }

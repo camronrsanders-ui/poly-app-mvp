@@ -46,3 +46,9 @@ test('shared world prototypes remain emulator-only', () => {
     /kDebugMode\s*&&\s*useFirebaseEmulators/,
   );
 });
+
+
+test('ordinary focus travel does not own a shooting-star layer', () => {
+  assert.doesNotMatch(orbit, /_OrbitFocusStarPainter|orbit-focus-star|showTrail/);
+  assert.match(circle, /_SharedMemberMigrationLayer/);
+});

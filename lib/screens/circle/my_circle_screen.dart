@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -10,6 +11,7 @@ import '../../services/connection_service.dart';
 import '../../services/circle_membership_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
+import '../../widgets/celestial_portrait.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
 import '../profile/profile_detail_screen.dart';
@@ -70,6 +72,7 @@ class MyCircleScreen extends StatefulWidget {
     this.archiveCircleAction,
     this.unarchiveCircleAction,
     this.onFindPeople,
+    this.enableIdleOrbit = true,
   });
 
   final MyCircleUidProvider? uidProvider;
@@ -87,6 +90,9 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? archiveCircleAction;
   final MyCircleCircleAction? unarchiveCircleAction;
   final VoidCallback? onFindPeople;
+
+  /// Enables the ambient drift and its pause control for this view.
+  final bool enableIdleOrbit;
 
   @override
   State<MyCircleScreen> createState() => _MyCircleScreenState();
@@ -117,6 +123,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
   int _worldTravelDirection = 1;
   bool _worldTravelSwapped = false;
+  bool _orbitPaused = false;
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -331,23 +338,16 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     if (people.length < 2) return;
 
-    final selected = _selectedIn(world);
+    final selectedId =
+        _orbitController.pendingFocusId ?? _uidOf(_selectedIn(world));
 
-    final from = people.indexWhere(
-      (person) => person['uid'] == selected['uid'],
-    );
+    final from = people.indexWhere((person) => _uidOf(person) == selectedId);
 
     final count = people.length;
 
     final next = people[((from + delta) % count + count) % count];
 
-    setState(() {
-      _focused = next;
-    });
-
-    _orbitController.focusItem(
-      _uidOf(next),
-    );
+    _orbitController.focusItem(_uidOf(next));
   }
 
   Future<void> _openWorldPeople(
@@ -371,13 +371,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     if (!mounted || person == null) return;
 
-    setState(() {
-      _focused = person;
-    });
-
-    _orbitController.focusItem(
-      _uidOf(person),
-    );
+    _orbitController.focusItem(_uidOf(person));
   }
 
   Future<_UniverseModel> _load() async {
@@ -1352,6 +1346,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             width: double.infinity,
             height: double.infinity,
             fit: BoxFit.cover,
+            // Orbit portraits top out near 120dp. Avoid full-size decode
+            // for thumbnails; the profile owns its own image sizing.
+            cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
+                .ceil()
+                .clamp(128, 512),
             errorBuilder: (_, __, ___) => _personFallback(person),
           );
         }
@@ -1477,10 +1476,12 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             )
             .toSet();
 
+    final sceneMotionEnabled = widget.enableIdleOrbit && !_orbitPaused;
+
     return Stack(
       children: [
-        const Positioned.fill(
-          child: _SpatialBackground(),
+        Positioned.fill(
+          child: _SpatialBackground(driftEnabled: sceneMotionEnabled),
         ),
         SafeArea(
           bottom: false,
@@ -1520,6 +1521,10 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                         ),
                         child: PolycircleSpatialOrbit<Map<String, dynamic>>(
                           controller: _orbitController,
+                          cinematic: true,
+                          allowOpeningDrift: false,
+                          continuousDrift: sceneMotionEnabled,
+                          allowCinematicEntry: _pendingWorldId == null,
                           hiddenItemIds: migratingIds,
                           topologyLinks: topologyLinks,
                           items: active.people,
@@ -1571,6 +1576,26 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             avatarBuilder: _personPhoto,
                             labelBuilder: _name,
                             orbitHeight: 430,
+                          ),
+                        ),
+                      ),
+                    if (widget.enableIdleOrbit &&
+                        !_reduceMotion &&
+                        _pendingWorldId == null)
+                      Positioned(
+                        top: 8,
+                        right: 14,
+                        child: IconButton.filledTonal(
+                          tooltip: _orbitPaused
+                              ? 'Resume scene motion'
+                              : 'Pause scene motion',
+                          onPressed: () => setState(() {
+                            _orbitPaused = !_orbitPaused;
+                          }),
+                          icon: Icon(
+                            _orbitPaused
+                                ? Icons.play_arrow_rounded
+                                : Icons.pause_rounded,
                           ),
                         ),
                       ),
@@ -3360,9 +3385,6 @@ class _WorldDock extends StatelessWidget {
               right: 10,
             ),
             decoration: BoxDecoration(
-              color: colors.surface.withAlpha(
-                246,
-              ),
               border: Border(
                 left: BorderSide(
                   color: colors.outlineVariant.withAlpha(90),
@@ -3515,64 +3537,32 @@ class _OwnerWorld extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        Container(
-          width: 110,
-          height: 110,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [
-                colors.primary.withAlpha(70),
-                colors.secondary.withAlpha(25),
-                Colors.transparent,
-              ],
-            ),
-          ),
-        ),
-        Container(
-          width: 91,
-          height: 91,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white,
-                colors.secondaryContainer,
-                colors.primary,
-              ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colors.primary.withAlpha(75),
-                blurRadius: 32,
-                spreadRadius: 5,
-              ),
-            ],
-          ),
-          child: ClipOval(
-            child: FutureBuilder<List<VisibleProfilePhoto>>(
-              future: photoFuture,
-              builder: (context, snapshot) {
-                final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
+        const SizedBox.square(dimension: 110),
+        CelestialPortrait(
+          diameter: 91,
+          isOwner: true,
+          child: FutureBuilder<List<VisibleProfilePhoto>>(
+            future: photoFuture,
+            builder: (context, snapshot) {
+              final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
 
-                if (photos.isNotEmpty) {
-                  return Image.network(
-                    photos.first.url.toString(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _fallback(context),
-                  );
-                }
+              if (photos.isNotEmpty) {
+                return Image.network(
+                  photos.first.url.toString(),
+                  fit: BoxFit.cover,
+                  cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
+                      .ceil()
+                      .clamp(128, 512),
+                  errorBuilder: (_, __, ___) => _fallback(context),
+                );
+              }
 
-                return _fallback(context);
-              },
-            ),
+              return _fallback(context);
+            },
           ),
         ),
         Positioned(
-          bottom: 0,
+          top: 0,
           child: Container(
             padding: const EdgeInsets.symmetric(
               horizontal: 8,
@@ -3666,11 +3656,19 @@ class _FocusedPersonGlass extends StatelessWidget {
               14,
             ),
             decoration: BoxDecoration(
-              color: colors.surface.withAlpha(205),
-              borderRadius: BorderRadius.circular(25),
-              border: Border.all(
-                color: colors.primary.withAlpha(35),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    colors.primary.withAlpha(28),
+                    colors.surface,
+                  ).withAlpha(237),
+                  colors.surface.withAlpha(244),
+                ],
               ),
+              borderRadius: BorderRadius.circular(25),
+              border: Border.all(color: colors.primary.withAlpha(69)),
             ),
             child: Row(
               children: [
@@ -3994,75 +3992,121 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
   }
 }
 
-class _SpatialBackground extends StatelessWidget {
-  const _SpatialBackground();
+class _SpatialBackground extends StatefulWidget {
+  const _SpatialBackground({this.driftEnabled = false});
+
+  final bool driftEnabled;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          center: const Alignment(0, -.12),
-          radius: 1.12,
-          colors: [
-            colors.primaryContainer.withAlpha(115),
-            colors.surface,
-            colors.surface,
-          ],
-          stops: const [
-            0,
-            .57,
-            1,
-          ],
-        ),
-      ),
-      child: CustomPaint(
-        painter: _SpatialDustPainter(
-          primary: colors.primary,
-          secondary: colors.secondary,
-        ),
-      ),
-    );
-  }
+  State<_SpatialBackground> createState() => _SpatialBackgroundState();
 }
 
-class _SpatialDustPainter extends CustomPainter {
-  const _SpatialDustPainter({
-    required this.primary,
-    required this.secondary,
-  });
-
-  final Color primary;
-  final Color secondary;
+class _SpatialBackgroundState extends State<_SpatialBackground>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _drift;
+  bool _foreground = true;
+  bool _tickerEnabled = true;
 
   @override
-  void paint(
-    Canvas canvas,
-    Size size,
-  ) {
-    for (var i = 0; i < 38; i++) {
-      final x = ((i * 73) % 997) / 997 * size.width;
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
+    _drift = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 66),
+    );
+  }
 
-      final y = ((i * 131 + 47) % 991) / 991 * size.height;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncDrift();
+  }
 
-      canvas.drawCircle(
-        Offset(x, y),
-        i % 7 == 0 ? 1.5 : .7,
-        Paint()
-          ..color = (i.isEven ? primary : secondary).withAlpha(
-            i % 7 == 0 ? 30 : 14,
-          ),
-      );
+  @override
+  void didUpdateWidget(covariant _SpatialBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.driftEnabled != widget.driftEnabled) _syncDrift();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncDrift();
+  }
+
+  void _syncDrift() {
+    final media = MediaQuery.maybeOf(context);
+    final canDrift = widget.driftEnabled &&
+        _foreground &&
+        _tickerEnabled &&
+        media?.disableAnimations != true &&
+        media?.accessibleNavigation != true;
+    if (canDrift) {
+      // repeat starts from the existing phase, so resume never jumps.
+      if (!_drift.isAnimating) _drift.repeat();
+    } else {
+      _drift.stop();
     }
   }
 
   @override
-  bool shouldRepaint(
-    covariant _SpatialDustPainter oldDelegate,
-  ) {
-    return oldDelegate.primary != primary || oldDelegate.secondary != secondary;
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _drift.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // The decoded, decorative artwork does not rebuild each tick. Only
+    // its composited position changes, separately from the people.
+    return IgnorePointer(
+      child: ClipRect(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal = math.min(22.0, constraints.maxWidth * .047);
+            final vertical = math.min(13.0, constraints.maxHeight * .034);
+            return AnimatedBuilder(
+              animation: _drift,
+              child: Transform.scale(
+                scale: 1.10,
+                child: RepaintBoundary(
+                  child: ColoredBox(
+                    color: dark
+                        ? const Color(0xff070a18)
+                        : const Color(0xfff8f8fd),
+                    child: Image.asset(
+                      dark
+                          ? 'assets/circle/galaxy_dark.webp'
+                          : 'assets/circle/galaxy_light.webp',
+                      fit: BoxFit.cover,
+                      excludeFromSemantics: true,
+                    ),
+                  ),
+                ),
+              ),
+              builder: (context, artwork) {
+                final phase = 2 * math.pi * _drift.value;
+                return Transform.translate(
+                  key: const ValueKey('circle-galaxy-drift'),
+                  offset: Offset(
+                    horizontal * math.sin(phase),
+                    vertical * math.sin(phase * 2) * .65,
+                  ),
+                  child: artwork,
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
