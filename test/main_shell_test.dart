@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
+import 'package:polycircle/services/circle_membership_service.dart';
 
 class _TestShellPage extends StatelessWidget {
   const _TestShellPage({
@@ -165,6 +167,59 @@ void main() {
         find.byKey(const ValueKey('discover-dark-navigation')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'Empty My Circle reaches Discover on a compact phone at 200% text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: child!,
+          ),
+          home: MainShell(
+            pageBuilder: (index, onFindPeople) {
+              if (index != 2) return const Text('Discover route');
+              return MyCircleScreen(
+                uidProvider: () => 'fictional-new-member',
+                loadConnections: () async => [],
+                loadProfile: (_) async => {'displayName': 'New member'},
+                loadSnapshot: () async => const CircleMembershipSnapshot(
+                  circles: [],
+                  invites: [],
+                ),
+                loadVisiblePhotos: (_) async => [],
+                onFindPeople: onFindPeople,
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await selectTab(tester, 'Circle');
+      expect(find.text('Your universe is waiting'), findsOneWidget);
+
+      final findPeople = find.widgetWithText(FilledButton, 'Find people');
+      await tester.ensureVisible(findPeople);
+      await tester.pumpAndSettle();
+      expect(findPeople.hitTestable(), findsOneWidget);
+      await tester.tap(findPeople);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Discover route'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('discover-dark-navigation')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

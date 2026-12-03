@@ -1429,6 +1429,15 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           onManage: _openManager,
           onSafety: _openSafety,
           onFindPeople: widget.onFindPeople,
+          onCreateCircle: _creatingCircle ? null : _createCircle,
+          worldDock: worlds.length > 1
+              ? _WorldDock(
+                  worlds: worlds,
+                  activeWorldId: active.id,
+                  onSelect: (world) => _travelToWorld(world, worlds),
+                  onCreate: _createCircle,
+                )
+              : null,
           invitationCount: model.invites.length,
           onOpenInvitations: model.invites.isNotEmpty
               ? () => _openCircleInvitations(
@@ -4153,6 +4162,8 @@ class _EmptyUniverse extends StatelessWidget {
     required this.onManage,
     required this.onSafety,
     this.onFindPeople,
+    this.onCreateCircle,
+    this.worldDock,
     this.invitationCount = 0,
     this.onOpenInvitations,
     this.onShowArchivedCircles,
@@ -4163,6 +4174,8 @@ class _EmptyUniverse extends StatelessWidget {
   final VoidCallback onManage;
   final VoidCallback onSafety;
   final VoidCallback? onFindPeople;
+  final VoidCallback? onCreateCircle;
+  final Widget? worldDock;
   final int invitationCount;
   final VoidCallback? onOpenInvitations;
   final VoidCallback? onShowArchivedCircles;
@@ -4190,6 +4203,7 @@ class _EmptyUniverse extends StatelessWidget {
                   ),
                 ),
               ),
+              if (worldDock != null) worldDock!,
               if (invitationCount > 0 && onOpenInvitations != null)
                 _CircleInvitationNotice(
                   count: invitationCount,
@@ -4252,6 +4266,14 @@ class _EmptyUniverse extends StatelessWidget {
                                         'Find people',
                                       ),
                                     ),
+                                    if (worldDock == null) ...[
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        onPressed: onCreateCircle,
+                                        icon: const Icon(Icons.add),
+                                        label: const Text('Create a Circle'),
+                                      ),
+                                    ],
                                     const SizedBox(height: 12),
                                     OutlinedButton.icon(
                                       onPressed: onManage,

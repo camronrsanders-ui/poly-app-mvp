@@ -515,6 +515,81 @@ void main() {
   );
 
   testWidgets(
+    'A person with no connections can create and reopen a Circle',
+    (tester) async {
+      CircleSummary? created;
+      var creations = 0;
+      await pumpCircle(
+        tester,
+        loadConnections: () async => const <Map<String, dynamic>>[],
+        loadSnapshot: () async => snapshot(
+          circles: [if (created != null) created!],
+        ),
+        createCircleAction: (name) async {
+          creations += 1;
+          return created = CircleSummary(
+            circleId: 'park-circle',
+            name: name,
+            ownerUid: 'owner-1',
+            role: 'owner',
+            memberCount: 1,
+          );
+        },
+        onFindPeople: () {},
+      );
+
+      expect(find.widgetWithText(FilledButton, 'Find people'), findsOneWidget);
+      await tester.tap(find.text('Create a Circle'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Circle name'),
+        'Park Friends',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create Circle'));
+      await tester.pumpAndSettle();
+      expect(creations, 1);
+      expect(find.text('Just you for now'), findsOneWidget);
+
+      await openWorld(tester, 'My Circle');
+      expect(find.text('Your universe is waiting'), findsOneWidget);
+      await openWorld(tester, 'Park Friends');
+      expect(find.text('Just you for now'), findsOneWidget);
+      expect(creations, 1);
+    },
+  );
+
+  testWidgets(
+    'Empty My Circle can open a shared Circle without implying connection',
+    (tester) async {
+      await pumpCircle(
+        tester,
+        reduceMotion: true,
+        loadConnections: () async => const <Map<String, dynamic>>[],
+        loadSnapshot: () async => snapshot(
+          circles: [
+            sharedCircle(
+              name: 'Park Friends',
+              members: [
+                {'uid': 'jordan', 'displayName': 'Jordan'},
+              ],
+            ),
+          ],
+        ),
+        onFindPeople: () {},
+      );
+
+      expect(find.text('Your universe is waiting'), findsOneWidget);
+      await openWorld(tester, 'Park Friends');
+      expect(
+        find.text('In Park Friends with you · Not connected to you'),
+        findsOneWidget,
+      );
+      expect(find.text('Connected to you'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'Empty universe Find people is disabled without the shell callback',
     (tester) async {
       await pumpCircle(

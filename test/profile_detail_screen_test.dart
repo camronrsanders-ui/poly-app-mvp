@@ -10,6 +10,15 @@ const targetProfile = <String, dynamic>{
   'displayName': 'Alex',
 };
 
+Future<void> _ignoreReport({
+  required String reportedUid,
+  required String reason,
+  required String details,
+  required String contentType,
+  String? contentId,
+  String? conversationId,
+}) async {}
+
 Future<void> pumpProfile(
   WidgetTester tester,
   ProfileReportAction reportUser, {
@@ -41,6 +50,153 @@ Future<void> openReport(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Authorized identity is readable on opening while gallery and Circle load independently',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final photos = Completer<List<VisibleProfilePhoto>>();
+      final circle = Completer<List<Map<String, dynamic>>>();
+      final photoRequests = <String>[];
+      final circleRequests = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileDetailScreen.test(
+            profile: const {
+              ...targetProfile,
+              'headline': 'Books, hiking, and good coffee',
+              // A navigation payload is not a gallery or Circle grant.
+              'photoUrl': 'https://example.test/untrusted-photo',
+              'cards': [
+                {'label': 'Untrusted Circle label'},
+              ],
+            },
+            reportUser: _ignoreReport,
+            loadCircle: (uid) {
+              circleRequests.add(uid);
+              return circle.future;
+            },
+            loadVisiblePhotos: (uid) {
+              photoRequests.add(uid);
+              return photos.future;
+            },
+          ),
+        ),
+      );
+
+      final headline = find.text('Books, hiking, and good coffee');
+      final loadingPhotos = find.byWidgetPredicate(
+        (widget) =>
+            widget is CircularProgressIndicator &&
+            widget.semanticsLabel == 'Loading profile photos',
+      );
+      expect(headline.hitTestable(), findsOneWidget);
+      expect(loadingPhotos, findsOneWidget);
+      final initialPosition = tester.getTopLeft(headline);
+      expect(initialPosition.dy, lessThan(tester.getTopLeft(loadingPhotos).dy));
+      expect(find.byType(PageView), findsNothing);
+      expect(photoRequests, ['target-1']);
+      expect(circleRequests, ['target-1']);
+
+      photos.complete([
+        VisibleProfilePhoto(
+          photoId: 'authorized-photo',
+          url: Uri.parse('https://example.test/authorized-photo'),
+        ),
+      ]);
+      await tester.pump();
+      final gallery = find.byType(PageView);
+      expect(gallery, findsOneWidget);
+      expect(tester.getTopLeft(headline), initialPosition);
+      expect(loadingPhotos, findsNothing);
+      expect(find.text('Untrusted Circle label'), findsNothing);
+      final galleryImage = tester.widget<Image>(
+        find.descendant(of: gallery, matching: find.byType(Image)),
+      );
+      expect(
+        (galleryImage.image as NetworkImage).url,
+        'https://example.test/authorized-photo',
+      );
+
+      circle.complete([
+        {'label': 'Authorized Circle label'},
+      ]);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Authorized Circle label'),
+        150,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('Authorized Circle label'), findsOneWidget);
+      expect(find.text('Untrusted Circle label'), findsNothing);
+      expect(photoRequests, ['target-1']);
+      expect(circleRequests, ['target-1']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Denied photos and empty Circle fall back without hiding the profile summary',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileDetailScreen.test(
+            profile: const {...targetProfile, 'headline': 'Still readable'},
+            reportUser: _ignoreReport,
+            loadCircle: (_) async => const [],
+            loadVisiblePhotos: (_) async => throw StateError('denied'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Still readable').hitTestable(), findsOneWidget);
+      expect(find.byType(CircleAvatar), findsOneWidget);
+      expect(find.byType(PageView), findsNothing);
+      expect(
+        find.text('No Circle details are currently shared with you.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Missing target profile is unavailable and starts no requests', (
+    tester,
+  ) async {
+    var requests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'displayName': 'Stale identity'},
+          reportUser: _ignoreReport,
+          loadCircle: (_) async {
+            requests++;
+            return const [];
+          },
+          loadVisiblePhotos: (_) async {
+            requests++;
+            return const [];
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('This profile is unavailable.'), findsOneWidget);
+    expect(find.text('Stale identity'), findsNothing);
+    expect(find.byType(PopupMenuButton<String>), findsNothing);
+    expect(requests, 0);
+  });
+
   testWidgets(
     'Private member Circle stays hidden and does not re-fetch on rebuild',
     (tester) async {

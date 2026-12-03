@@ -314,7 +314,11 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const SizedBox(
             height: 110,
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(
+              child: CircularProgressIndicator(
+                semanticsLabel: 'Loading profile photos',
+              ),
+            ),
           );
         }
         final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
@@ -361,6 +365,13 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_uid.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Profile')),
+        body: const Center(child: Text('This profile is unavailable.')),
+      );
+    }
+
     final displayName =
         _text('displayName').isEmpty ? 'Profile' : _text('displayName');
     final age = widget.profile['age'] is num
@@ -400,8 +411,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          _profilePhotos(),
-          const SizedBox(height: 18),
+          // The calling screen already has the permitted profile summary.
+          // Keep it above the independently authorized gallery so a pending
+          // request or a tall finished gallery cannot push it off-screen.
           Text(
             age == null ? displayName : '$displayName, $age',
             style: Theme.of(context).textTheme.headlineMedium,
@@ -415,6 +427,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             const SizedBox(height: 6),
             Text(location, textAlign: TextAlign.center),
           ],
+          const SizedBox(height: 18),
+          _profilePhotos(),
           const SizedBox(height: 22),
           Text(
             'Step into their world',
@@ -490,7 +504,11 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const Padding(
                   padding: EdgeInsets.all(16),
-                  child: Center(child: CircularProgressIndicator()),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Loading shared Circle details',
+                    ),
+                  ),
                 );
               }
               if (snapshot.hasError) {
