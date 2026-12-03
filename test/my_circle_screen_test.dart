@@ -113,6 +113,7 @@ Future<void> pumpCircle(
   MyCircleCircleAction? unarchiveCircleAction,
   VoidCallback? onFindPeople,
   bool reduceMotion = false,
+  bool enableIdleOrbit = false,
 }) async {
   tester.view.physicalSize = const Size(1100, 1800);
   tester.view.devicePixelRatio = 1;
@@ -134,6 +135,7 @@ Future<void> pumpCircle(
       home: Scaffold(
         body: MyCircleScreen(
           uidProvider: () => 'owner-1',
+          enableIdleOrbit: enableIdleOrbit,
           loadConnections: loadConnections,
           loadProfile: loadProfile ?? defaultProfile,
           loadSnapshot: loadSnapshot ?? defaultSnapshot,
@@ -152,10 +154,84 @@ Future<void> pumpCircle(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (enableIdleOrbit && !reduceMotion) {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+  } else {
+    await tester.pumpAndSettle();
+  }
 }
 
 void main() {
+  for (final reduced in [false, true]) {
+    testWidgets(
+      reduced
+          ? 'system Reduce Motion blocks continuous orbit drift'
+          : 'natural drift keeps the same focus and can be paused and resumed',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          enableIdleOrbit: true,
+          reduceMotion: reduced,
+          loadConnections: () async => [
+            for (final name in ['Ana', 'Bo', 'Cy', 'Di', 'Ell'])
+              connection(name, name),
+          ],
+        );
+        final orbit =
+            tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+          find.byWidgetPredicate(isSpatialOrbit),
+        );
+        final controller = orbit.controller!;
+        final first = controller.normalizedPositions;
+        await tester.pump(const Duration(seconds: 3));
+        final afterDrift = controller.normalizedPositions;
+        if (reduced) {
+          expect(find.byTooltip('Pause orbit drift'), findsNothing);
+          expect(afterDrift, first);
+          return;
+        }
+        expect(
+            (afterDrift['Ana']! - first['Ana']!).distance, greaterThan(.005));
+        expect(find.text('Ana, 30'), findsOneWidget);
+        await tester.tap(find.byTooltip('Pause orbit drift'));
+        await tester.pump();
+        final paused = controller.normalizedPositions;
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, paused);
+        await tester.tap(find.byTooltip('Resume orbit drift'));
+        await tester.pump();
+        expect(controller.normalizedPositions, paused);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(paused));
+
+        final beforeHold = controller.normalizedPositions;
+        final orbitRect =
+            tester.getRect(find.byWidgetPredicate(isSpatialOrbit));
+        final finger = await tester.startGesture(orbitRect.center);
+        await tester.pump(const Duration(seconds: 2));
+        expect(controller.normalizedPositions, beforeHold);
+        await finger.up();
+        await tester.pump();
+        expect(controller.normalizedPositions, beforeHold);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(beforeHold));
+        expect(find.text('Ana, 30'), findsOneWidget);
+
+        final beforeBackground = controller.normalizedPositions;
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, beforeBackground);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(controller.normalizedPositions, beforeBackground);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(beforeBackground));
+      },
+    );
+  }
+
   testWidgets(
       'loaded YOU portrait survives the entire flick without remounting',
       (tester) async {

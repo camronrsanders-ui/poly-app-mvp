@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'celestial_portrait.dart';
@@ -164,6 +165,8 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
     this.topologyLinks = const <PolycircleTopologyLink>[],
     this.cinematic = false,
     this.allowCinematicEntry = true,
+    this.continuousDrift = false,
+    this.allowOpeningDrift = true,
     this.height = 380,
     this.maxVisibleItems = 12,
   });
@@ -201,6 +204,8 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
 
   final bool cinematic;
   final bool allowCinematicEntry;
+  final bool continuousDrift;
+  final bool allowOpeningDrift;
   final double height;
   final int maxVisibleItems;
 
@@ -219,6 +224,53 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   late final AnimationController _entrance;
   late final AnimationController _ambient;
   bool _ambientEngaged = false;
+
+  late final Ticker _idleDrift;
+  Duration _lastDriftFrame = Duration.zero;
+  final Set<int> _heldPointers = {};
+  bool _foreground = true;
+  bool _routeTicking = true;
+  double _driftDirection = 1;
+
+  // One lap in 76s with a smooth take-up after the thumb lets go.
+  // Advances only the camera angle: it never chooses or ranks a person.
+  double _idleDistance(Duration elapsed) {
+    final t = math.max(0.0, elapsed.inMicroseconds / 1e6 - 1.1);
+    const ramp = .82;
+    return (t - ramp * (1 - math.exp(-t / ramp))) * (2 * math.pi / 76);
+  }
+
+  void _onIdleDrift(Duration elapsed) {
+    // Slow drift needs fewer paint updates than a direct gesture.
+    if (elapsed - _lastDriftFrame < const Duration(milliseconds: 32)) return;
+    final step = _idleDistance(elapsed) - _idleDistance(_lastDriftFrame);
+    _lastDriftFrame = elapsed;
+    if (step == 0) return;
+    setState(() {
+      _rotation = _focusAngle +
+          _normalize(_rotation - _focusAngle + _driftDirection * step);
+    });
+  }
+
+  void _syncIdleDrift() {
+    final canDrift = widget.cinematic &&
+        widget.continuousDrift &&
+        widget.allowCinematicEntry &&
+        widget.items.length > 1 &&
+        _foreground &&
+        _routeTicking &&
+        !_reduceMotion &&
+        _heldPointers.isEmpty &&
+        !_dragging &&
+        _targetIndex == null;
+    if (canDrift) {
+      if (_idleDrift.isActive) return;
+      _lastDriftFrame = Duration.zero;
+      _idleDrift.start();
+    } else {
+      _idleDrift.stop();
+    }
+  }
 
   // A short opening drift instead of an endless ticker: visual only.
   // It never makes a new person focused and pauses at the first touch.
@@ -347,6 +399,10 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _entrance = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 660));
 
+    _idleDrift = createTicker(_onIdleDrift);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
     _ambient = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 6500),
@@ -367,10 +423,13 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = _reduceMotion;
+    _routeTicking = TickerMode.valuesOf(context).enabled;
     if (_previousReduceMotion == null) {
       if (widget.cinematic && widget.allowCinematicEntry && !reduced) {
         _entrance.forward();
-        if (widget.items.length > 1) {
+        if (widget.items.length > 1 &&
+            !widget.continuousDrift &&
+            widget.allowOpeningDrift) {
           _ambientEngaged = true;
           _ambient.forward();
         }
@@ -392,6 +451,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       }
     }
     _previousReduceMotion = reduced;
+    _syncIdleDrift();
   }
 
   @override
@@ -401,6 +461,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _detachController(widget.controller);
     _entrance.dispose();
     _ambient.dispose();
+    _idleDrift.dispose();
 
     _motion
       ..removeListener(_motionFrame)
@@ -411,6 +472,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncIdleDrift();
     if (state != AppLifecycleState.paused &&
         state != AppLifecycleState.inactive) {
       return;
@@ -420,8 +483,13 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // switcher: on return the orbit must show a settled, truthful
     // focus rather than a ghost of an interrupted gesture.
     final destination = _targetIndex;
+    final hadInteraction = _dragging || destination != null;
+    _heldPointers.clear();
+    // Ambient movement (including a paused angle) must not pick a
+    // different person when backgrounded.
     _consumeAmbient();
     _entrance.value = 1;
+    if (!hadInteraction) return;
     _cancelTravel();
     _dragging = false;
     _lastPointerAngle = null;
@@ -458,7 +526,10 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       _consumeAmbient();
       _entrance.value = 1;
     }
-    if (_sameIds(oldIds, newIds)) return;
+    if (_sameIds(oldIds, newIds)) {
+      _syncIdleDrift();
+      return;
+    }
 
     // The roster itself changed (people added, removed, reordered,
     // or a different world). Settle any in-flight gesture, then
@@ -474,6 +545,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       _focusedIndex = 0;
       _focusedId = null;
       _windowStart = 0;
+      _syncIdleDrift();
       return;
     }
 
@@ -509,6 +581,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
         );
 
     _setMotionValueSilently(_rotation);
+    _syncIdleDrift();
 
     if (_focusedId != _lastPublishedId) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -648,8 +721,15 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   }
 
   void _catchSpin(PointerDownEvent event) {
+    _heldPointers.add(event.pointer);
+    _syncIdleDrift();
     _caughtSpin = _coasting;
     if (_coasting) setState(_cancelTravel);
+  }
+
+  void _releasePointer(PointerEvent event) {
+    _heldPointers.remove(event.pointer);
+    _syncIdleDrift();
   }
 
   void _beginDrag(
@@ -706,6 +786,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     final measured = (delta / elapsed).clamp(-8.0, 8.0).toDouble();
     final blend = 1 - math.exp(-elapsed / .055);
     _angularVelocity += (measured - _angularVelocity) * blend;
+    if (delta.abs() > .002) _driftDirection = delta.sign;
 
     final nextRotation = _rotation + delta;
 
@@ -763,6 +844,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
         count: _items.length,
       );
       if (spin != null) {
+        _driftDirection = spin.distance.sign;
         await _travelToIndex(
           spin.destination,
           _rotation + spin.distance,
@@ -799,6 +881,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     }
 
     _caughtSpin = false;
+    _idleDrift.stop();
+    if (widget.continuousDrift) _consumeAmbient();
     final carriedVelocity =
         entryVelocity ?? (_targetIndex == null ? 0.0 : _motion.velocity);
     _entrance.value = 1;
@@ -813,6 +897,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       });
       _setMotionValueSilently(target);
       _publishFocus(index, haptic: true);
+      _syncIdleDrift();
       return;
     }
 
@@ -858,6 +943,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       widget.controller?._pendingFocusId = null;
     });
     _publishFocus(index, haptic: true);
+    _syncIdleDrift();
   }
 
   /// Focuses the person with [id] wherever they are in the roster,
@@ -865,14 +951,17 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   /// is what keeps every authorized person reachable past the
   /// render cap.
   void _focusById(String id) {
-    if ((_focusedId == id && _targetIndex == null && !_caughtSpin) ||
-        widget.controller?.pendingFocusId == id) {
-      return;
-    }
-
+    if (widget.controller?.pendingFocusId == id) return;
     final rosterIndex = _rosterIndexOfId(id);
-
-    if (rosterIndex < 0) {
+    if (rosterIndex < 0) return;
+    final localIndex = rosterIndex - _windowStart;
+    final alreadyFront = localIndex >= 0 &&
+        localIndex < _items.length &&
+        _normalize(_focusAngle - _angleForIndex(localIndex)).abs() < .001;
+    if (_focusedId == id &&
+        _targetIndex == null &&
+        !_caughtSpin &&
+        (alreadyFront || !widget.continuousDrift && widget.allowOpeningDrift)) {
       return;
     }
 
@@ -995,6 +1084,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
             return Listener(
               onPointerDown: _catchSpin,
+              onPointerUp: _releasePointer,
+              onPointerCancel: _releasePointer,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onPanStart: (details) {

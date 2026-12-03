@@ -71,6 +71,7 @@ class MyCircleScreen extends StatefulWidget {
     this.archiveCircleAction,
     this.unarchiveCircleAction,
     this.onFindPeople,
+    this.enableIdleOrbit = true,
   });
 
   final MyCircleUidProvider? uidProvider;
@@ -88,6 +89,9 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? archiveCircleAction;
   final MyCircleCircleAction? unarchiveCircleAction;
   final VoidCallback? onFindPeople;
+
+  /// Enables the ambient drift and its pause control for this view.
+  final bool enableIdleOrbit;
 
   @override
   State<MyCircleScreen> createState() => _MyCircleScreenState();
@@ -118,6 +122,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
   int _worldTravelDirection = 1;
   bool _worldTravelSwapped = false;
+  bool _orbitPaused = false;
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -1514,6 +1519,9 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                         child: PolycircleSpatialOrbit<Map<String, dynamic>>(
                           controller: _orbitController,
                           cinematic: true,
+                          allowOpeningDrift: false,
+                          continuousDrift:
+                              widget.enableIdleOrbit && !_orbitPaused,
                           allowCinematicEntry: _pendingWorldId == null,
                           hiddenItemIds: migratingIds,
                           topologyLinks: topologyLinks,
@@ -1566,6 +1574,27 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             avatarBuilder: _personPhoto,
                             labelBuilder: _name,
                             orbitHeight: 430,
+                          ),
+                        ),
+                      ),
+                    if (widget.enableIdleOrbit &&
+                        !_reduceMotion &&
+                        _pendingWorldId == null &&
+                        active.people.length > 1)
+                      Positioned(
+                        top: 8,
+                        right: 14,
+                        child: IconButton.filledTonal(
+                          tooltip: _orbitPaused
+                              ? 'Resume orbit drift'
+                              : 'Pause orbit drift',
+                          onPressed: () => setState(() {
+                            _orbitPaused = !_orbitPaused;
+                          }),
+                          icon: Icon(
+                            _orbitPaused
+                                ? Icons.play_arrow_rounded
+                                : Icons.pause_rounded,
                           ),
                         ),
                       ),
