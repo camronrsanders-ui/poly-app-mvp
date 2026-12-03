@@ -68,7 +68,7 @@ class _FakeDiscoverPageState extends State<_FakeDiscoverPage> {
   }
 }
 
-Future<void> pumpShellWithFakeDiscover(
+Future<void> _pumpShellWithFakeDiscover(
   WidgetTester tester, {
   required _DiscoverAttempts attempts,
   required Map<int, int> buildCounts,
@@ -239,7 +239,7 @@ void main() {
       final attempts = _DiscoverAttempts();
       final builds = <int, int>{};
 
-      await pumpShellWithFakeDiscover(
+      await _pumpShellWithFakeDiscover(
         tester,
         attempts: attempts,
         buildCounts: builds,
