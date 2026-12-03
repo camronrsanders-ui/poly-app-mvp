@@ -440,8 +440,17 @@ void main() {
       // that its Firestore-backed view resolves, and that Back returns to the
       // existing orbit without creating or changing any relationship card.
       await tester.tap(find.byTooltip('Circle options'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Manage relationships'));
+      // The orbit intentionally animates behind the menu. Wait for the
+      // real control to become tappable, not for all frames to stop.
+      final manageRelationships =
+          find.text('Manage relationships').hitTestable();
+      await waitForFinder(
+        tester,
+        manageRelationships,
+        description: 'tappable Manage relationships menu item',
+        maxPumps: 16,
+      );
+      await tester.tap(manageRelationships);
       await waitForFinder(
         tester,
         find.text('Manage My Circle'),

@@ -24,13 +24,9 @@ test('Circle orbit honors platform reduced-motion signals', () => {
 });
 
 test('reduced motion gates off inertia-driven travel after a drag', () => {
-  // Widget-test coverage of this branch is not possible in the
-  // current harness (the stock GestureDetector pan delivers no
-  // usable updates there — see the note in
-  // test/polycircle_spatial_orbit_test.dart), so the gate itself
-  // is pinned here at source level.
-  assert.match(orbit, /!_reduceMotion && velocity\.abs\(\) > \.08/);
-  assert.match(orbit, /FrictionSimulation/);
+  // Widget tests also check the post-release positions with both policies.
+  assert.match(orbit, /!_reduceMotion && allowFling/);
+  assert.match(orbit, /if \(!_reduceMotion\) \{\s+final spin = OrbitSpinMotion\.plan/);
 });
 
 test('Circle orbit focus is anchored to a person, not a list position', () => {

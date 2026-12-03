@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
+import 'package:polycircle/widgets/celestial_portrait.dart';
 import 'package:polycircle/widgets/polycircle_spatial_orbit.dart';
 
 Map<String, dynamic> connection(
@@ -112,6 +113,7 @@ Future<void> pumpCircle(
   MyCircleCircleAction? unarchiveCircleAction,
   VoidCallback? onFindPeople,
   bool reduceMotion = false,
+  bool enableIdleOrbit = false,
 }) async {
   tester.view.physicalSize = const Size(1100, 1800);
   tester.view.devicePixelRatio = 1;
@@ -133,6 +135,7 @@ Future<void> pumpCircle(
       home: Scaffold(
         body: MyCircleScreen(
           uidProvider: () => 'owner-1',
+          enableIdleOrbit: enableIdleOrbit,
           loadConnections: loadConnections,
           loadProfile: loadProfile ?? defaultProfile,
           loadSnapshot: loadSnapshot ?? defaultSnapshot,
@@ -151,10 +154,266 @@ Future<void> pumpCircle(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (enableIdleOrbit && !reduceMotion) {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+  } else {
+    await tester.pumpAndSettle();
+  }
 }
 
 void main() {
+  for (final reduced in [false, true]) {
+    testWidgets(
+      reduced
+          ? 'Reduce Motion keeps the backdrop still'
+          : 'the galaxy moves independently and shares the scene pause control',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          enableIdleOrbit: true,
+          reduceMotion: reduced,
+          loadConnections: () async => [connection('Avery', 'Avery')],
+        );
+        // With only one person the orbit itself does not rotate.
+        final orbit =
+            tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+          find.byWidgetPredicate(isSpatialOrbit),
+        );
+        final controller = orbit.controller!;
+        final people = controller.normalizedPositions;
+        final finder = find.byKey(const ValueKey('circle-galaxy-drift'));
+        Offset offset() {
+          final v = tester.widget<Transform>(finder).transform.getTranslation();
+          return Offset(v.x, v.y);
+        }
+
+        final first = offset();
+        final originalImage = tester.element(find.byWidgetPredicate((widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage)
+                .assetName
+                .endsWith('galaxy_light.webp')));
+        await tester.pump(const Duration(seconds: 5));
+        expect(controller.normalizedPositions, people);
+        expect(find.text('Avery, 30'), findsOneWidget);
+        if (reduced) {
+          expect(offset(), first);
+          expect(find.byTooltip('Pause scene motion'), findsNothing);
+          return;
+        }
+
+        expect((offset() - first).distance, greaterThan(3));
+        expect(originalImage.mounted, isTrue);
+        await tester.tap(find.byTooltip('Pause scene motion'));
+        await tester.pump();
+        final paused = offset();
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), paused);
+        await tester.tap(find.byTooltip('Resume scene motion'));
+        await tester.pump();
+        expect((offset() - paused).distance, lessThan(.001));
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), isNot(paused));
+
+        final beforeSwitch = offset();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), beforeSwitch);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect((offset() - beforeSwitch).distance, lessThan(.001));
+        await tester.pump(const Duration(seconds: 4));
+        expect(offset(), isNot(beforeSwitch));
+      },
+    );
+  }
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      reduced
+          ? 'system Reduce Motion blocks continuous orbit drift'
+          : 'natural drift keeps the same focus and can be paused and resumed',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          enableIdleOrbit: true,
+          reduceMotion: reduced,
+          loadConnections: () async => [
+            for (final name in ['Ana', 'Bo', 'Cy', 'Di', 'Ell'])
+              connection(name, name),
+          ],
+        );
+        final orbit =
+            tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+          find.byWidgetPredicate(isSpatialOrbit),
+        );
+        final controller = orbit.controller!;
+        final first = controller.normalizedPositions;
+        await tester.pump(const Duration(seconds: 3));
+        final afterDrift = controller.normalizedPositions;
+        if (reduced) {
+          expect(find.byTooltip('Pause scene motion'), findsNothing);
+          expect(afterDrift, first);
+          return;
+        }
+        expect(
+            (afterDrift['Ana']! - first['Ana']!).distance, greaterThan(.005));
+        expect(find.text('Ana, 30'), findsOneWidget);
+        await tester.tap(find.byTooltip('Pause scene motion'));
+        await tester.pump();
+        final paused = controller.normalizedPositions;
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, paused);
+        await tester.tap(find.byTooltip('Resume scene motion'));
+        await tester.pump();
+        expect(controller.normalizedPositions, paused);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(paused));
+
+        final beforeHold = controller.normalizedPositions;
+        final orbitRect =
+            tester.getRect(find.byWidgetPredicate(isSpatialOrbit));
+        final finger = await tester.startGesture(orbitRect.center);
+        await tester.pump(const Duration(seconds: 2));
+        expect(controller.normalizedPositions, beforeHold);
+        await finger.up();
+        await tester.pump();
+        expect(controller.normalizedPositions, beforeHold);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(beforeHold));
+        expect(find.text('Ana, 30'), findsOneWidget);
+
+        final beforeBackground = controller.normalizedPositions;
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, beforeBackground);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(controller.normalizedPositions, beforeBackground);
+        await tester.pump(const Duration(seconds: 3));
+        expect(controller.normalizedPositions, isNot(beforeBackground));
+      },
+    );
+  }
+
+  testWidgets(
+      'loaded YOU portrait survives the entire flick without remounting',
+      (tester) async {
+    final ownerPhoto = Uri.parse('https://fixture.invalid/owner.jpg');
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [
+        for (final name in ['Ana', 'Bo', 'Cy', 'Di', 'Ell'])
+          connection(name, name),
+      ],
+      loadVisiblePhotos: (id) async => id == 'owner-1'
+          ? [VisibleProfilePhoto(photoId: 'owner-photo', url: ownerPhoto)]
+          : [],
+    );
+    final owner = find.byWidgetPredicate(
+      (widget) => widget is CelestialPortrait && widget.isOwner,
+    );
+    final image = find.descendant(of: owner, matching: find.byType(Image));
+    expect(image, findsOneWidget);
+    final mountedPhoto = tester.element(image);
+
+    final orbit = find.byWidgetPredicate(isSpatialOrbit);
+    final rect = tester.getRect(orbit);
+    await tester.timedDragFrom(
+      rect.topLeft + Offset(rect.width / 2 - 105, rect.height * .43 + 82),
+      const Offset(196, 0),
+      const Duration(milliseconds: 123),
+      frequency: 120,
+    );
+    for (var frame = 0; frame < 55; frame++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(image, findsOneWidget,
+          reason: 'owner photo absent on frame $frame');
+      expect(tester.element(image), same(mountedPhoto),
+          reason: 'owner photo remounted on frame $frame');
+    }
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('orbit frames use authorized photos and preserve the fallback',
+      (tester) async {
+    final approved = Uri.parse('https://fixture.invalid/avatar.jpg');
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [
+        connection('avery', 'Avery'),
+        connection('reese', 'Reese'),
+      ],
+      loadVisiblePhotos: (id) async => id == 'avery'
+          ? [VisibleProfilePhoto(photoId: 'photo', url: approved)]
+          : [],
+    );
+
+    final frames = tester.widgetList<CelestialPortrait>(
+      find.byType(CelestialPortrait),
+    );
+    expect(frames.where((frame) => frame.isOwner), hasLength(1));
+    expect(frames.where((frame) => !frame.isOwner), hasLength(2));
+    final images = tester.widgetList<Image>(find.byType(Image));
+    expect(
+      images.map((image) => image.image).whereType<ResizeImage>().where(
+            (image) => image.imageProvider == NetworkImage(approved.toString()),
+          ),
+      hasLength(1),
+    );
+    expect(find.text('R'), findsOneWidget);
+    expect(find.text('Connected to you'), findsOneWidget);
+  });
+
+  testWidgets('My Circle shows a decorative galaxy without replacing controls',
+      (tester) async {
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [connection('avery', 'Avery')],
+    );
+    final galaxy = find.byWidgetPredicate((widget) =>
+        widget is Image &&
+        widget.image is AssetImage &&
+        (widget.image as AssetImage).assetName ==
+            'assets/circle/galaxy_light.webp');
+    expect(galaxy, findsOneWidget);
+    expect(tester.widget<Image>(galaxy).excludeFromSemantics, isTrue);
+    expect(find.text('Connected to you'), findsOneWidget);
+    expect(find.text('View'), findsOneWidget);
+  });
+
+  testWidgets(
+    'rapid Next presses advance from the pending target, not the old panel',
+    (tester) async {
+      await pumpCircle(
+        tester,
+        loadConnections: () async => [
+          openConnection('one', 'Avery'),
+          openConnection('two', 'Charlie'),
+          openConnection('three', 'Morgan'),
+          openConnection('four', 'Riley'),
+        ],
+      );
+      final next = find.byTooltip('Next person');
+      await tester.tap(next);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+
+      final orbit = tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+        find.byWidgetPredicate(isSpatialOrbit),
+      );
+      expect(orbit.controller!.pendingFocusId, isNull);
+      expect(find.text('Morgan'), findsAtLeastNWidgets(1));
+      expect(find.text('Charlie'), findsNothing);
+      expect(find.text('Connected to you'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'Load failure exposes a working My Circle retry',
     (tester) async {
