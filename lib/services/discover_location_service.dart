@@ -148,3 +148,40 @@ class PlatformDiscoverLocationProvider implements DiscoverLocationProvider {
     }
   }
 }
+
+/// Session-scoped record of the last successful Discover location write.
+///
+/// The `updateDiscoverLocation` callable is rate-limited server-side
+/// (12 writes per hour), and the app shell remounts Discover on every
+/// entry, disposing the screen's State. Holding the last successful write
+/// in this session object — shared by default, in memory only — lets a
+/// remounted Discover reuse a still-fresh stored location instead of
+/// rewriting it on every entry. Only successful writes are recorded: a
+/// failed write leaves the session untouched, so the next mount retries
+/// the write instead of treating the location as current.
+class DiscoverLocationSession {
+  DiscoverLocationSession();
+
+  /// The session shared by every production Discover screen. Tests inject
+  /// their own instance for isolation.
+  static final DiscoverLocationSession shared = DiscoverLocationSession();
+
+  DateTime? _lastSuccessfulLocationWriteAt;
+
+  /// When the last successful location write completed during this app
+  /// session, or null when no write has succeeded yet.
+  DateTime? get lastSuccessfulLocationWriteAt =>
+      _lastSuccessfulLocationWriteAt;
+
+  /// Whether a successful write exists that is younger than [interval].
+  bool hasFreshLocationWrite(DateTime now, Duration interval) {
+    final writtenAt = _lastSuccessfulLocationWriteAt;
+    return writtenAt != null && now.difference(writtenAt) < interval;
+  }
+
+  /// Records a successful location write at [writtenAt]. Callers must
+  /// only record writes the server accepted.
+  void recordSuccessfulLocationWrite(DateTime writtenAt) {
+    _lastSuccessfulLocationWriteAt = writtenAt;
+  }
+}
