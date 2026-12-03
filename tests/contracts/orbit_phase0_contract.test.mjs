@@ -29,8 +29,8 @@ test('reduced motion gates off inertia-driven travel after a drag', () => {
   // usable updates there — see the note in
   // test/polycircle_spatial_orbit_test.dart), so the gate itself
   // is pinned here at source level.
-  assert.match(orbit, /!_reduceMotion && velocity\.abs\(\) > \.08/);
-  assert.match(orbit, /FrictionSimulation/);
+  assert.match(orbit, /!_reduceMotion && allowFling/);
+  assert.match(orbit, /_focusIndex\(index, entryVelocity: velocity\)/);
 });
 
 test('Circle orbit focus is anchored to a person, not a list position', () => {

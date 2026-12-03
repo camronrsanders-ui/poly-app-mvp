@@ -156,6 +156,34 @@ Future<void> pumpCircle(
 
 void main() {
   testWidgets(
+    'rapid Next presses advance from the pending target, not the old panel',
+    (tester) async {
+      await pumpCircle(
+        tester,
+        loadConnections: () async => [
+          openConnection('one', 'Avery'),
+          openConnection('two', 'Charlie'),
+          openConnection('three', 'Morgan'),
+          openConnection('four', 'Riley'),
+        ],
+      );
+      final next = find.byTooltip('Next person');
+      await tester.tap(next);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+
+      final orbit = tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+        find.byWidgetPredicate(isSpatialOrbit),
+      );
+      expect(orbit.controller!.pendingFocusId, isNull);
+      expect(find.text('Morgan'), findsAtLeastNWidgets(1));
+      expect(find.text('Charlie'), findsNothing);
+      expect(find.text('Connected to you'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'Load failure exposes a working My Circle retry',
     (tester) async {
       var loads = 0;

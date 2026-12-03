@@ -47,6 +47,7 @@ PolycircleSpatialOrbit<_Person> _orbit({
   required List<String> focusedLog,
   PolycircleSpatialOrbitController? controller,
   String Function(_Person person)? semanticsLabelBuilder,
+  bool cinematic = false,
 }) {
   return PolycircleSpatialOrbit<_Person>(
     items: people,
@@ -62,6 +63,7 @@ PolycircleSpatialOrbit<_Person> _orbit({
     onFocused: (person) => focusedLog.add(person.id),
     onOpen: (_) {},
     controller: controller,
+    cinematic: cinematic,
     height: 400,
   );
 }
@@ -102,6 +104,147 @@ Offset _pointAt(
 // covered by widget tests here and in my_circle_screen_test.dart.
 
 void main() {
+  test('distance sets duration and the release curve is monotone', () {
+    const step = math.pi / 6;
+    expect(
+      OrbitFocusMotion.duration(math.pi),
+      greaterThan(OrbitFocusMotion.duration(step)),
+    );
+    for (final velocity in [-4.4, 0.0, 4.4, 30.0]) {
+      final curve = OrbitFocusMotion.curve(
+        step,
+        velocity,
+        OrbitFocusMotion.duration(step),
+      );
+      expect(curve.transform(0), 0);
+      expect(curve.transform(1), 1);
+      var last = 0.0;
+      for (var i = 1; i <= 100; i++) {
+        final value = curve.transform(i / 100);
+        expect(value, greaterThanOrEqualTo(last));
+        expect(value, lessThanOrEqualTo(1));
+        last = value;
+      }
+      expect(1 - curve.transform(.999), lessThan(.00001));
+    }
+  });
+
+  testWidgets(
+    'focus travel commits only the destination on arrival',
+    (tester) async {
+      final controller = PolycircleSpatialOrbitController();
+      final log = <String>[];
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            people: const [_ana, _bo, _cy, _di],
+            focusedLog: log,
+            controller: controller,
+            cinematic: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      controller.focusItem('cy');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(controller.pendingFocusId, 'cy');
+      expect(find.text('Ana'), findsOneWidget);
+      expect(log, isEmpty);
+
+      await tester.pumpAndSettle();
+      expect(controller.pendingFocusId, isNull);
+      expect(find.text('Cy'), findsOneWidget);
+      expect(log, ['cy']);
+    },
+  );
+
+  testWidgets('retarget and roster removal cancel the old destination', (
+    tester,
+  ) async {
+    final controller = PolycircleSpatialOrbitController();
+    final log = <String>[];
+    Widget app(List<_Person> people) => _testApp(
+          _orbit(
+            people: people,
+            focusedLog: log,
+            controller: controller,
+            cinematic: true,
+          ),
+        );
+    await tester.pumpWidget(app(const [_ana, _bo, _cy, _di]));
+    await tester.pumpAndSettle();
+    controller.focusItem('cy');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    controller.focusItem('bo');
+    await tester.pumpAndSettle();
+    expect(log, ['bo']);
+
+    controller.focusItem('di');
+    await tester.pump();
+    await tester.pumpWidget(app(const [_ana, _bo, _cy]));
+    await tester.pumpAndSettle();
+    expect(controller.pendingFocusId, isNull);
+    expect(find.byKey(const ValueKey('avatar-di')), findsNothing);
+    expect(find.text('Bo'), findsOneWidget);
+    expect(log, ['bo']);
+  });
+
+  testWidgets(
+      'reduced motion settles active focus and makes later focus instant', (
+    tester,
+  ) async {
+    final controller = PolycircleSpatialOrbitController();
+    final log = <String>[];
+    Widget scene({required bool reduced}) => _testApp(
+          _orbit(
+            people: const [_ana, _bo, _cy],
+            focusedLog: log,
+            controller: controller,
+            cinematic: true,
+          ),
+          reduceMotion: reduced,
+        );
+    await tester.pumpWidget(scene(reduced: false));
+    await tester.pumpAndSettle();
+    controller.focusItem('bo');
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(log, ['bo']);
+
+    controller.focusItem('cy');
+    await tester.pump();
+    await tester.pumpWidget(scene(reduced: true));
+    await tester.pumpAndSettle();
+    expect(log, ['bo', 'cy']);
+
+    controller.focusItem('ana');
+    await tester.pump();
+    expect(find.text('Ana'), findsOneWidget);
+    expect(log, ['bo', 'cy', 'ana']);
+  });
+
+  testWidgets('opening drift moves the sky scene without publishing focus',
+      (tester) async {
+    final controller = PolycircleSpatialOrbitController();
+    final log = <String>[];
+    await tester.pumpWidget(_testApp(_orbit(
+      people: const [_ana, _bo, _cy],
+      focusedLog: log,
+      controller: controller,
+      cinematic: true,
+    )));
+    final start = controller.normalizedPositions['ana']!;
+    await tester.pump(const Duration(seconds: 4));
+    final during = controller.normalizedPositions['ana']!;
+    expect((during - start).distance, greaterThan(.003));
+    expect(find.text('Ana'), findsOneWidget);
+    expect(log, isEmpty);
+    await tester.pumpAndSettle();
+  });
+
   group('SpatialOrbitVisuals', () {
     test('sparse populations get larger nodes', () {
       expect(SpatialOrbitVisuals.baseNodeSize(1), 108);

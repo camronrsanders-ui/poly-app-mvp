@@ -69,7 +69,7 @@ test('orbit supports physical rotation and momentum', () => {
   assert.match(orbit, /_pointerAngle/);
   assert.match(orbit, /onPanStart/);
   assert.match(orbit, /onPanUpdate/);
-  assert.match(orbit, /FrictionSimulation/);
+  assert.match(orbit, /_focusIndex\(index, entryVelocity: velocity\)/);
   assert.match(orbit, /HapticFeedback\.selectionClick/);
 });
 

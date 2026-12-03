@@ -331,23 +331,16 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     if (people.length < 2) return;
 
-    final selected = _selectedIn(world);
+    final selectedId =
+        _orbitController.pendingFocusId ?? _uidOf(_selectedIn(world));
 
-    final from = people.indexWhere(
-      (person) => person['uid'] == selected['uid'],
-    );
+    final from = people.indexWhere((person) => _uidOf(person) == selectedId);
 
     final count = people.length;
 
     final next = people[((from + delta) % count + count) % count];
 
-    setState(() {
-      _focused = next;
-    });
-
-    _orbitController.focusItem(
-      _uidOf(next),
-    );
+    _orbitController.focusItem(_uidOf(next));
   }
 
   Future<void> _openWorldPeople(
@@ -371,13 +364,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     if (!mounted || person == null) return;
 
-    setState(() {
-      _focused = person;
-    });
-
-    _orbitController.focusItem(
-      _uidOf(person),
-    );
+    _orbitController.focusItem(_uidOf(person));
   }
 
   Future<_UniverseModel> _load() async {
@@ -1352,6 +1339,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             width: double.infinity,
             height: double.infinity,
             fit: BoxFit.cover,
+            // Orbit portraits top out near 120dp. Avoid full-size decode
+            // for thumbnails; the profile owns its own image sizing.
+            cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
+                .ceil()
+                .clamp(128, 512),
             errorBuilder: (_, __, ___) => _personFallback(person),
           );
         }
@@ -1520,6 +1512,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                         ),
                         child: PolycircleSpatialOrbit<Map<String, dynamic>>(
                           controller: _orbitController,
+                          cinematic: true,
+                          allowCinematicEntry: _pendingWorldId == null,
                           hiddenItemIds: migratingIds,
                           topologyLinks: topologyLinks,
                           items: active.people,
