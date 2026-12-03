@@ -32,6 +32,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  int _discoverEntries = 0;
   late final List<Widget?> _pages;
 
   static const _titles = [
@@ -69,12 +70,34 @@ class _MainShellState extends State<MainShell> {
   }
 
   bool _refreshOnEntry(int index) =>
-      index == 1 || index == 2 || index == 3 || index == 4;
+      index == 0 || index == 1 || index == 2 || index == 3 || index == 4;
+
+  /// Builds the page stored for [index] when its tab is (re-)entered.
+  ///
+  /// Discover runs its location and candidate load exactly once, from
+  /// initState, and latches the outcome: a failed first load stays on screen
+  /// until the page is remounted, and Discover has no reload of its own.
+  /// A same-type widget swap cannot fix that — Flutter keeps the existing
+  /// State, so initState never re-runs. Keying each Discover entry forces a
+  /// remount, which re-runs the initialization and clears a latched
+  /// first-load failure. Every other tab keeps the plain rebuild it has
+  /// always had.
+  Widget _buildEntryPage(int index) {
+    final page = _buildPage(index);
+    if (index != 0) {
+      return page;
+    }
+    _discoverEntries += 1;
+    return KeyedSubtree(
+      key: ValueKey<int>(_discoverEntries),
+      child: page,
+    );
+  }
 
   void _selectTab(int value) {
     if (value == _index) {
       if (_refreshOnEntry(value)) {
-        setState(() => _pages[value] = _buildPage(value));
+        setState(() => _pages[value] = _buildEntryPage(value));
       }
       return;
     }
@@ -89,9 +112,11 @@ class _MainShellState extends State<MainShell> {
       // Connections and Messages reflect security-sensitive relationship state.
       // Rebuild them whenever the user enters the tab so an ended/blocked
       // connection cannot remain visible from an IndexedStack cache after the
-      // trusted backend has already revoked access.
+      // trusted backend has already revoked access. Discover is rebuilt the
+      // same way so entering it retries a first load that failed when the
+      // shell was created.
       if (_refreshOnEntry(value)) {
-        _pages[value] = _buildPage(value);
+        _pages[value] = _buildEntryPage(value);
       } else {
         _pages[value] ??= _buildPage(value);
       }
