@@ -209,6 +209,8 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
       _PolycircleSpatialOrbitState<T>();
 }
 
+enum _OrbitLayer { owner }
+
 class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   static const double _focusAngle = math.pi / 2;
@@ -1077,11 +1079,14 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                       _buildNode(
                         context: context,
                         node: node,
+                        sceneCenter: center,
                       ),
 
-                    // The center sphere occludes
-                    // distant members.
+                    // Members cross the depth boundary and move between
+                    // keyed siblings. Keep the owner subtree mounted so its
+                    // completed photo Future cannot fall back to waiting.
                     Positioned(
+                      key: const ValueKey(_OrbitLayer.owner),
                       left: center.dx - 52,
                       top: center.dy - 52,
                       child: SizedBox(
@@ -1118,6 +1123,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                       _buildNode(
                         context: context,
                         node: node,
+                        sceneCenter: center,
                       ),
 
                     // Relationship terminology belongs above
@@ -1158,6 +1164,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   Widget _buildNode({
     required BuildContext context,
     required _ProjectedNode node,
+    required Offset sceneCenter,
   }) {
     final colors = Theme.of(context).colorScheme;
 
@@ -1219,6 +1226,11 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     final displayedSize = baseSize * finalScale;
 
+    final towardOwner = sceneCenter - node.position;
+    final viewLight = towardOwner / math.max(towardOwner.distance, 36);
+    final lightFrom =
+        Offset(viewLight.dx * .48 - .11, viewLight.dy * .28 - .39);
+
     return Positioned(
       key: ValueKey(widget.itemId(item)),
       left: node.position.dx - displayedSize / 2,
@@ -1256,6 +1268,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                   CelestialPortrait(
                     diameter: displayedSize,
                     focused: focused,
+                    depth: depth01,
+                    lightFrom: lightFrom,
                     child: widget.avatarBuilder(context, item, focused),
                   )
                 else
@@ -2003,12 +2017,38 @@ class _ProjectedRingPainter extends CustomPainter {
           path.lineTo(point.dx, point.dy);
         }
       }
+      final railBounds = Rect.fromCenter(
+        center: projector.center,
+        width: projector.radius * 2.25,
+        height: projector.radius,
+      );
+      if (front) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 5
+            ..color = const Color(0x215779ed),
+        );
+      }
       canvas.drawPath(
         path,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = front ? 1.25 : .7
-          ..color = const Color(0xffb6cdff).withAlpha(front ? 64 : 28),
+          ..strokeWidth = front ? 1.45 : .75
+          ..shader = LinearGradient(
+            colors: front
+                ? const [
+                    Color(0x35b6cdff),
+                    Color(0x81bcdbff),
+                    Color(0x5d9487ed)
+                  ]
+                : const [
+                    Color(0x34b6cdff),
+                    Color(0x16b6cdff),
+                    Color(0x30a296ef)
+                  ],
+          ).createShader(railBounds),
       );
       return;
     }

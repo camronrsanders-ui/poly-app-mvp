@@ -156,6 +156,45 @@ Future<void> pumpCircle(
 }
 
 void main() {
+  testWidgets(
+      'loaded YOU portrait survives the entire flick without remounting',
+      (tester) async {
+    final ownerPhoto = Uri.parse('https://fixture.invalid/owner.jpg');
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [
+        for (final name in ['Ana', 'Bo', 'Cy', 'Di', 'Ell'])
+          connection(name, name),
+      ],
+      loadVisiblePhotos: (id) async => id == 'owner-1'
+          ? [VisibleProfilePhoto(photoId: 'owner-photo', url: ownerPhoto)]
+          : [],
+    );
+    final owner = find.byWidgetPredicate(
+      (widget) => widget is CelestialPortrait && widget.isOwner,
+    );
+    final image = find.descendant(of: owner, matching: find.byType(Image));
+    expect(image, findsOneWidget);
+    final mountedPhoto = tester.element(image);
+
+    final orbit = find.byWidgetPredicate(isSpatialOrbit);
+    final rect = tester.getRect(orbit);
+    await tester.timedDragFrom(
+      rect.topLeft + Offset(rect.width / 2 - 105, rect.height * .43 + 82),
+      const Offset(196, 0),
+      const Duration(milliseconds: 123),
+      frequency: 120,
+    );
+    for (var frame = 0; frame < 55; frame++) {
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(image, findsOneWidget,
+          reason: 'owner photo absent on frame $frame');
+      expect(tester.element(image), same(mountedPhoto),
+          reason: 'owner photo remounted on frame $frame');
+    }
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('orbit frames use authorized photos and preserve the fallback',
       (tester) async {
     final approved = Uri.parse('https://fixture.invalid/avatar.jpg');
