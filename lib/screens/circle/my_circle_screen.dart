@@ -10,6 +10,7 @@ import '../../services/connection_service.dart';
 import '../../services/circle_membership_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
+import '../../widgets/celestial_portrait.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
 import '../profile/profile_detail_screen.dart';
@@ -3506,64 +3507,32 @@ class _OwnerWorld extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        Container(
-          width: 110,
-          height: 110,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [
-                colors.primary.withAlpha(70),
-                colors.secondary.withAlpha(25),
-                Colors.transparent,
-              ],
-            ),
-          ),
-        ),
-        Container(
-          width: 91,
-          height: 91,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Colors.white,
-                colors.secondaryContainer,
-                colors.primary,
-              ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colors.primary.withAlpha(75),
-                blurRadius: 32,
-                spreadRadius: 5,
-              ),
-            ],
-          ),
-          child: ClipOval(
-            child: FutureBuilder<List<VisibleProfilePhoto>>(
-              future: photoFuture,
-              builder: (context, snapshot) {
-                final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
+        const SizedBox.square(dimension: 110),
+        CelestialPortrait(
+          diameter: 91,
+          isOwner: true,
+          child: FutureBuilder<List<VisibleProfilePhoto>>(
+            future: photoFuture,
+            builder: (context, snapshot) {
+              final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
 
-                if (photos.isNotEmpty) {
-                  return Image.network(
-                    photos.first.url.toString(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _fallback(context),
-                  );
-                }
+              if (photos.isNotEmpty) {
+                return Image.network(
+                  photos.first.url.toString(),
+                  fit: BoxFit.cover,
+                  cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
+                      .ceil()
+                      .clamp(128, 512),
+                  errorBuilder: (_, __, ___) => _fallback(context),
+                );
+              }
 
-                return _fallback(context);
-              },
-            ),
+              return _fallback(context);
+            },
           ),
         ),
         Positioned(
-          bottom: 0,
+          top: 0,
           child: Container(
             padding: const EdgeInsets.symmetric(
               horizontal: 8,
@@ -3657,11 +3626,19 @@ class _FocusedPersonGlass extends StatelessWidget {
               14,
             ),
             decoration: BoxDecoration(
-              color: colors.surface.withAlpha(205),
-              borderRadius: BorderRadius.circular(25),
-              border: Border.all(
-                color: colors.primary.withAlpha(35),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    colors.primary.withAlpha(28),
+                    colors.surface,
+                  ).withAlpha(237),
+                  colors.surface.withAlpha(244),
+                ],
               ),
+              borderRadius: BorderRadius.circular(25),
+              border: Border.all(color: colors.primary.withAlpha(69)),
             ),
             child: Row(
               children: [

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'celestial_portrait.dart';
+
 class PolycircleSpatialOrbitController {
   Map<String, Offset> _normalizedPositions = const <String, Offset>{};
 
@@ -1250,59 +1252,66 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  width: displayedSize,
-                  height: displayedSize,
-                  padding: EdgeInsets.all(
-                    focused ? 3 : 2,
-                  ),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
+                if (widget.cinematic)
+                  CelestialPortrait(
+                    diameter: displayedSize,
+                    focused: focused,
+                    child: widget.avatarBuilder(context, item, focused),
+                  )
+                else
+                  Container(
+                    width: displayedSize,
+                    height: displayedSize,
+                    padding: EdgeInsets.all(
+                      focused ? 3 : 2,
+                    ),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
 
-                    // A highlight and a darker
-                    // lower-right edge makes the
-                    // photo frame read as a sphere.
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.white.withAlpha(
-                          node.depth >= 0 ? 245 : 170,
-                        ),
-                        colors.secondaryContainer,
-                        colors.primary.withAlpha(
-                          focused ? 215 : 110,
+                      // A highlight and a darker
+                      // lower-right edge makes the
+                      // photo frame read as a sphere.
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.white.withAlpha(
+                            node.depth >= 0 ? 245 : 170,
+                          ),
+                          colors.secondaryContainer,
+                          colors.primary.withAlpha(
+                            focused ? 215 : 110,
+                          ),
+                        ],
+                      ),
+
+                      border: Border.all(
+                        color: focused ? colors.primary : colors.outlineVariant,
+                        width: focused ? 3 : 1.2,
+                      ),
+
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.primary.withAlpha(
+                            focused ? 68 : (8 + depth01 * 32).round(),
+                          ),
+                          blurRadius: focused ? 28 : 8 + depth01 * 18,
+                          spreadRadius: focused ? 4 : 0,
+                          offset: Offset(
+                            0,
+                            4 + depth01 * 8,
+                          ),
                         ),
                       ],
                     ),
-
-                    border: Border.all(
-                      color: focused ? colors.primary : colors.outlineVariant,
-                      width: focused ? 3 : 1.2,
-                    ),
-
-                    boxShadow: [
-                      BoxShadow(
-                        color: colors.primary.withAlpha(
-                          focused ? 68 : (8 + depth01 * 32).round(),
-                        ),
-                        blurRadius: focused ? 28 : 8 + depth01 * 18,
-                        spreadRadius: focused ? 4 : 0,
-                        offset: Offset(
-                          0,
-                          4 + depth01 * 8,
-                        ),
+                    child: ClipOval(
+                      child: widget.avatarBuilder(
+                        context,
+                        item,
+                        focused,
                       ),
-                    ],
-                  ),
-                  child: ClipOval(
-                    child: widget.avatarBuilder(
-                      context,
-                      item,
-                      focused,
                     ),
                   ),
-                ),
                 if (focused) ...[
                   const SizedBox(
                     height: 7,

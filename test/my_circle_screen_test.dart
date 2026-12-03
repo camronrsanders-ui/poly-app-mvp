@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
+import 'package:polycircle/widgets/celestial_portrait.dart';
 import 'package:polycircle/widgets/polycircle_spatial_orbit.dart';
 
 Map<String, dynamic> connection(
@@ -155,6 +156,36 @@ Future<void> pumpCircle(
 }
 
 void main() {
+  testWidgets('orbit frames use authorized photos and preserve the fallback',
+      (tester) async {
+    final approved = Uri.parse('https://fixture.invalid/avatar.jpg');
+    await pumpCircle(
+      tester,
+      loadConnections: () async => [
+        connection('avery', 'Avery'),
+        connection('reese', 'Reese'),
+      ],
+      loadVisiblePhotos: (id) async => id == 'avery'
+          ? [VisibleProfilePhoto(photoId: 'photo', url: approved)]
+          : [],
+    );
+
+    final frames = tester.widgetList<CelestialPortrait>(
+      find.byType(CelestialPortrait),
+    );
+    expect(frames.where((frame) => frame.isOwner), hasLength(1));
+    expect(frames.where((frame) => !frame.isOwner), hasLength(2));
+    final images = tester.widgetList<Image>(find.byType(Image));
+    expect(
+      images.map((image) => image.image).whereType<ResizeImage>().where(
+            (image) => image.imageProvider == NetworkImage(approved.toString()),
+          ),
+      hasLength(1),
+    );
+    expect(find.text('R'), findsOneWidget);
+    expect(find.text('Connected to you'), findsOneWidget);
+  });
+
   testWidgets('My Circle shows a decorative galaxy without replacing controls',
       (tester) async {
     await pumpCircle(
