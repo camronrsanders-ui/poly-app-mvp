@@ -1203,6 +1203,24 @@ void main() {
         description: 'main shell as moderator',
         maxPumps: 240,
       );
+
+      // The independent moderator fixture has no matches. Exercise the
+      // actual empty-Circle button through the shell, not a stub callback.
+      await openNavTab(tester, 'Circle');
+      final findPeople = find.text('Find people').hitTestable();
+      await waitForFinder(
+        tester,
+        findPeople,
+        description: 'Find people in the no-connection Circle',
+      );
+      expect(find.text('Your universe is waiting'), findsOneWidget);
+      await tester.tap(findPeople);
+      await waitForFinder(
+        tester,
+        find.byKey(const ValueKey('discover-dark-navigation')),
+        description: 'Discover reached from empty My Circle',
+      );
+
       await openNavTab(tester, 'Profile');
       await waitForFinder(
         tester,
