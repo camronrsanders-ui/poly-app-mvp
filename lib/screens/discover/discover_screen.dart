@@ -19,6 +19,7 @@ class DiscoverScreen extends StatefulWidget {
     super.key,
     this.discovery,
     this.locationProvider,
+    this.locationSession,
     this.likeUser,
     this.passUser,
     this.onViewProfile,
@@ -28,6 +29,7 @@ class DiscoverScreen extends StatefulWidget {
 
   final DiscoverRepository? discovery;
   final DiscoverLocationProvider? locationProvider;
+  final DiscoverLocationSession? locationSession;
   final Future<bool> Function(String uid)? likeUser;
   final Future<void> Function(String uid)? passUser;
   final ValueChanged<Map<String, dynamic>>? onViewProfile;
@@ -48,6 +50,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 
   late final DiscoverRepository _discovery;
   late final DiscoverLocationProvider _locationProvider;
+  late final DiscoverLocationSession _locationSession;
   late final Future<bool> Function(String uid) _likeUser;
   late final Future<void> Function(String uid) _passUser;
   late final Future<List<VisibleProfilePhoto>> Function(String uid)?
@@ -74,7 +77,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Object? _setupError;
   Object? _pageError;
   DiscoverLocationStatus? _locationProblem;
-  DateTime? _lastLocationRefresh;
 
   @override
   void initState() {
@@ -82,6 +84,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     _discovery = widget.discovery ?? DiscoveryService();
     _locationProvider =
         widget.locationProvider ?? const PlatformDiscoverLocationProvider();
+    _locationSession = widget.locationSession ?? DiscoverLocationSession.shared;
     if (widget.likeUser != null && widget.passUser != null) {
       _likeUser = widget.likeUser!;
       _passUser = widget.passUser!;
@@ -110,7 +113,13 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         _distanceMiles = normalizedDiscoverDistanceMiles(distance);
       });
 
-      final hasLocation = await _refreshLocation(force: true);
+      // Entry never forces a location rewrite. The shell remounts this
+      // screen on every entry, and the updateDiscoverLocation callable is
+      // rate-limited server-side, so _refreshLocation with force: false
+      // reuses the session's last successful write while it is fresh and
+      // writes only when no fresh write exists. A failed write records
+      // nothing in the session, so the next entry retries the write.
+      final hasLocation = await _refreshLocation(force: false);
       if (!mounted) return;
       if (hasLocation) {
         setState(() => _initializing = false);
@@ -132,10 +141,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   }
 
   Future<bool> _refreshLocation({required bool force}) async {
-    final refreshedAt = _lastLocationRefresh;
     if (!force &&
-        refreshedAt != null &&
-        DateTime.now().difference(refreshedAt) < _locationRefreshInterval) {
+        _locationSession.hasFreshLocationWrite(
+          DateTime.now(),
+          _locationRefreshInterval,
+        )) {
       return true;
     }
 
@@ -155,8 +165,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       observedAt: sample.observedAt,
     );
     if (!mounted) return false;
+    _locationSession.recordSuccessfulLocationWrite(DateTime.now());
     setState(() {
-      _lastLocationRefresh = DateTime.now();
       _locationProblem = null;
       _setupError = null;
     });
