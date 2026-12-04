@@ -170,8 +170,7 @@ class DiscoverLocationSession {
 
   /// When the last successful location write completed during this app
   /// session, or null when no write has succeeded yet.
-  DateTime? get lastSuccessfulLocationWriteAt =>
-      _lastSuccessfulLocationWriteAt;
+  DateTime? get lastSuccessfulLocationWriteAt => _lastSuccessfulLocationWriteAt;
 
   /// Whether a successful write exists that is younger than [interval].
   bool hasFreshLocationWrite(DateTime now, Duration interval) {

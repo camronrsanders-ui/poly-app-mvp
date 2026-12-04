@@ -214,8 +214,7 @@ void main() {
     'remount after a failed location write retries the write',
     (tester) async {
       final session = DiscoverLocationSession();
-      final repository = _FakeDiscoverRepository()
-        ..locationUpdateFailures = 1;
+      final repository = _FakeDiscoverRepository()..locationUpdateFailures = 1;
       final location = _FakeLocationProvider(_readyLocation());
 
       await tester.pumpWidget(

@@ -84,8 +84,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     _discovery = widget.discovery ?? DiscoveryService();
     _locationProvider =
         widget.locationProvider ?? const PlatformDiscoverLocationProvider();
-    _locationSession =
-        widget.locationSession ?? DiscoverLocationSession.shared;
+    _locationSession = widget.locationSession ?? DiscoverLocationSession.shared;
     if (widget.likeUser != null && widget.passUser != null) {
       _likeUser = widget.likeUser!;
       _passUser = widget.passUser!;
