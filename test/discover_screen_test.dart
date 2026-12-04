@@ -33,6 +33,7 @@ class _FakeDiscoverRepository implements DiscoverRepository {
   final List<String?> requestedCursors = [];
   int candidateLoads = 0;
   int locationUpdates = 0;
+  int locationUpdateFailures = 0;
 
   @override
   Future<DiscoverPage> loadCandidates({
@@ -81,6 +82,10 @@ class _FakeDiscoverRepository implements DiscoverRepository {
     required DateTime observedAt,
   }) async {
     locationUpdates++;
+    if (locationUpdateFailures > 0) {
+      locationUpdateFailures--;
+      throw StateError('Simulated location write failure.');
+    }
   }
 }
 
@@ -116,6 +121,7 @@ DiscoverLocationOutcome _readyLocation() => DiscoverLocationOutcome(
 Widget _app(
   _FakeDiscoverRepository repository,
   _FakeLocationProvider location, {
+  DiscoverLocationSession? locationSession,
   Future<bool> Function(String uid)? likeUser,
   Future<void> Function(String uid)? passUser,
   Widget Function(String uid)? profileImageBuilder,
@@ -133,6 +139,7 @@ Widget _app(
       body: DiscoverScreen(
         discovery: repository,
         locationProvider: location,
+        locationSession: locationSession ?? DiscoverLocationSession(),
         likeUser: likeUser ?? (_) async => false,
         passUser: passUser ?? (_) async {},
         onViewProfile: (_) {},
@@ -169,6 +176,73 @@ void main() {
     expect(repository.candidateLoads, 1);
     expect(find.text('Profile 0, 25'), findsOneWidget);
   });
+
+  testWidgets(
+    'remount after a successful init reloads candidates without a second location write',
+    (tester) async {
+      final session = DiscoverLocationSession();
+      final repository = _FakeDiscoverRepository();
+      final location = _FakeLocationProvider(_readyLocation());
+
+      await tester.pumpWidget(
+        _app(repository, location, locationSession: session),
+      );
+      await tester.pumpAndSettle();
+
+      expect(repository.locationUpdates, 1);
+      expect(repository.candidateLoads, 1);
+      expect(location.requests, 1);
+
+      // The shell remounts Discover on entry: dispose the screen and
+      // mount a fresh one against the same session.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _app(repository, location, locationSession: session),
+      );
+      await tester.pumpAndSettle();
+
+      // Candidates reload on entry, but the fresh session write is
+      // reused: no second location write and no second GPS read.
+      expect(repository.candidateLoads, 2);
+      expect(repository.locationUpdates, 1);
+      expect(location.requests, 1);
+      expect(find.text('Profile 0, 25'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'remount after a failed location write retries the write',
+    (tester) async {
+      final session = DiscoverLocationSession();
+      final repository = _FakeDiscoverRepository()..locationUpdateFailures = 1;
+      final location = _FakeLocationProvider(_readyLocation());
+
+      await tester.pumpWidget(
+        _app(repository, location, locationSession: session),
+      );
+      await tester.pumpAndSettle();
+
+      // The write failed, so nothing was recorded in the session and no
+      // candidates could load.
+      expect(repository.locationUpdates, 1);
+      expect(repository.candidateLoads, 0);
+      expect(session.lastSuccessfulLocationWriteAt, isNull);
+      expect(find.text('Discover is taking a break'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _app(repository, location, locationSession: session),
+      );
+      await tester.pumpAndSettle();
+
+      // The remount retries the write instead of reusing a success that
+      // never happened; this time it lands and candidates load.
+      expect(repository.locationUpdates, 2);
+      expect(repository.candidateLoads, 1);
+      expect(session.lastSuccessfulLocationWriteAt, isNotNull);
+      expect(find.text('Profile 0, 25'), findsOneWidget);
+    },
+  );
 
   testWidgets('first page is 15 and profile 12 prefetches the next 15',
       (tester) async {

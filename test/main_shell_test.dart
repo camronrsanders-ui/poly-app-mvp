@@ -33,6 +33,67 @@ class _TestShellPage extends StatelessWidget {
   }
 }
 
+class _DiscoverAttempts {
+  int count = 0;
+}
+
+/// A Discover stand-in whose load behaves like the real screen's: the first
+/// initState "load" fails and the failure stays rendered for the life of
+/// that State; only a remount (a fresh initState) retries and succeeds.
+class _FakeDiscoverPage extends StatefulWidget {
+  const _FakeDiscoverPage({required this.attempts});
+
+  final _DiscoverAttempts attempts;
+
+  @override
+  State<_FakeDiscoverPage> createState() => _FakeDiscoverPageState();
+}
+
+class _FakeDiscoverPageState extends State<_FakeDiscoverPage> {
+  late final int _attempt;
+
+  @override
+  void initState() {
+    super.initState();
+    _attempt = ++widget.attempts.count;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Text(
+        _attempt == 1
+            ? 'Discover could not load profiles'
+            : 'Discover profiles loaded',
+      ),
+    );
+  }
+}
+
+Future<void> _pumpShellWithFakeDiscover(
+  WidgetTester tester, {
+  required _DiscoverAttempts attempts,
+  required Map<int, int> buildCounts,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: MainShell(
+        pageBuilder: (index, onFindPeople) {
+          buildCounts[index] = (buildCounts[index] ?? 0) + 1;
+          if (index == 0) {
+            return _FakeDiscoverPage(attempts: attempts);
+          }
+          return _TestShellPage(
+            index: index,
+            onFindPeople: onFindPeople,
+          );
+        },
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> pumpShell(
   WidgetTester tester, {
   required Map<int, int> buildCounts,
@@ -110,7 +171,7 @@ void main() {
   );
 
   testWidgets(
-    'Security-sensitive tabs rebuild when reselected',
+    'Tabs rebuild when reselected',
     (tester) async {
       final builds = <int, int>{};
 
@@ -134,10 +195,14 @@ void main() {
         expect(builds[entry.value], 2);
       }
 
+      // Discover refreshes on entry and on reselect too. It used to be the
+      // one tab that never rebuilt, which froze whatever its first load
+      // produced — including a failure — for the whole session.
       await selectTab(tester, 'Discover');
-      await selectTab(tester, 'Discover');
+      expect(builds[0], 2);
 
-      expect(builds[0], 1);
+      await selectTab(tester, 'Discover');
+      expect(builds[0], 3);
       expect(
         find.byKey(const ValueKey('discover-dark-navigation')),
         findsOneWidget,
@@ -146,7 +211,7 @@ void main() {
   );
 
   testWidgets(
-    'Connections Find people returns to cached Discover',
+    'Connections Find people returns to refreshed Discover',
     (tester) async {
       final builds = <int, int>{};
 
@@ -162,11 +227,50 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Test page 0'), findsOneWidget);
-      expect(builds[0], 1);
+      expect(builds[0], 2);
       expect(
         find.byKey(const ValueKey('discover-dark-navigation')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'Discover retries its load when re-entered after a failed first load',
+    (tester) async {
+      final attempts = _DiscoverAttempts();
+      final builds = <int, int>{};
+
+      await _pumpShellWithFakeDiscover(
+        tester,
+        attempts: attempts,
+        buildCounts: builds,
+      );
+
+      // The shell-creation load failed and latched, exactly like a real
+      // first-load failure on a fresh account.
+      expect(attempts.count, 1);
+      expect(find.text('Discover could not load profiles'), findsOneWidget);
+
+      // The reported journey: a "Find people" tap must be a real retry, not
+      // a reveal of the latched failure. The stub renders its Find people
+      // button on the Connections page; the real shell hands Connections
+      // and My Circle the identical () => _selectTab(0) callback, so this
+      // exercises the same path the My Circle button uses.
+      await selectTab(tester, 'Connect');
+      await tester.tap(find.text('Find people'));
+      await tester.pumpAndSettle();
+
+      expect(attempts.count, 2);
+      expect(find.text('Discover profiles loaded'), findsOneWidget);
+      expect(find.text('Discover could not load profiles'), findsNothing);
+
+      // Direct tab entry retries too: leave and come back via the nav bar.
+      await selectTab(tester, 'Circle');
+      await selectTab(tester, 'Discover');
+
+      expect(attempts.count, 3);
+      expect(find.text('Discover profiles loaded'), findsOneWidget);
     },
   );
 
