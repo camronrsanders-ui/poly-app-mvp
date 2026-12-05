@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/profile/profile_photos_screen.dart';
@@ -383,20 +384,111 @@ void main() {
   );
 
   testWidgets(
-    'Profile photo load failure reports a truthful error',
+    'A failed owner photo list is not empty and can retry in place',
     (tester) async {
+      final retry = Completer<List<ProfileMediaStatus>>();
+      var requests = 0;
       await pumpPhotos(
         tester,
         loadPhotos: () async {
-          throw StateError('load failure');
+          requests++;
+          if (requests == 1) throw StateError('load failure');
+          return retry.future;
         },
       );
-
+      final retryButton = find.text('Retry photos');
+      await scrollTo(tester, retryButton);
       expect(
         find.text('Could not load profile photos right now.'),
         findsOneWidget,
       );
+      expect(find.text('No profile photos yet'), findsNothing);
       expect(find.text('Visible on your profile'), findsNothing);
+      expect(requests, 1);
+
+      await tester.tap(retryButton);
+      await tester.tap(retryButton);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(retryButton, findsNothing);
+      expect(requests, 2);
+
+      retry.complete(const []);
+      await tester.pumpAndSettle();
+      expect(find.text('No profile photos yet'), findsOneWidget);
+      expect(retryButton, findsNothing);
+      expect(requests, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Protected preview retries the trusted access request and never restores a stale URL',
+    (tester) async {
+      const photoId = 'photo-active-view-002';
+      final accessRequests = <String>[];
+      final pending = Completer<Uri>();
+      final uri = Uri.parse('https://example.test/first-protected-url');
+      var listRequests = 0;
+      await pumpPhotos(
+        tester,
+        loadPhotos: () async {
+          listRequests++;
+          return [photoStatus(photoId, 'active')];
+        },
+        getAccessUrl: (id) async {
+          accessRequests.add(id);
+          if (accessRequests.length == 1) {
+            throw StateError('private first access failure');
+          }
+          if (accessRequests.length == 2) return uri;
+          return pending.future;
+        },
+      );
+      final activeLabel = find.text('Visible on your profile');
+      await scrollTo(tester, activeLabel);
+      await tester.tap(activeLabel);
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(Dialog);
+      final retryButton = find.text('Retry photo');
+      final image = find.descendant(of: dialog, matching: find.byType(Image));
+      expect(dialog, findsOneWidget);
+      expect(find.text('This protected photo could not be loaded.'),
+          findsOneWidget);
+      expect(find.text('private first access failure'), findsNothing);
+      expect(image, findsNothing);
+      expect(accessRequests, [photoId]);
+      await tester.tap(retryButton);
+      await tester.pumpAndSettle();
+      expect(dialog, findsOneWidget);
+      expect(accessRequests, [photoId, photoId]);
+      // The default widget-test HTTP client rejects image delivery.
+      expect((tester.widget<Image>(image).image as NetworkImage).url,
+          uri.toString());
+      expect(retryButton, findsOneWidget);
+
+      await tester.tap(retryButton);
+      await tester.tap(retryButton);
+      await tester.pump();
+      expect(dialog, findsOneWidget);
+      expect(image, findsNothing);
+      expect(retryButton, findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(accessRequests, [photoId, photoId, photoId]);
+
+      pending.completeError(
+        FirebaseFunctionsException(
+          code: 'permission-denied',
+          message: 'private denial detail',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(image, findsNothing);
+      expect(retryButton, findsOneWidget);
+      expect(find.text('private denial detail'), findsNothing);
+      expect(listRequests, 1);
+      expect(tester.takeException(), isNull);
     },
   );
 
