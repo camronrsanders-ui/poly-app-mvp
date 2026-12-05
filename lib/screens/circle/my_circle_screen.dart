@@ -357,6 +357,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     final person = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (context) => _WorldPeopleSheet(
         worldName: world.name,
@@ -1753,148 +1754,161 @@ class _CreateCircleSheetState extends State<_CreateCircleSheet> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
-    return Material(
-      color: colors.surface,
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(32),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          12,
-          24,
-          24 + bottomInset,
+    // Reserve keyboard space around the scroll viewport, not inside the
+    // form. Even in landscape the whole form remains reachable by scrolling.
+    return _CircleKeyboardInset(
+      child: Material(
+        color: colors.surface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(32),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Align(
-              alignment: Alignment.center,
-              child: Container(
-                width: 42,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: colors.outlineVariant,
-                  borderRadius: BorderRadius.circular(
-                    999,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 22),
-            Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    colors.primaryContainer,
-                    colors.secondaryContainer,
-                  ],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    blurRadius: 24,
-                    spreadRadius: 2,
-                    color: colors.primary.withAlpha(35),
-                  ),
-                ],
-              ),
-              child: Icon(
-                Icons.bubble_chart_rounded,
-                color: colors.onPrimaryContainer,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'Create a new world',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Give this Circle a name. '
-              'It starts private — nobody joins '
-              'until they accept your invitation.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.45,
-                  ),
-            ),
-            const SizedBox(height: 24),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              maxLength: 60,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submit(),
-              decoration: const InputDecoration(
-                labelText: 'Circle name',
-                hintText: 'House, Chosen Family, Boston Crew…',
-                prefixIcon: Icon(
-                  Icons.blur_on_rounded,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(
-                  18,
-                ),
-                border: Border.all(
-                  color: colors.outlineVariant,
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.verified_user_outlined,
-                    size: 20,
-                    color: colors.primary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Circle membership and '
-                      'relationship labels use '
-                      'separate consent controls.',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            height: 1.35,
-                          ),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Align(
+                alignment: Alignment.center,
+                child: Container(
+                  width: 42,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: colors.outlineVariant,
+                    borderRadius: BorderRadius.circular(
+                      999,
                     ),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 22),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _name.isEmpty ? null : _submit,
-                icon: const Icon(
-                  Icons.add_circle_outline,
-                ),
-                label: const Text(
-                  'Create Circle',
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 22),
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      colors.primaryContainer,
+                      colors.secondaryContainer,
+                    ],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      blurRadius: 24,
+                      spreadRadius: 2,
+                      color: colors.primary.withAlpha(35),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  Icons.bubble_chart_rounded,
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Create a new world',
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Give this Circle a name. '
+                'It starts private — nobody joins '
+                'until they accept your invitation.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+              ),
+              const SizedBox(height: 24),
+              TextField(
+                controller: _controller,
+                autofocus: true,
+                maxLength: 60,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.done,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _submit(),
+                decoration: const InputDecoration(
+                  labelText: 'Circle name',
+                  hintText: 'House, Chosen Family, Boston Crew…',
+                  prefixIcon: Icon(
+                    Icons.blur_on_rounded,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(
+                    18,
+                  ),
+                  border: Border.all(
+                    color: colors.outlineVariant,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.verified_user_outlined,
+                      size: 20,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Circle membership and '
+                        'relationship labels use '
+                        'separate consent controls.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              height: 1.35,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _name.isEmpty ? null : _submit,
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                  ),
+                  label: const Text(
+                    'Create Circle',
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _CircleKeyboardInset extends StatelessWidget {
+  const _CircleKeyboardInset({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: SafeArea(top: false, child: child),
     );
   }
 }
@@ -3871,131 +3885,147 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
         )
         .toList(growable: false);
 
-    return Material(
-      color: colors.surface,
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(32),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: .72,
-        minChildSize: .48,
-        maxChildSize: .92,
-        builder: (
-          context,
-          scrollController,
-        ) {
-          return Column(
-            children: [
-              const SizedBox(height: 12),
-              Container(
-                width: 42,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: colors.outlineVariant,
-                  borderRadius: BorderRadius.circular(
-                    999,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  22,
-                  22,
-                  22,
-                  12,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return _CircleKeyboardInset(
+      child: Material(
+        color: colors.surface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(32),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: .72,
+          minChildSize: .48,
+          maxChildSize: .92,
+          builder: (
+            context,
+            scrollController,
+          ) {
+            return CustomScrollView(
+              controller: scrollController,
+              slivers: [
+                SliverList.list(
                   children: [
-                    Text(
-                      'Everyone in ${widget.worldName}',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 42,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: colors.outlineVariant,
+                          borderRadius: BorderRadius.circular(
+                            999,
                           ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'All ${widget.people.length} people in this world. '
-                      'The orbit shows some of them at a time, but nobody '
-                      'is left out — tap anyone to focus them.',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
                         ),
-                        hintText: 'Search people',
-                        border: OutlineInputBorder(),
                       ),
-                      onChanged: (value) {
-                        setState(() {
-                          _query = value;
-                        });
-                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        22,
+                        22,
+                        22,
+                        12,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Everyone in ${widget.worldName}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'All ${widget.people.length} people in this world. '
+                            'The orbit shows some of them at a time, but nobody '
+                            'is left out — tap anyone to focus them.',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(
+                                Icons.search_rounded,
+                              ),
+                              hintText: 'Search people',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) {
+                              setState(() {
+                                _query = value;
+                              });
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              Expanded(
-                child: visible.isEmpty
-                    ? Center(
-                        child: Text(
-                          'No one matches that search.',
-                          style:
-                              Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: scrollController,
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) {
-                          final person = visible[index];
-                          final name = widget.nameBuilder(person);
-                          final detail = _detail(person);
-                          final uid = person['uid']?.toString() ?? '';
-                          final focused =
-                              uid.isNotEmpty && uid == widget.focusedUid;
-
-                          return ListTile(
-                            leading: CircleAvatar(
-                              child: Text(
-                                name.isEmpty
-                                    ? '?'
-                                    : name.substring(0, 1).toUpperCase(),
-                              ),
+                if (visible.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Text(
+                        'No one matches that search.',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
                             ),
-                            title: Text(name),
-                            subtitle: detail.isEmpty
-                                ? null
-                                : Text(
-                                    detail,
-                                  ),
-                            trailing: focused
-                                ? const Chip(
-                                    label: Text(
-                                      'Focused',
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                  )
-                                : null,
-                            onTap: () {
-                              Navigator.of(context).pop(person);
-                            },
-                          );
-                        },
                       ),
-              ),
-            ],
-          );
-        },
+                    ),
+                  )
+                else
+                  SliverList.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final person = visible[index];
+                      final name = widget.nameBuilder(person);
+                      final detail = _detail(person);
+                      final uid = person['uid']?.toString() ?? '';
+                      final focused =
+                          uid.isNotEmpty && uid == widget.focusedUid;
+
+                      return ListTile(
+                        leading: CircleAvatar(
+                          child: Text(
+                            name.isEmpty
+                                ? '?'
+                                : name.substring(0, 1).toUpperCase(),
+                          ),
+                        ),
+                        title: Text(name),
+                        subtitle: detail.isEmpty
+                            ? null
+                            : Text(
+                                detail,
+                              ),
+                        trailing: focused
+                            ? const Chip(
+                                label: Text(
+                                  'Focused',
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              )
+                            : null,
+                        onTap: () {
+                          Navigator.of(context).pop(person);
+                        },
+                      );
+                    },
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
