@@ -114,6 +114,8 @@ Future<void> pumpCircle(
   VoidCallback? onFindPeople,
   bool reduceMotion = false,
   bool enableIdleOrbit = false,
+  double textScale = 1,
+  bool resizeToAvoidBottomInset = true,
 }) async {
   tester.view.physicalSize = const Size(1100, 1800);
   tester.view.devicePixelRatio = 1;
@@ -126,6 +128,7 @@ Future<void> pumpCircle(
         final media = MediaQuery.of(context);
         return MediaQuery(
           data: media.copyWith(
+            textScaler: TextScaler.linear(textScale),
             disableAnimations: reduceMotion,
             accessibleNavigation: reduceMotion,
           ),
@@ -133,6 +136,7 @@ Future<void> pumpCircle(
         );
       },
       home: Scaffold(
+        resizeToAvoidBottomInset: resizeToAvoidBottomInset,
         body: MyCircleScreen(
           uidProvider: () => 'owner-1',
           enableIdleOrbit: enableIdleOrbit,
@@ -511,6 +515,48 @@ void main() {
       await tester.tap(find.text('Find people'));
       await tester.pumpAndSettle();
       expect(findPeopleCalls, 1);
+    },
+  );
+
+  testWidgets(
+    'Circle creation remains reachable above a compact landscape keyboard',
+    (tester) async {
+      String? submitted;
+      await pumpCircle(
+        tester,
+        textScale: 2,
+        loadConnections: () async => [],
+        createCircleAction: (name) async {
+          submitted = name;
+          return CircleSummary(
+            circleId: 'keyboard-circle',
+            name: name,
+            ownerUid: 'owner-1',
+            role: 'owner',
+            memberCount: 1,
+          );
+        },
+        onFindPeople: () {},
+      );
+      await tester.ensureVisible(find.text('Create a Circle'));
+      await tester.tap(find.text('Create a Circle'));
+      await tester.pumpAndSettle();
+      final name = find.widgetWithText(TextField, 'Circle name');
+      await tester.enterText(name, 'Park Friends');
+      tester.view.physicalSize = const Size(640, 360);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final create = find.widgetWithText(FilledButton, 'Create Circle');
+      await tester.ensureVisible(create);
+      await tester.pumpAndSettle();
+      expect(create.hitTestable(), findsOneWidget);
+      expect(tester.getRect(create).bottom, lessThanOrEqualTo(160));
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(submitted, 'Park Friends');
     },
   );
 
@@ -1022,6 +1068,51 @@ void main() {
       await tester.tap(find.byTooltip('Previous person'));
       await tester.pumpAndSettle();
 
+      expect(find.text('Bo, 30'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Everyone search result remains reachable above a compact keyboard',
+    (tester) async {
+      await pumpCircle(
+        tester,
+        // Isolate the modal from the underlying orbit layout.
+        resizeToAvoidBottomInset: false,
+        loadConnections: () async => [
+          connection('ana', 'Ana'),
+          connection('bo', 'Bo'),
+        ],
+      );
+      await tester.ensureVisible(find.text('Everyone · 2'));
+      await tester.tap(find.text('Everyone · 2'));
+      await tester.pumpAndSettle();
+      final search = find.widgetWithText(TextField, 'Search people');
+      await tester.enterText(search, 'Bo');
+      tester.view.physicalSize = const Size(640, 1000);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 840);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final result = find.widgetWithText(ListTile, 'Bo');
+      await tester.scrollUntilVisible(
+        result,
+        96,
+        scrollable: find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(result.hitTestable(), findsOneWidget);
+      expect(tester.getRect(result).center.dy, lessThan(160));
+      await tester.tap(result);
+      await tester.pumpAndSettle();
       expect(find.text('Bo, 30'), findsOneWidget);
     },
   );
