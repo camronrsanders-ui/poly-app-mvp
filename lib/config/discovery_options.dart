@@ -1,3 +1,5 @@
+const selfDescribedRelationshipStructure = 'Custom / self-described';
+
 const relationshipStructureOptions = <String>[
   'Solo poly',
   'Hierarchical poly',
@@ -7,7 +9,7 @@ const relationshipStructureOptions = <String>[
   'Relationship anarchy',
   'Monogamish',
   'Exploring',
-  'Custom / self-described',
+  selfDescribedRelationshipStructure,
 ];
 
 const connectionIntentionOptions = <String>[
