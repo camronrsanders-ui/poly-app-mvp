@@ -11,6 +11,7 @@ import '../../services/discovery_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
+import '../../widgets/orbit_night_sky.dart';
 import '../profile/profile_detail_screen.dart';
 import '../safety/safety_center_screen.dart';
 
@@ -937,14 +938,10 @@ class _DiscoverWorld extends StatelessWidget {
     final semantic = PolycircleColors.of(context);
     return ColoredBox(
       key: const ValueKey('discover-cosmic-world'),
-      color: const Color(0xFF05030B),
+      color: OrbitNightSky.baseColor,
       child: Stack(
         children: [
-          const Positioned.fill(
-            child: RepaintBoundary(
-              child: CustomPaint(painter: _DiscoverWorldPainter()),
-            ),
-          ),
+          const Positioned.fill(child: OrbitNightSky()),
           SafeArea(
             bottom: false,
             child: Column(
@@ -1302,90 +1299,6 @@ class _OrbitDot extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DiscoverWorldPainter extends CustomPainter {
-  const _DiscoverWorldPainter();
-
-  static const _stars = <Offset>[
-    Offset(0.05, 0.09),
-    Offset(0.13, 0.23),
-    Offset(0.2, 0.06),
-    Offset(0.29, 0.33),
-    Offset(0.37, 0.15),
-    Offset(0.46, 0.04),
-    Offset(0.55, 0.28),
-    Offset(0.63, 0.1),
-    Offset(0.72, 0.37),
-    Offset(0.8, 0.18),
-    Offset(0.91, 0.07),
-    Offset(0.96, 0.31),
-    Offset(0.08, 0.49),
-    Offset(0.18, 0.62),
-    Offset(0.33, 0.52),
-    Offset(0.44, 0.73),
-    Offset(0.59, 0.57),
-    Offset(0.7, 0.77),
-    Offset(0.84, 0.55),
-    Offset(0.93, 0.7),
-    Offset(0.11, 0.87),
-    Offset(0.27, 0.94),
-    Offset(0.51, 0.89),
-    Offset(0.76, 0.93),
-    Offset(0.9, 0.84),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final upperGlow = Rect.fromCircle(
-      center: Offset(size.width * 0.5, size.height * 0.27),
-      radius: size.width * 0.72,
-    );
-    canvas.drawCircle(
-      upperGlow.center,
-      upperGlow.width / 2,
-      Paint()
-        ..shader = const RadialGradient(
-          colors: [
-            Color(0x382E0C4D),
-            Color(0x181A0B2B),
-            Color(0x0005030B),
-          ],
-        ).createShader(upperGlow),
-    );
-
-    final lowerGlow = Rect.fromCircle(
-      center: Offset(size.width * 0.8, size.height * 0.78),
-      radius: size.width * 0.64,
-    );
-    canvas.drawCircle(
-      lowerGlow.center,
-      lowerGlow.width / 2,
-      Paint()
-        ..shader = const RadialGradient(
-          colors: [
-            Color(0x242B0D43),
-            Color(0x0005030B),
-          ],
-        ).createShader(lowerGlow),
-    );
-
-    for (var index = 0; index < _stars.length; index++) {
-      final star = _stars[index];
-      final prominent = index % 6 == 0;
-      canvas.drawCircle(
-        Offset(star.dx * size.width, star.dy * size.height),
-        prominent ? 1.25 : 0.65,
-        Paint()
-          ..color =
-              (index.isEven ? const Color(0xFFD9BDFF) : const Color(0xFF8D7CA0))
-                  .withValues(alpha: prominent ? 0.42 : 0.22),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DiscoverWorldPainter oldDelegate) => false;
 }
 
 class _StateMessage extends StatelessWidget {

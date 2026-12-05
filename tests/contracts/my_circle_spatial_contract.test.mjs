@@ -38,5 +38,5 @@ test('legacy relationship management remains reachable', () => {
 test('My Circle includes a spatial glass detail layer', () => {
   assert.match(circle, /BackdropFilter/);
   assert.match(circle, /ImageFilter\.blur/);
-  assert.match(circle, /_SpatialBackground/);
+  assert.match(circle, /OrbitNightSky/);
 });
