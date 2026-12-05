@@ -14,7 +14,7 @@ const shell = fs.readFileSync(
 
 test('My Circle owns an immersive spatial canvas', () => {
   assert.match(circle, /PolycircleSpatialOrbit/);
-  assert.match(circle, /_SpatialBackground/);
+  assert.match(circle, /OrbitNightSky/);
   assert.match(circle, /BackdropFilter/);
   assert.match(circle, /ImageFilter\.blur/);
 });
