@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'celestial_portrait.dart';
+import 'orbit_scene_motion.dart';
 
 class PolycircleSpatialOrbitController {
   Map<String, Offset> _normalizedPositions = const <String, Offset>{};
@@ -248,7 +249,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     if (step == 0) return;
     setState(() {
       _rotation = _focusAngle +
-          _normalize(_rotation - _focusAngle + _driftDirection * step);
+          OrbitSceneMotion.normalizeAngle(
+              _rotation - _focusAngle + _driftDirection * step);
     });
   }
 
@@ -323,12 +325,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
   /// Same reduced-motion standard as Discover's orbit: the platform
   /// accessibility signals decide, read the Flutter-idiomatic way.
-  bool get _reduceMotion {
-    final media = MediaQuery.maybeOf(context);
-
-    return media?.disableAnimations == true ||
-        media?.accessibleNavigation == true;
-  }
+  bool get _reduceMotion =>
+      OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
 
   /// The bounded window of the roster that is actually rendered.
   List<T> get _items {
@@ -442,7 +440,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       final index = _targetIndex;
       if (index != null && index < _items.length) {
         _cancelTravel();
-        _rotation += _normalize(_focusAngle - _angleForIndex(index));
+        _rotation += OrbitSceneMotion.normalizeAngle(
+            _focusAngle - _angleForIndex(index));
         _focusedIndex = index;
         _setMotionValueSilently(_rotation);
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -496,7 +495,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _angularVelocity = 0;
     setState(() {
       final index = destination ?? _nearestIndexFor(_rotation);
-      _rotation += _normalize(_focusAngle - _angleForIndex(index));
+      _rotation +=
+          OrbitSceneMotion.normalizeAngle(_focusAngle - _angleForIndex(index));
       _focusedIndex = index;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -615,18 +615,6 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       ..addListener(_motionFrame);
   }
 
-  double _normalize(double angle) {
-    while (angle > math.pi) {
-      angle -= math.pi * 2;
-    }
-
-    while (angle < -math.pi) {
-      angle += math.pi * 2;
-    }
-
-    return angle;
-  }
-
   double _baseAngle(
     int index,
     int count,
@@ -661,7 +649,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
         rotation,
       );
 
-      final distance = _normalize(
+      final distance = OrbitSceneMotion.normalizeAngle(
         angle - _focusAngle,
       ).abs();
 
@@ -706,20 +694,6 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     setState(() => _rotation = next);
   }
 
-  double _pointerAngle(
-    Offset position,
-    Offset center,
-  ) {
-    // Correct the pointer space for the visually
-    // flattened perspective ellipse. This makes
-    // dragging around the ring feel circular.
-    final dx = position.dx - center.dx;
-
-    final dy = (position.dy - center.dy) * 1.65;
-
-    return math.atan2(dy, dx);
-  }
-
   void _catchSpin(PointerDownEvent event) {
     _heldPointers.add(event.pointer);
     _syncIdleDrift();
@@ -748,7 +722,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _lastPointerAt = timeStamp;
     _lastPointerAngle = (position - center).distance < 24
         ? null
-        : _pointerAngle(position, center);
+        : OrbitSceneMotion.pointerAngle(position, center);
 
     HapticFeedback.lightImpact();
   }
@@ -766,7 +740,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
       return;
     }
 
-    final current = _pointerAngle(
+    final current = OrbitSceneMotion.pointerAngle(
       position,
       center,
     );
@@ -777,7 +751,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _lastPointerAt = timeStamp;
     if (previous == null) return;
 
-    final delta = _normalize(current - previous);
+    final delta = OrbitSceneMotion.normalizeAngle(current - previous);
     final elapsed = timeStamp == null || previousAt == null
         ? 1 / 60
         : ((timeStamp - previousAt).inMicroseconds / 1e6)
@@ -888,7 +862,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     _entrance.value = 1;
     _cancelTravel();
     _dragging = false;
-    final correction = _normalize(_focusAngle - _angleForIndex(index));
+    final correction =
+        OrbitSceneMotion.normalizeAngle(_focusAngle - _angleForIndex(index));
     final target = _rotation + correction;
     if (_reduceMotion || correction.abs() < .001) {
       setState(() {
@@ -936,7 +911,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     if (!mounted || _targetIndex != index) return;
     setState(() {
-      _rotation = _focusAngle + _normalize(target - _focusAngle);
+      _rotation =
+          _focusAngle + OrbitSceneMotion.normalizeAngle(target - _focusAngle);
       _focusedIndex = index;
       _coasting = false;
       _targetIndex = null;
@@ -957,7 +933,10 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     final localIndex = rosterIndex - _windowStart;
     final alreadyFront = localIndex >= 0 &&
         localIndex < _items.length &&
-        _normalize(_focusAngle - _angleForIndex(localIndex)).abs() < .001;
+        OrbitSceneMotion.normalizeAngle(
+                    _focusAngle - _angleForIndex(localIndex))
+                .abs() <
+            .001;
     if (_focusedId == id &&
         _targetIndex == null &&
         !_caughtSpin &&
