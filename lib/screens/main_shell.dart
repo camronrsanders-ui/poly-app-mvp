@@ -32,7 +32,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
-  int _discoverEntries = 0;
+  int _entryRevision = 0;
   late final List<Widget?> _pages;
 
   static const _titles = [
@@ -72,24 +72,19 @@ class _MainShellState extends State<MainShell> {
   bool _refreshOnEntry(int index) =>
       index == 0 || index == 1 || index == 2 || index == 3 || index == 4;
 
-  /// Builds the page stored for [index] when its tab is (re-)entered.
-  ///
-  /// Discover runs its location and candidate load exactly once, from
-  /// initState, and latches the outcome: a failed first load stays on screen
-  /// until the page is remounted, and Discover has no reload of its own.
-  /// A same-type widget swap cannot fix that — Flutter keeps the existing
-  /// State, so initState never re-runs. Keying each Discover entry forces a
-  /// remount, which re-runs the initialization and clears a latched
-  /// first-load failure. Every other tab keeps the plain rebuild it has
-  /// always had.
+  /// Re-entering Discover, Connections, or Messages starts a fresh request.
+  /// Replacing a widget of the same type in the IndexedStack does not rerun
+  /// its State's initState. Give these entries fresh keys to retry Discover
+  /// and avoid reusing relationship lists after a change.
+  /// Circle and Profile keep their existing state when switching tabs.
   Widget _buildEntryPage(int index) {
     final page = _buildPage(index);
-    if (index != 0) {
+    if (index != 0 && index != 1 && index != 3) {
       return page;
     }
-    _discoverEntries += 1;
+    _entryRevision += 1;
     return KeyedSubtree(
-      key: ValueKey<int>(_discoverEntries),
+      key: ValueKey<int>(_entryRevision),
       child: page,
     );
   }
@@ -109,12 +104,6 @@ class _MainShellState extends State<MainShell> {
     setState(() {
       _index = value;
 
-      // Connections and Messages reflect security-sensitive relationship state.
-      // Rebuild them whenever the user enters the tab so an ended/blocked
-      // connection cannot remain visible from an IndexedStack cache after the
-      // trusted backend has already revoked access. Discover is rebuilt the
-      // same way so entering it retries a first load that failed when the
-      // shell was created.
       if (_refreshOnEntry(value)) {
         _pages[value] = _buildEntryPage(value);
       } else {

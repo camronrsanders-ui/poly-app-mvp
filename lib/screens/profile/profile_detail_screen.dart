@@ -61,7 +61,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   late final ProfileReportAction _reportUser;
   late final ProfileCircleLoader _loadCircle;
   late final ProfileVisiblePhotosLoader _loadVisiblePhotos;
-  late final Future<List<VisibleProfilePhoto>> _photoFuture;
+  late Future<List<VisibleProfilePhoto>> _photoFuture;
   late final Future<List<Map<String, dynamic>>> _circleFuture;
   bool _acting = false;
 
@@ -114,9 +114,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       _loadVisiblePhotos = profileMedia.listVisiblePhotos;
     }
 
-    _photoFuture = _uid.isEmpty
-        ? Future.value(const <VisibleProfilePhoto>[])
-        : _loadVisiblePhotos(_uid);
+    _photoFuture = _requestPhotos();
     // Create the privacy-gated Circle request once per profile route.
     // Constructing this Future in build() could retrigger a denied callable
     // on every frame while the member's photos or popup animate.
@@ -307,9 +305,42 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     );
   }
 
+  Future<List<VisibleProfilePhoto>> _requestPhotos() => _uid.isEmpty
+      ? Future.value(const <VisibleProfilePhoto>[])
+      : Future.sync(() => _loadVisiblePhotos(_uid));
+
+  void _retryPhotos(Future<List<VisibleProfilePhoto>> failedRequest) {
+    // A second tap before the next frame must not start another request.
+    if (!identical(failedRequest, _photoFuture)) return;
+    final nextRequest = _requestPhotos();
+    setState(() {
+      _photoFuture = nextRequest;
+    });
+  }
+
+  Widget _photoLoadError({
+    required String message,
+    required VoidCallback onRetry,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 4),
+            TextButton(onPressed: onRetry, child: const Text('Retry photos')),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _profilePhotos() {
+    final request = _photoFuture;
     return FutureBuilder<List<VisibleProfilePhoto>>(
-      future: _photoFuture,
+      future: request,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const SizedBox(
@@ -321,8 +352,15 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             ),
           );
         }
+        if (snapshot.hasError) {
+          // Keep the cause private, including when access was denied.
+          return _photoLoadError(
+            message: 'Could not load profile photos.',
+            onRetry: () => _retryPhotos(request),
+          );
+        }
         final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
-        if (snapshot.hasError || photos.isEmpty) {
+        if (photos.isEmpty) {
           return const Center(
             child: CircleAvatar(
               radius: 48,
@@ -337,6 +375,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             itemBuilder: (context, index) {
               final photo = photos[index];
               return Semantics(
+                container: true,
+                explicitChildNodes: true,
                 label: 'Profile photo ${index + 1} of ${photos.length}',
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -346,11 +386,10 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                       photo.url.toString(),
                       excludeFromSemantics: true,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Center(
-                        child: CircleAvatar(
-                          radius: 48,
-                          child: Icon(Icons.person, size: 46),
-                        ),
+                      errorBuilder: (_, __, ___) => _photoLoadError(
+                        message: 'Could not load this photo.',
+                        // Recheck current visibility and obtain fresh URLs.
+                        onRetry: () => _retryPhotos(request),
                       ),
                     ),
                   ),

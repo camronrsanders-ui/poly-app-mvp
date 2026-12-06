@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
+import 'package:polycircle/screens/connections/connections_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
+import 'package:polycircle/screens/messages/messages_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
 
 class _TestShellPage extends StatelessWidget {
@@ -125,6 +127,78 @@ Future<void> selectTab(
 }
 
 void main() {
+  testWidgets('Messages and Connections load fresh rows on entry and reselect',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var connectionsLoads = 0;
+    var messagesLoads = 0;
+    var blockedLoads = 0;
+    var connectionsName = 'Original connection';
+    var messagesName = 'Original chat member';
+
+    await tester.pumpWidget(MaterialApp(
+      home: MainShell(pageBuilder: (index, onFindPeople) {
+        return switch (index) {
+          1 => ConnectionsScreen.test(
+              onFindPeople: onFindPeople,
+              loadConnections: () async {
+                connectionsLoads++;
+                return [
+                  {'uid': 'connection', 'displayName': connectionsName}
+                ];
+              },
+              endConnection: (_) async {},
+              loadVisiblePhotos: (_) async => [],
+            ),
+          3 => MessagesScreen(
+              loadConnections: () async {
+                messagesLoads++;
+                return [
+                  {
+                    'uid': 'chat-member',
+                    'displayName': messagesName,
+                    'conversationId': 'test-chat',
+                  }
+                ];
+              },
+              loadBlockedUsers: () async {
+                blockedLoads++;
+                return [];
+              },
+            ),
+          _ => _TestShellPage(index: index, onFindPeople: onFindPeople),
+        };
+      }),
+    ));
+    await tester.pumpAndSettle();
+    await selectTab(tester, 'Messages');
+    expect(find.text('Original chat member'), findsOneWidget);
+    await selectTab(tester, 'Connect');
+    expect(find.text('Original connection'), findsWidgets);
+
+    messagesName = 'Refreshed chat member';
+    await selectTab(tester, 'Messages');
+    expect(find.text('Original chat member'), findsNothing);
+    expect(find.text('Refreshed chat member'), findsOneWidget);
+    expect(messagesLoads, 2);
+    expect(blockedLoads, 2);
+
+    messagesName = 'Reselected chat member';
+    await selectTab(tester, 'Messages');
+    expect(find.text('Reselected chat member'), findsOneWidget);
+    expect(messagesLoads, 3);
+    expect(blockedLoads, 3);
+
+    connectionsName = 'Refreshed connection';
+    await selectTab(tester, 'Connect');
+    expect(find.text('Original connection'), findsNothing);
+    expect(find.text('Refreshed connection'), findsWidgets);
+    expect(connectionsLoads, 2);
+  });
+
   testWidgets(
     'Discover starts lazy and keeps immersive navigation',
     (tester) async {
