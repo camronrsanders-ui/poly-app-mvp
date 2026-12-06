@@ -11,7 +11,10 @@ import '../../services/connection_service.dart';
 import '../../services/circle_membership_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/celestial_portrait.dart';
+import '../../widgets/orbit_night_sky.dart';
+import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
 import '../profile/profile_detail_screen.dart';
@@ -131,12 +134,10 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
   /// Same reduced-motion standard as the orbit widgets: the
   /// platform accessibility signals decide.
-  bool get _reduceMotion {
-    final media = MediaQuery.maybeOf(context);
+  bool get _reduceMotion =>
+      OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
 
-    return media?.disableAnimations == true ||
-        media?.accessibleNavigation == true;
-  }
+  static final _sceneTheme = AppTheme.dark;
 
   @override
   void initState() {
@@ -1351,29 +1352,31 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
                 .ceil()
                 .clamp(128, 512),
-            errorBuilder: (_, __, ___) => _personFallback(person),
+            errorBuilder: (_, __, ___) =>
+                _personFallback(person, Theme.of(context)),
           );
         }
 
-        return _personFallback(person);
+        return _personFallback(person, Theme.of(context));
       },
     );
   }
 
   Widget _personFallback(
     Map<String, dynamic> person,
+    ThemeData theme,
   ) {
-    final colors = Theme.of(context).colorScheme;
+    final colors = theme.colorScheme;
 
     return ColoredBox(
       color: colors.secondaryContainer,
       child: Center(
         child: Text(
           _name(person).characters.first.toUpperCase(),
-          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                color: colors.onSecondaryContainer,
-                fontWeight: FontWeight.w800,
-              ),
+          style: theme.textTheme.headlineMedium?.copyWith(
+            color: colors.onSecondaryContainer,
+            fontWeight: FontWeight.w800,
+          ),
         ),
       ),
     );
@@ -1381,29 +1384,35 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_UniverseModel>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const _SpatialLoading();
-        }
+    return Theme(
+      data: _sceneTheme,
+      child: Material(
+        color: OrbitNightSky.baseColor,
+        child: FutureBuilder<_UniverseModel>(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const _SpatialLoading();
+            }
 
-        if (snapshot.hasError || snapshot.data == null) {
-          if (kDebugMode && snapshot.hasError) {
-            debugPrint(
-              'My Circle load failed: ${snapshot.error}',
+            if (snapshot.hasError || snapshot.data == null) {
+              if (kDebugMode && snapshot.hasError) {
+                debugPrint(
+                  'My Circle load failed: ${snapshot.error}',
+                );
+              }
+
+              return _UniverseError(
+                onRetry: _reload,
+              );
+            }
+
+            return _buildUniverse(
+              snapshot.data!,
             );
-          }
-
-          return _UniverseError(
-            onRetry: _reload,
-          );
-        }
-
-        return _buildUniverse(
-          snapshot.data!,
-        );
-      },
+          },
+        ),
+      ),
     );
   }
 
@@ -1487,14 +1496,27 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     final sceneMotionEnabled = widget.enableIdleOrbit && !_orbitPaused;
 
+    // Give text and controls their natural height at accessibility sizes.
+    // Use a bounded orbital stage so the scroll view never owns the layout
+    // of the nodes or the world-switch flight.
+    final scrollForLargeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    final orbitHeight = scrollForLargeText ? 330.0 : 430.0;
+
+    Widget stage(Widget child) => scrollForLargeText
+        ? SizedBox(height: orbitHeight, child: child)
+        : Expanded(child: child);
+
+    Widget layout(Widget child) =>
+        scrollForLargeText ? SingleChildScrollView(child: child) : child;
+
     return Stack(
       children: [
         Positioned.fill(
-          child: _SpatialBackground(driftEnabled: sceneMotionEnabled),
+          child: OrbitNightSky(driftEnabled: sceneMotionEnabled),
         ),
         SafeArea(
           bottom: false,
-          child: Column(
+          child: layout(Column(
             children: [
               _circleHeader(
                 model: model,
@@ -1516,8 +1538,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                     model,
                   ),
                 ),
-              Expanded(
-                child: Stack(
+              stage(
+                Stack(
                   fit: StackFit.expand,
                   clipBehavior: Clip.none,
                   children: [
@@ -1561,7 +1583,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             });
                           },
                           onOpen: _openProfile,
-                          height: 430,
+                          height: orbitHeight,
                           centerBuilder: (_) => _OwnerWorld(
                             displayName:
                                 model.profile['displayName']?.toString() ?? '',
@@ -1584,7 +1606,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             orbitController: _orbitController,
                             avatarBuilder: _personPhoto,
                             labelBuilder: _name,
-                            orbitHeight: 430,
+                            orbitHeight: orbitHeight,
                           ),
                         ),
                       ),
@@ -1629,7 +1651,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
               ),
               const SizedBox(height: 10),
             ],
-          ),
+          )),
         ),
       ],
     );
@@ -1653,7 +1675,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     return Stack(
       children: [
         const Positioned.fill(
-          child: _SpatialBackground(),
+          child: OrbitNightSky(),
         ),
         SafeArea(
           bottom: false,
@@ -3358,8 +3380,21 @@ class _WorldDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
+    final label = TextPainter(
+      text: TextSpan(
+        text: 'Mg\nMg',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    // Selected world: 58dp planet, 5dp gap, up to two scaled lines.
+    final height = math.max(102.0, 67 + label.height.ceilToDouble());
+    label.dispose();
     return SizedBox(
-      height: 102,
+      height: height,
       child: Row(
         children: [
           Expanded(
@@ -3648,6 +3683,56 @@ class _FocusedPersonGlass extends StatelessWidget {
 
     final headline = person['headline']?.toString().trim() ?? '';
 
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$name'
+          '${age != null ? ', $age' : ''}',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+        Text(
+          basis,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+        ),
+        if (relationship.isNotEmpty)
+          Text(
+            relationship,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+          ),
+        if (location.isNotEmpty)
+          Text(
+            location,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+          ),
+        if (headline.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            headline,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ],
+    );
+    final view = FilledButton.tonalIcon(
+      onPressed: onOpen,
+      icon: const Icon(
+        Icons.arrow_outward_rounded,
+        size: 17,
+      ),
+      label: const Text('View'),
+    );
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(15, 0, 15, 6),
       child: ClipRRect(
@@ -3679,62 +3764,14 @@ class _FocusedPersonGlass extends StatelessWidget {
               borderRadius: BorderRadius.circular(25),
               border: Border.all(color: colors.primary.withAlpha(69)),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
+            child: largeText
+                ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$name'
-                        '${age != null ? ', $age' : ''}',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
-                      ),
-                      Text(
-                        basis,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                      ),
-                      if (relationship.isNotEmpty)
-                        Text(
-                          relationship,
-                          style:
-                              Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                        ),
-                      if (location.isNotEmpty)
-                        Text(
-                          location,
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                        ),
-                      if (headline.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          headline,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ],
+                    children: [details, const SizedBox(height: 8), view],
+                  )
+                : Row(
+                    children: [Expanded(child: details), view],
                   ),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: onOpen,
-                  icon: const Icon(
-                    Icons.arrow_outward_rounded,
-                    size: 17,
-                  ),
-                  label: const Text('View'),
-                ),
-              ],
-            ),
           ),
         ),
       ),
@@ -3764,8 +3801,9 @@ class _OrbitFocusControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         IconButton(
           tooltip: 'Previous person',
@@ -4001,124 +4039,6 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
   }
 }
 
-class _SpatialBackground extends StatefulWidget {
-  const _SpatialBackground({this.driftEnabled = false});
-
-  final bool driftEnabled;
-
-  @override
-  State<_SpatialBackground> createState() => _SpatialBackgroundState();
-}
-
-class _SpatialBackgroundState extends State<_SpatialBackground>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _drift;
-  bool _foreground = true;
-  bool _tickerEnabled = true;
-
-  @override
-  void initState() {
-    super.initState();
-    final binding = WidgetsBinding.instance;
-    binding.addObserver(this);
-    _foreground = binding.lifecycleState == null ||
-        binding.lifecycleState == AppLifecycleState.resumed;
-    _drift = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 66),
-    );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _syncDrift();
-  }
-
-  @override
-  void didUpdateWidget(covariant _SpatialBackground oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.driftEnabled != widget.driftEnabled) _syncDrift();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    _syncDrift();
-  }
-
-  void _syncDrift() {
-    final media = MediaQuery.maybeOf(context);
-    final canDrift = widget.driftEnabled &&
-        _foreground &&
-        _tickerEnabled &&
-        media?.disableAnimations != true &&
-        media?.accessibleNavigation != true;
-    if (canDrift) {
-      // repeat starts from the existing phase, so resume never jumps.
-      if (!_drift.isAnimating) _drift.repeat();
-    } else {
-      _drift.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _drift.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    // The decoded, decorative artwork does not rebuild each tick. Only
-    // its composited position changes, separately from the people.
-    return IgnorePointer(
-      child: ClipRect(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final horizontal = math.min(22.0, constraints.maxWidth * .047);
-            final vertical = math.min(13.0, constraints.maxHeight * .034);
-            return AnimatedBuilder(
-              animation: _drift,
-              child: Transform.scale(
-                scale: 1.10,
-                child: RepaintBoundary(
-                  child: ColoredBox(
-                    color: dark
-                        ? const Color(0xff070a18)
-                        : const Color(0xfff8f8fd),
-                    child: Image.asset(
-                      dark
-                          ? 'assets/circle/galaxy_dark.webp'
-                          : 'assets/circle/galaxy_light.webp',
-                      fit: BoxFit.cover,
-                      excludeFromSemantics: true,
-                    ),
-                  ),
-                ),
-              ),
-              builder: (context, artwork) {
-                final phase = 2 * math.pi * _drift.value;
-                return Transform.translate(
-                  key: const ValueKey('circle-galaxy-drift'),
-                  offset: Offset(
-                    horizontal * math.sin(phase),
-                    vertical * math.sin(phase * 2) * .65,
-                  ),
-                  child: artwork,
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
 class _SpatialLoading extends StatelessWidget {
   const _SpatialLoading();
 
@@ -4127,7 +4047,7 @@ class _SpatialLoading extends StatelessWidget {
     return const Stack(
       children: [
         Positioned.fill(
-          child: _SpatialBackground(),
+          child: OrbitNightSky(),
         ),
         Center(
           child: CircularProgressIndicator(),
@@ -4188,7 +4108,7 @@ class _EmptyUniverse extends StatelessWidget {
     return Stack(
       children: [
         const Positioned.fill(
-          child: _SpatialBackground(),
+          child: OrbitNightSky(),
         ),
         SafeArea(
           child: Column(

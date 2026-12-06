@@ -4,6 +4,7 @@ import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/widgets/celestial_portrait.dart';
+import 'package:polycircle/widgets/orbit_night_sky.dart';
 import 'package:polycircle/widgets/polycircle_spatial_orbit.dart';
 
 Map<String, dynamic> connection(
@@ -114,20 +115,27 @@ Future<void> pumpCircle(
   VoidCallback? onFindPeople,
   bool reduceMotion = false,
   bool enableIdleOrbit = false,
+  ThemeMode themeMode = ThemeMode.light,
+  double textScale = 1,
+  Size size = const Size(1100, 1800),
 }) async {
-  tester.view.physicalSize = const Size(1100, 1800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
   await tester.pumpWidget(
     MaterialApp(
+      theme: ThemeData.light(),
+      darkTheme: ThemeData.dark(),
+      themeMode: themeMode,
       builder: (context, child) {
         final media = MediaQuery.of(context);
         return MediaQuery(
           data: media.copyWith(
             disableAnimations: reduceMotion,
             accessibleNavigation: reduceMotion,
+            textScaler: TextScaler.linear(textScale),
           ),
           child: child!,
         );
@@ -182,7 +190,7 @@ void main() {
         );
         final controller = orbit.controller!;
         final people = controller.normalizedPositions;
-        final finder = find.byKey(const ValueKey('circle-galaxy-drift'));
+        final finder = find.byKey(OrbitNightSky.driftKey);
         Offset offset() {
           final v = tester.widget<Transform>(finder).transform.getTranslation();
           return Offset(v.x, v.y);
@@ -192,9 +200,8 @@ void main() {
         final originalImage = tester.element(find.byWidgetPredicate((widget) =>
             widget is Image &&
             widget.image is AssetImage &&
-            (widget.image as AssetImage)
-                .assetName
-                .endsWith('galaxy_light.webp')));
+            (widget.image as AssetImage).assetName ==
+                OrbitNightSky.artworkAsset));
         await tester.pump(const Duration(seconds: 5));
         expect(controller.normalizedPositions, people);
         expect(find.text('Avery, 30'), findsOneWidget);
@@ -369,21 +376,55 @@ void main() {
     expect(find.text('Connected to you'), findsOneWidget);
   });
 
-  testWidgets('My Circle shows a decorative galaxy without replacing controls',
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    testWidgets('My Circle is a dark, decorative scene in ${mode.name} mode',
+        (tester) async {
+      await pumpCircle(
+        tester,
+        themeMode: mode,
+        loadConnections: () async => [connection('avery', 'Avery')],
+      );
+      final galaxy = find.byWidgetPredicate((widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName == OrbitNightSky.artworkAsset);
+      expect(find.byType(OrbitNightSky), findsOneWidget);
+      expect(galaxy, findsOneWidget);
+      expect(tester.widget<Image>(galaxy).excludeFromSemantics, isTrue);
+      final basis = find.text('Connected to you');
+      expect(basis, findsOneWidget);
+      expect(Theme.of(tester.element(basis)).brightness, Brightness.dark);
+      expect(find.text('View').hitTestable(), findsOneWidget);
+    });
+  }
+
+  testWidgets('populated world dock accommodates two lines at 200% text',
       (tester) async {
+    const circleName = 'Long named Somerville Circle';
     await pumpCircle(
       tester,
+      textScale: 2,
+      size: const Size(375, 812),
+      reduceMotion: true,
       loadConnections: () async => [connection('avery', 'Avery')],
+      loadSnapshot: () async => snapshot(circles: [
+        sharedCircle(
+          name: circleName,
+          members: [
+            {'uid': 'riley', 'displayName': 'Riley'}
+          ],
+        ),
+      ]),
     );
-    final galaxy = find.byWidgetPredicate((widget) =>
-        widget is Image &&
-        widget.image is AssetImage &&
-        (widget.image as AssetImage).assetName ==
-            'assets/circle/galaxy_light.webp');
-    expect(galaxy, findsOneWidget);
-    expect(tester.widget<Image>(galaxy).excludeFromSemantics, isTrue);
-    expect(find.text('Connected to you'), findsOneWidget);
-    expect(find.text('View'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(find.text('New').hitTestable(), findsOneWidget);
+    await openWorld(tester, circleName);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text(
+          'In Long named Somerville Circle with you · Not connected to you'),
+      findsOneWidget,
+    );
   });
 
   testWidgets(
