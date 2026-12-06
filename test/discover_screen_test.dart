@@ -7,6 +7,7 @@ import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/widgets/discovery_orbit.dart';
+import 'package:polycircle/widgets/orbit_night_sky.dart';
 
 Map<String, dynamic> _profile(int index) => {
       'uid': 'profile-$index',
@@ -163,6 +164,25 @@ Future<void> _nextProfiles(WidgetTester tester, int count) async {
 }
 
 void main() {
+  testWidgets('Discover uses the shared decorative night sky, not Circle trust',
+      (tester) async {
+    await tester.pumpWidget(
+      _app(_FakeDiscoverRepository(), _FakeLocationProvider(_readyLocation())),
+    );
+    await tester.pumpAndSettle();
+    final sky = find.byType(OrbitNightSky);
+    expect(sky, findsOneWidget);
+    expect(Theme.of(tester.element(sky)).brightness, Brightness.dark);
+    final image = tester.widget<Image>(
+      find.descendant(of: sky, matching: find.byType(Image)),
+    );
+    expect(image.image, const AssetImage(OrbitNightSky.artworkAsset));
+    expect(image.excludeFromSemantics, isTrue);
+    expect(find.text('WORLD PREVIEW'), findsOneWidget);
+    expect(find.text('Connected to you'), findsNothing);
+    expect(find.byType(DiscoveryOrbit), findsOneWidget);
+  });
+
   testWidgets('20-mile default is saved-state authoritative and loads nearby',
       (tester) async {
     final repository = _FakeDiscoverRepository();

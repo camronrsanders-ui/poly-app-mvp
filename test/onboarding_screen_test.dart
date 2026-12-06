@@ -49,12 +49,14 @@ Future<void> reachStructureStep(WidgetTester tester) async {
   await tapContinue(tester);
 }
 
+Future<void> selectStructure(WidgetTester tester, String name) async {
+  await tester.tap(find.widgetWithText(ChoiceChip, name));
+  await tester.pumpAndSettle();
+}
+
 Future<void> reachIntentionsStep(WidgetTester tester) async {
   await reachStructureStep(tester);
-  await tester.tap(
-    find.widgetWithText(ChoiceChip, 'Solo poly'),
-  );
-  await tester.pumpAndSettle();
+  await selectStructure(tester, 'Solo poly');
   await tapContinue(tester);
 }
 
@@ -105,6 +107,86 @@ Future<void> tapEnter(
 }
 
 void main() {
+  const custom = 'Custom / self-described';
+  const selfDescription = 'Your relationship structure';
+
+  testWidgets('Custom structure reveals and requires a permitted description', (
+    tester,
+  ) async {
+    await pumpOnboarding(tester, onComplete: () {});
+    await reachStructureStep(tester);
+    expect(field(selfDescription), findsNothing);
+
+    await selectStructure(tester, custom);
+    expect(tester.widget<TextField>(field(selfDescription)).maxLength, 120);
+    await tester.enterText(field(selfDescription), '   ');
+    await tapContinue(tester);
+    expect(find.text('How do you connect?'), findsOneWidget);
+    expect(
+      find.text('Enter your relationship structure in your own words.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'Custom structure applies the same prefilter as other profile text',
+    (tester) async {
+      await pumpOnboarding(tester, onComplete: () {});
+      await reachStructureStep(tester);
+      await selectStructure(tester, custom);
+      await tester.enterText(field(selfDescription), 'I will hurt you');
+      await tapContinue(tester);
+      expect(find.text('How do you connect?'), findsOneWidget);
+      expect(find.textContaining('direct threat'), findsOneWidget);
+    },
+  );
+
+  for (final keepsCustom in [true, false]) {
+    testWidgets(
+      keepsCustom
+          ? 'Custom structure saves trimmed words in the existing field'
+          : 'Switching structure hides and does not save the custom draft',
+      (tester) async {
+        Map<String, dynamic>? saved;
+        await pumpOnboarding(
+          tester,
+          onComplete: () {},
+          saveProfile: (_, values) async => saved = values,
+          completeOnboarding: (_) async {},
+        );
+        await tester.enterText(field('Display name'), 'Cam');
+        await tester.enterText(field('Age (18+)'), '30');
+        await reachStructureStep(tester);
+        await selectStructure(tester, custom);
+        await tester.enterText(field(selfDescription), '  Poly, no labels  ');
+
+        await tapBack(tester);
+        await tapContinue(tester);
+        expect(
+          tester.widget<TextField>(field(selfDescription)).controller?.text,
+          '  Poly, no labels  ',
+        );
+        if (!keepsCustom) {
+          await selectStructure(tester, 'Solo poly');
+          expect(field(selfDescription), findsNothing);
+        }
+
+        await tapContinue(tester);
+        await tester.tap(find.widgetWithText(FilterChip, 'Friendship'));
+        await tester.pumpAndSettle();
+        await tapContinue(tester);
+        await tapContinue(tester);
+        await tapEnter(tester);
+        expect(
+          saved?['relationshipStructure'],
+          keepsCustom ? 'Poly, no labels' : 'Solo poly',
+        );
+        expect(saved?['profileVisibility'], 'hidden');
+        expect(saved?['mapVisibility'], 'private');
+      },
+    );
+  }
+
   testWidgets(
     'Continue and Back preserve typed answers',
     (tester) async {
