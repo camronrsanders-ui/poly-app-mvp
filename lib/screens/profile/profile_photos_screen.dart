@@ -61,6 +61,7 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
 
   bool _loading = true;
   bool _uploading = false;
+  bool _loadFailed = false;
   List<ProfileMediaStatus> _photos = const [];
 
   @override
@@ -88,17 +89,17 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
   }
 
   Future<void> _reload() async {
-    if (mounted) setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
     try {
       final photos = await _loadPhotos();
       if (mounted) setState(() => _photos = photos);
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Could not load profile photos right now.')),
-        );
-      }
+      if (mounted) setState(() => _loadFailed = true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -229,56 +230,12 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
 
   Future<void> _viewPhoto(ProfileMediaStatus photo) async {
     if (photo.status != 'active') return;
-    try {
-      final url = await _getAccessUrl(photo.photoId);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: InteractiveViewer(
-                    child: Image.network(
-                      url.toString(),
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Padding(
-                        padding: EdgeInsets.all(32),
-                        child:
-                            Text('This protected photo could not be loaded.'),
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                            'This viewing link is temporary and is not stored in your public profile.'),
-                      ),
-                      TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Close')),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open this protected photo.')),
-        );
-      }
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (context) => _ProtectedPhotoViewer(
+        requestAccess: () => _getAccessUrl(photo.photoId),
+      ),
+    );
   }
 
   Future<void> _deletePhoto(ProfileMediaStatus photo) async {
@@ -363,6 +320,27 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
                 padding: EdgeInsets.all(24),
                 child: CircularProgressIndicator(),
               ))
+            else if (_loadFailed)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'Could not load profile photos right now.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 6),
+                      TextButton(
+                        onPressed: () {
+                          if (!_loading) _reload();
+                        },
+                        child: const Text('Retry photos'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
             else if (_photos.isEmpty)
               const Card(
                 child: Padding(
@@ -427,6 +405,111 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProtectedPhotoViewer extends StatefulWidget {
+  const _ProtectedPhotoViewer({required this.requestAccess});
+
+  final Future<Uri> Function() requestAccess;
+
+  @override
+  State<_ProtectedPhotoViewer> createState() => _ProtectedPhotoViewerState();
+}
+
+class _ProtectedPhotoViewerState extends State<_ProtectedPhotoViewer> {
+  late Future<Uri> _request;
+
+  @override
+  void initState() {
+    super.initState();
+    _request = Future.sync(widget.requestAccess);
+  }
+
+  void _retry(Future<Uri> failedRequest) {
+    if (!identical(failedRequest, _request)) return;
+    final next = Future.sync(widget.requestAccess);
+    setState(() {
+      _request = next;
+    });
+  }
+
+  Widget _failure(Future<Uri> request) {
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'This protected photo could not be loaded.',
+            textAlign: TextAlign.center,
+          ),
+          TextButton(
+            onPressed: () => _retry(request),
+            child: const Text('Retry photo'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final request = _request;
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: FutureBuilder<Uri>(
+                // A retry must not retain the previous delivery URL.
+                key: ObjectKey(request),
+                future: request,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator(
+                        semanticsLabel: 'Loading protected photo',
+                      ),
+                    );
+                  }
+                  final url = snapshot.data;
+                  if (snapshot.hasError || url == null) {
+                    return _failure(request);
+                  }
+                  return InteractiveViewer(
+                    child: Image.network(
+                      url.toString(),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => _failure(request),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'This viewing link is temporary and is not stored in your public profile.',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Close'),
+                  ),
+                ],
               ),
             ),
           ],
