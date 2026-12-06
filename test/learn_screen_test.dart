@@ -150,8 +150,8 @@ void main() {
   );
 
   testWidgets(
-    'Main shell keeps five tabs and opens Learn from Profile and the '
-    'app-bar help action',
+    'Main shell keeps five tabs and opens Learn only from the Profile '
+    'book action',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -174,12 +174,23 @@ void main() {
         findsNothing,
       );
 
-      // The Profile header carries the book action that opens Learn
-      // as a full-screen route.
+      // The Profile header carries the book action — the shell's one
+      // Learn entry point — and it opens Learn as a full-screen route.
       await tester.tap(find.text('Profile').last);
       await tester.pumpAndSettle();
       expect(find.text('Shell page 4'), findsOneWidget);
       expect(find.byTooltip('Learn'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.menu_book_outlined),
+        ),
+        findsOneWidget,
+      );
+      // The duplicate heart action is gone (founder pick, 2026-12-06:
+      // the book stays, the heart goes).
+      expect(find.byTooltip('Get help & learn'), findsNothing);
+      expect(find.byIcon(Icons.favorite_outline), findsNothing);
 
       await tester.tap(find.byTooltip('Learn'));
       await tester.pumpAndSettle();
@@ -189,16 +200,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Shell page 4'), findsOneWidget);
 
-      // The app-bar help action stays where it was and opens the
-      // same Learn page.
+      // No other tab header carries a Learn action: the book on
+      // Profile is the single entry point.
       await tester.tap(find.text('Messages').last);
       await tester.pumpAndSettle();
       expect(find.text('Shell page 3'), findsOneWidget);
-      expect(find.byTooltip('Get help & learn'), findsOneWidget);
-
-      await tester.tap(find.byTooltip('Get help & learn'));
-      await tester.pumpAndSettle();
-      expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
+      expect(find.byTooltip('Learn'), findsNothing);
+      expect(find.byTooltip('Get help & learn'), findsNothing);
+      expect(find.byIcon(Icons.favorite_outline), findsNothing);
     },
   );
 
