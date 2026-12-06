@@ -125,6 +125,9 @@ void main() {
 
       expect(savedUid, 'member-1');
       expect(savedValues?['displayName'], 'Cam Updated');
+      // A self-described structure already accepts arbitrary saved words,
+      // rather than being coerced into one of the Discover filter labels.
+      expect(savedValues?['relationshipStructure'], 'Polyamorous');
       expect(
         savedValues?['interests'],
         <String>['anime', 'kickball', 'photography'],
