@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../config/discovery_options.dart';
 import '../../services/profile_service.dart';
+import '../../services/ugc_text_policy.dart';
 
 typedef OnboardingUidProvider = String? Function();
 
@@ -44,9 +45,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final _orientation = TextEditingController();
   final _bio = TextEditingController();
   final _lookingFor = TextEditingController();
+  final _selfDescription = TextEditingController();
+  static const _structureStep = 2;
+  static const _maxStructureLength = 120;
   int _step = 0;
   bool _busy = false;
   String? _structure;
+  bool get _usesSelfDescription =>
+      _structure == selfDescribedRelationshipStructure;
+
+  String? _structureDescriptionError() {
+    if (!_usesSelfDescription) return null;
+    final text = _selfDescription.text.trim();
+    if (text.isEmpty) {
+      return 'Enter your relationship structure in your own words.';
+    }
+    if (text.length > _maxStructureLength) {
+      return 'Keep your description to 120 characters or fewer.';
+    }
+    return UgcTextPolicy.violationFor(text);
+  }
+
   final Set<String> _intentions = {};
   bool _openToConnections = false;
   String _profileVisibility = 'hidden';
@@ -64,10 +83,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _orientation.dispose();
     _bio.dispose();
     _lookingFor.dispose();
+    _selfDescription.dispose();
     super.dispose();
   }
 
   void _next() {
+    if (_step == _structureStep) {
+      final error = _structureDescriptionError();
+      if (error != null) {
+        _showMessage(error);
+        return;
+      }
+    }
     if (_step < 5) {
       setState(() => _step++);
       _page.nextPage(
@@ -114,6 +141,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       return;
     }
 
+    final structureError = _structureDescriptionError();
+    if (structureError != null) {
+      _showMessage(structureError);
+      return;
+    }
+
     final values = <String, dynamic>{
       'displayName': _name.text.trim(),
       'age': age,
@@ -125,7 +158,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       'pronouns': _pronouns.text.trim(),
       'orientation': _orientation.text.trim(),
       'customIdentityTags': <String>[],
-      'relationshipStructure': _structure,
+      'relationshipStructure':
+          _usesSelfDescription ? _selfDescription.text.trim() : _structure,
       'relationshipStatus': '',
       'partnered': false,
       'openToConnections': _openToConnections,
@@ -235,6 +269,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ))
                   .toList(),
             ),
+            if (_usesSelfDescription) ...[
+              const SizedBox(height: 16),
+              _field(
+                _selfDescription,
+                'Your relationship structure',
+                maxLength: _maxStructureLength,
+              ),
+            ],
           ]),
       _OnboardingPage(
           title: 'What are you hoping to find?',
