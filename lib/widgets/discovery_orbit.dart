@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import 'orbit_scene_motion.dart';
 
 /// Pure helpers for keeping every Discover candidate reachable while rendering
 /// only the part of a large orbit that can be presented clearly.
@@ -244,11 +245,8 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     });
   }
 
-  bool get _reduceMotion {
-    final media = MediaQuery.maybeOf(context);
-    return media?.disableAnimations == true ||
-        media?.accessibleNavigation == true;
-  }
+  bool get _reduceMotion =>
+      OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
 
   void _setMotionValueSilently(double value) {
     _motion.removeListener(_motionFrame);
@@ -320,22 +318,6 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
         math.min(count, DiscoveryOrbitMath.maxVisibleProfiles);
   }
 
-  double _normalizeAngle(double angle) {
-    while (angle > math.pi) {
-      angle -= math.pi * 2;
-    }
-    while (angle < -math.pi) {
-      angle += math.pi * 2;
-    }
-    return angle;
-  }
-
-  double _pointerAngle(Offset position, Offset center) {
-    final dx = position.dx - center.dx;
-    final dy = (position.dy - center.dy) * 1.65;
-    return math.atan2(dy, dx);
-  }
-
   bool _shouldAcceptOrbitDrag(
     Offset start,
     Offset current,
@@ -372,7 +354,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     _motion.stop();
     _dragging = true;
     _positionVelocity = 0;
-    _lastPointerAngle = _pointerAngle(position, center);
+    _lastPointerAngle = OrbitSceneMotion.pointerAngle(position, center);
     _lastPointerPosition = position;
     _lastPointerTime = time;
     HapticFeedback.lightImpact();
@@ -388,7 +370,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     final previousPosition = _lastPointerPosition!;
     final previousAngle = _lastPointerAngle!;
-    final currentAngle = _pointerAngle(position, center);
+    final currentAngle = OrbitSceneMotion.pointerAngle(position, center);
     final adjustedRadius = Offset(
       previousPosition.dx - center.dx,
       (previousPosition.dy - center.dy) * 1.65,
@@ -396,7 +378,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     final angleDelta = adjustedRadius < 28
         ? -(position.dx - previousPosition.dx) / math.max(80, center.dx * 0.75)
-        : _normalizeAngle(currentAngle - previousAngle);
+        : OrbitSceneMotion.normalizeAngle(currentAngle - previousAngle);
     final positionDelta = angleDelta / _angleStep(widget.profiles.length);
 
     final elapsedMicros = _lastPointerTime == null

@@ -66,7 +66,7 @@ test('orbital rail has independent near and far passes', () => {
 });
 
 test('orbit supports physical rotation and momentum', () => {
-  assert.match(orbit, /_pointerAngle/);
+  assert.match(orbit, /OrbitSceneMotion\.pointerAngle/);
   assert.match(orbit, /onPanStart/);
   assert.match(orbit, /onPanUpdate/);
   assert.match(orbit, /_focusIndex\(index, entryVelocity: velocity\)/);
