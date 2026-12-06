@@ -17,9 +17,17 @@ const circle = fs.readFileSync(
   'utf8',
 );
 
+const motion = fs.readFileSync('lib/widgets/orbit_scene_motion.dart', 'utf8');
+const discoverOrbit = fs.readFileSync('lib/widgets/discovery_orbit.dart', 'utf8');
+
 test('Circle orbit honors platform reduced-motion signals', () => {
-  assert.match(orbit, /disableAnimations/);
-  assert.match(orbit, /accessibleNavigation/);
+  assert.match(motion, /disableAnimations/);
+  assert.match(motion, /accessibleNavigation/);
+  for (const source of [orbit, discoverOrbit]) {
+    assert.match(source, /OrbitSceneMotion\.reduceMotion\(MediaQuery\.maybeOf\(context\)\)/);
+    assert.match(source, /OrbitSceneMotion\.pointerAngle\(/);
+    assert.match(source, /OrbitSceneMotion\.normalizeAngle\(/);
+  }
   assert.match(orbit, /_reduceMotion/);
 });
 
@@ -48,7 +56,7 @@ test('My Circle offers non-orbit paths to every person', () => {
 
 test('world travel honors reduced motion', () => {
   assert.match(circle, /_reduceMotion/);
-  assert.match(circle, /disableAnimations/);
+  assert.match(circle, /OrbitSceneMotion\.reduceMotion\(MediaQuery\.maybeOf\(context\)\)/);
 });
 
 test('sparse Circle populations get portrait treatment', () => {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/profile/profile_detail_screen.dart';
@@ -144,7 +145,73 @@ void main() {
   );
 
   testWidgets(
-    'Denied photos and empty Circle fall back without hiding the profile summary',
+    'A failed gallery request can retry without reloading the profile or Circle',
+    (tester) async {
+      final retry = Completer<List<VisibleProfilePhoto>>();
+      final photoRequests = <String>[];
+      var circleRequests = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileDetailScreen.test(
+            profile: const {...targetProfile, 'headline': 'Still readable'},
+            reportUser: _ignoreReport,
+            loadCircle: (_) async {
+              circleRequests++;
+              return const [];
+            },
+            loadVisiblePhotos: (uid) async {
+              photoRequests.add(uid);
+              if (photoRequests.length == 1) throw StateError('Network error');
+              return retry.future;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final headline = find.text('Still readable');
+      final retryButton = find.text('Retry photos');
+      final initialPosition = tester.getTopLeft(headline);
+      expect(headline.hitTestable(), findsOneWidget);
+      expect(find.text('Could not load profile photos.'), findsOneWidget);
+      expect(find.byType(PageView), findsNothing);
+      expect(find.text('Network error'), findsNothing);
+
+      // The UI may not have rendered its loading state by the second tap.
+      await tester.tap(retryButton);
+      await tester.tap(retryButton);
+      await tester.pump();
+      expect(retryButton, findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CircularProgressIndicator &&
+              widget.semanticsLabel == 'Loading profile photos',
+        ),
+        findsOneWidget,
+      );
+      expect(photoRequests, ['target-1', 'target-1']);
+      expect(circleRequests, 1);
+      expect(tester.getTopLeft(headline), initialPosition);
+
+      retry.complete([
+        VisibleProfilePhoto(
+          photoId: 'fresh-photo',
+          url: Uri.parse('https://example.test/fresh-protected-photo'),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.byType(PageView), findsOneWidget);
+      expect(find.text('Could not load profile photos.'), findsNothing);
+      expect(tester.getTopLeft(headline), initialPosition);
+      expect(photoRequests, ['target-1', 'target-1']);
+      expect(circleRequests, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Denied photos reveal only a neutral failure and leave the summary readable',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -152,19 +219,75 @@ void main() {
             profile: const {...targetProfile, 'headline': 'Still readable'},
             reportUser: _ignoreReport,
             loadCircle: (_) async => const [],
-            loadVisiblePhotos: (_) async => throw StateError('denied'),
+            loadVisiblePhotos: (_) async => throw FirebaseFunctionsException(
+              code: 'permission-denied',
+              message: 'Private error detail',
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
       expect(find.text('Still readable').hitTestable(), findsOneWidget);
-      expect(find.byType(CircleAvatar), findsOneWidget);
+      expect(find.text('Could not load profile photos.'), findsOneWidget);
+      expect(find.text('Private error detail'), findsNothing);
       expect(find.byType(PageView), findsNothing);
       expect(
         find.text('No Circle details are currently shared with you.'),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('An empty visible gallery shows no error or retry', (
+    tester,
+  ) async {
+    await pumpProfile(tester, _ignoreReport);
+    expect(find.byType(CircleAvatar), findsOneWidget);
+    expect(find.byType(PageView), findsNothing);
+    expect(find.text('Could not load profile photos.'), findsNothing);
+    expect(find.text('Retry photos'), findsNothing);
+  });
+
+  testWidgets(
+    'An image delivery failure retries the trusted listing for a fresh link',
+    (tester) async {
+      var photoRequests = 0;
+      var circleRequests = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileDetailScreen.test(
+            profile: targetProfile,
+            reportUser: _ignoreReport,
+            loadCircle: (_) async {
+              circleRequests++;
+              return const [];
+            },
+            loadVisiblePhotos: (_) async {
+              photoRequests++;
+              if (photoRequests > 1) return const [];
+              // Widget tests reject HTTP images, exercising delivery failure.
+              return [
+                VisibleProfilePhoto(
+                  photoId: 'expired',
+                  url: Uri.parse('https://example.test/expired'),
+                ),
+              ];
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load this photo.'), findsOneWidget);
+      await tester.tap(find.text('Retry photos'));
+      await tester.pumpAndSettle();
+      expect(photoRequests, 2);
+      expect(circleRequests, 1);
+      expect(find.byType(PageView), findsNothing);
+      expect(find.byType(CircleAvatar), findsOneWidget);
+      expect(find.text('Retry photos'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
