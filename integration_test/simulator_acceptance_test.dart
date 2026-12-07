@@ -767,17 +767,18 @@ void main() {
       );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
       await tester.pageBack();
-      // Settle the Learn home as the foreground route before the
-      // second pageBack: on iOS the popped section route's Back
-      // button lingers in the tree next to the home's, and
-      // pageBack() demands exactly one — the PR #70 lesson this
-      // file already documents at the S3 segment below.
+      // Settle the Learn home as the foreground route, then tap ITS
+      // Back button: on iOS the popped section route's Back tooltip
+      // can still be in the tree in the same frame (ticker
+      // inactive), and pageBack() demands exactly one — the PR #70
+      // lesson this file already documents at the S3 segment below.
       await waitForForegroundRouteSettled(
         tester,
         find.text('Support & crisis help'),
         description: 'Learn home after the Support section',
       );
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('Back').last);
+      await pumpBounded(tester);
       await waitForFinder(
         tester,
         find.text('View my profile'),
