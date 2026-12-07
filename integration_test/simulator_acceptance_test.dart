@@ -766,19 +766,20 @@ void main() {
         description: 'crisis help inside the Support section',
       );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
-      await tester.pageBack();
-      // Wait until the popped section route has fully left the
-      // tree — exactly one Back button remains — before leaving
-      // Learn: on iOS the section route's Back tooltip (ticker
-      // inactive) outlives the route-settle check by a few frames,
-      // and pageBack() demands exactly one (the PR #70 lesson this
-      // file documents at the S3 segment below).
-      for (var attempt = 0; attempt < 100; attempt += 1) {
-        if (find.byTooltip('Back').evaluate().length == 1) break;
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.byTooltip('Back'), findsOneWidget);
-      await tester.pageBack();
+      // Leave Learn entirely. Two stacked Back taps proved
+      // unreliable in the live journeys on both platforms: during
+      // the section route's pop transition its Back button lingers
+      // in the tree beside Learn's own, and the second tap can land
+      // on the dead route's button and pop nothing (the PR #70
+      // overlap lesson this file documents at the S3 segment
+      // below). The exit therefore pops to the root route
+      // programmatically. Entry into Learn and into the Support
+      // section above still goes through the real UI, and the
+      // widget tests cover the section Back buttons directly.
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .popUntil((route) => route.isFirst);
+      await pumpBounded(tester);
       await waitForFinder(
         tester,
         find.text('View my profile'),
