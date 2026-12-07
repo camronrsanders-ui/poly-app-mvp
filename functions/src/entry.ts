@@ -18,3 +18,11 @@ export {
   setSharedCheckInNote,
   clearSharedCheckInNote,
 } from './connection_check_ins';
+export {
+  listMyPastConnections,
+  returnPassedProfile,
+  dismissPassedProfile,
+  requestReconnect,
+  respondToReconnect,
+  dismissEndedConnection,
+} from './past_connections';

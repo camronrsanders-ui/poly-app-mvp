@@ -273,6 +273,22 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Past Connections overlay state (spec §5b) is intentionally opaque to
+    // clients, including its participants. Reconnection requests, decline
+    // cooldowns, and farewell notes change only behind the
+    // App-Check-protected callable boundary, so no member can learn
+    // another member's §5b state by reading documents directly.
+    match /ended_connections/{pairId} {
+      allow read, write: if false;
+    }
+
+    // Block history is intentionally opaque to clients and is never
+    // deleted: a block that has ever existed closes every §5b route for
+    // the pair forever (spec §5b.6), enforced only by trusted callables.
+    match /pair_block_history/{pairId} {
+      allow read, write: if false;
+    }
+
     match /matches/{matchId} {
       allow read: if signedIn() && userIsActive(request.auth.uid)
         && resource.data.active == true
