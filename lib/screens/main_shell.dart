@@ -152,12 +152,6 @@ class _MainShellState extends State<MainShell> {
                     icon: const Icon(Icons.menu_book_outlined),
                     onPressed: _openLearn,
                   ),
-                if (FeatureFlags.learnEnabled)
-                  IconButton(
-                    tooltip: 'Get help & learn',
-                    icon: const Icon(Icons.favorite_outline),
-                    onPressed: _openLearn,
-                  ),
                 IconButton(
                   tooltip: 'Safety center',
                   icon: const Icon(Icons.shield_outlined),
