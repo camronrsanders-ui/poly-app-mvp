@@ -18,13 +18,24 @@ test('Discover portrait fixtures are bounded fictional JPEG assets', () => {
     .filter((name) => name.endsWith('.jpg'))
     .sort();
 
-  assert.deepEqual(
-    files,
-    Array.from(
-      {length: 15},
-      (_, index) => `profile-${String(index + 1).padStart(2, '0')}.jpg`,
-    ),
+  // Two fixture families: the 15 generated stress portraits and the 16
+  // real-photograph cast portraits (Alex, Riley, Jordan, and the 13 named
+  // demo-cast members). Both are fictional local fixtures; neither depicts
+  // a real member.
+  const generated = Array.from(
+    {length: 15},
+    (_, index) => `profile-${String(index + 1).padStart(2, '0')}.jpg`,
   );
+  const cast = [
+    'cast-alex.jpg',
+    'cast-riley.jpg',
+    'cast-jordan.jpg',
+    ...Array.from(
+      {length: 13},
+      (_, index) => `cast-${String(index + 1).padStart(2, '0')}.jpg`,
+    ),
+  ];
+  assert.deepEqual(files, [...cast, ...generated].sort());
   for (const file of files) {
     const bytes = fs.readFileSync(path.join(fixtureDirectory, file));
     assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
@@ -34,6 +45,8 @@ test('Discover portrait fixtures are bounded fictional JPEG assets', () => {
 
   const readme = fs.readFileSync(path.join(fixtureDirectory, 'README.md'), 'utf8');
   assert.match(readme, /fictional, AI-generated test assets/);
+  assert.match(readme, /cast-\*\.jpg.*real photographs/s);
+  assert.match(readme, /Unsplash/);
   assert.match(readme, /production code does not reference them/);
 });
 
