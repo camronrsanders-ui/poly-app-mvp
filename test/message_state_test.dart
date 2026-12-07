@@ -246,6 +246,67 @@ void main() {
     });
   });
 
+  group('§4 peer state refreshes while the chat sits open', () {
+    testWidgets(
+        'the foreground timer re-reads the projection on the interval',
+        (tester) async {
+      var loaderCalls = 0;
+      Future<ConversationPeerState> loader(String conversationId) async {
+        loaderCalls += 1;
+        if (loaderCalls == 1) {
+          // Sent floor: no presence, no elevated status.
+          return const ConversationPeerState();
+        }
+        // The peer's side has since acked / become active; only a
+        // re-read can learn that — the receipts collection is not
+        // client-listenable.
+        return const ConversationPeerState(peerActiveNow: true);
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatScreen.test(
+            conversationId: 'chat-alex',
+            otherUid: 'alex',
+            otherDisplayName: 'Alex',
+            currentUid: 'member-1',
+            sendAction: ({required conversationId, required text}) async {},
+            endConnectionAction: (otherUid) async {},
+            blockAction: (otherUid) async {},
+            reportAction: ({
+              required reportedUid,
+              required reason,
+              required details,
+              required contentType,
+              contentId,
+              conversationId,
+            }) async {},
+            peerStateLoader: loader,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(loaderCalls, 1);
+      expect(find.text('Active now'), findsNothing);
+
+      // No send, no navigation, no lifecycle event: advancing fake
+      // time by the refresh interval alone must re-run the loader.
+      // On the pre-fix code there is no timer, so the loader is never
+      // called again and presence never appears.
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+
+      expect(loaderCalls, 2);
+      expect(find.text('Active now'), findsOneWidget);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('§4 settings on the Profile screen', () {
     Future<void> pumpProfile(
       WidgetTester tester, {
@@ -341,6 +402,86 @@ void main() {
           presenceSharing: 'connections',
           readReceiptsEnabled: true,
         ),
+      );
+      expect(find.text('My connections'), findsOneWidget);
+      final switchTile = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Send read receipts'),
+      );
+      expect(switchTile.value, isTrue);
+    });
+
+    testWidgets(
+        'a failed settings load shows an unavailable state, not defaults',
+        (tester) async {
+      var loaderCalls = 0;
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProfileScreen.test(
+              currentUid: 'member-1',
+              loadProfile: (uid) async => <String, dynamic>{
+                'displayName': 'Cam',
+                'age': 30,
+              },
+              saveProfile: (uid, values) async {},
+              managePhotosAction: () async {},
+              signOutAction: () async {},
+              deleteAccountAction: () async {},
+              loadMessagingSettings: () async {
+                loaderCalls += 1;
+                if (loaderCalls == 1) {
+                  throw StateError('settings unavailable');
+                }
+                return const MessagingSettings(
+                  presenceSharing: 'connections',
+                  readReceiptsEnabled: true,
+                );
+              },
+              saveMessagingSettings: (
+                  {presenceSharing, readReceiptsEnabled}) async =>
+                  const MessagingSettings(
+                    presenceSharing: 'connections',
+                    readReceiptsEnabled: true,
+                  ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text("Couldn't load your messaging settings."),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      // The defaults are NOT presented as the member's settings:
+      // neither selector value nor the receipts switch is on screen.
+      expect(loaderCalls, 1);
+      expect(
+        find.text("Couldn't load your messaging settings."),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Nobody'), findsNothing);
+      expect(find.text('My connections'), findsNothing);
+      expect(
+        find.widgetWithText(SwitchListTile, 'Send read receipts'),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      // The retry renders the member's real saved values.
+      expect(loaderCalls, 2);
+      expect(
+        find.text("Couldn't load your messaging settings."),
+        findsNothing,
       );
       expect(find.text('My connections'), findsOneWidget);
       final switchTile = tester.widget<SwitchListTile>(

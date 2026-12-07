@@ -145,6 +145,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _presenceSharing = 'nobody';
   bool _readReceiptsEnabled = false;
   bool _messagingSettingsLoaded = false;
+  bool _messagingSettingsLoadFailed = false;
 
   String? get _currentUid =>
       widget.currentUid ?? FirebaseAuth.instance.currentUser?.uid;
@@ -195,7 +196,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // with no messaging loader injected there, keep the (enforced)
     // defaults and never touch Firebase.
     if (widget.loadMessagingSettings == null && widget.loadProfile != null) {
-      if (mounted) setState(() => _messagingSettingsLoaded = true);
+      if (mounted) {
+        setState(() {
+          _messagingSettingsLoaded = true;
+          _messagingSettingsLoadFailed = false;
+        });
+      }
       return;
     }
     try {
@@ -208,11 +214,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _presenceSharing = settings.presenceSharing;
         _readReceiptsEnabled = settings.readReceiptsEnabled;
         _messagingSettingsLoaded = true;
+        _messagingSettingsLoadFailed = false;
       });
     } catch (_) {
-      // The defaults above stay on screen and stay enforced server-side;
-      // a failed load never invents a more permissive setting.
-      if (mounted) setState(() => _messagingSettingsLoaded = true);
+      // A failed load leaves the saved values unknown: the server
+      // holds the member's real settings, which may differ from the
+      // local defaults. Do not present the defaults as confirmed
+      // values — the section shows an unavailable state with a retry
+      // instead, and the controls return only once a load succeeds.
+      if (mounted) {
+        setState(() {
+          _messagingSettingsLoaded = false;
+          _messagingSettingsLoadFailed = true;
+        });
+      }
     }
   }
 
@@ -679,45 +694,55 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'They are enforced by the backend, not just hidden in the app.',
         ),
         const SizedBox(height: 20),
-        DropdownButtonFormField<String>(
-          initialValue: _presenceSharing,
-          key: ValueKey<String>('presence-sharing-$_presenceSharing'),
-          decoration: const InputDecoration(
-            labelText: "Share when I'm active",
+        if (_messagingSettingsLoadFailed) ...[
+          const Text("Couldn't load your messaging settings."),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _loadMessagingSettings,
+            child: const Text('Retry'),
           ),
-          items: const [
-            DropdownMenuItem(value: 'nobody', child: Text('Nobody')),
-            DropdownMenuItem(
-                value: 'connections', child: Text('My connections')),
-          ],
-          onChanged: _messagingSettingsLoaded
-              ? (value) {
-                  if (value == null) return;
-                  _updateMessagingSettings(presenceSharing: value);
-                }
-              : null,
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'When this is set to My connections, people you are connected '
-          'with can see "Active now" in Messages while you are using the '
-          'app. Nobody is the default, and there is no setting that '
-          'shares this with everyone.',
-        ),
-        const SizedBox(height: 14),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Send read receipts'),
-          subtitle: const Text(
-            "When this is on, people you message can see when you've read "
-            "their messages — and you can see when they've read yours. "
-            "It's always both ways.",
+        ] else ...[
+          DropdownButtonFormField<String>(
+            initialValue: _presenceSharing,
+            key: ValueKey<String>('presence-sharing-$_presenceSharing'),
+            decoration: const InputDecoration(
+              labelText: "Share when I'm active",
+            ),
+            items: const [
+              DropdownMenuItem(value: 'nobody', child: Text('Nobody')),
+              DropdownMenuItem(
+                  value: 'connections', child: Text('My connections')),
+            ],
+            onChanged: _messagingSettingsLoaded
+                ? (value) {
+                    if (value == null) return;
+                    _updateMessagingSettings(presenceSharing: value);
+                  }
+                : null,
           ),
-          value: _readReceiptsEnabled,
-          onChanged: _messagingSettingsLoaded
-              ? (value) => _updateMessagingSettings(readReceiptsEnabled: value)
-              : null,
-        ),
+          const SizedBox(height: 6),
+          const Text(
+            'When this is set to My connections, people you are connected '
+            'with can see "Active now" in Messages while you are using the '
+            'app. Nobody is the default, and there is no setting that '
+            'shares this with everyone.',
+          ),
+          const SizedBox(height: 14),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send read receipts'),
+            subtitle: const Text(
+              "When this is on, people you message can see when you've read "
+              "their messages — and you can see when they've read yours. "
+              "It's always both ways.",
+            ),
+            value: _readReceiptsEnabled,
+            onChanged: _messagingSettingsLoaded
+                ? (value) =>
+                    _updateMessagingSettings(readReceiptsEnabled: value)
+                : null,
+          ),
+        ],
         const SizedBox(height: 28),
         const Divider(),
         const SizedBox(height: 18),

@@ -525,6 +525,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   static const int _historyPageSize = 30;
   static const double _historyLoadThreshold = 200;
 
+  /// Bounded foreground refresh for the §4 peer-state projection.
+  /// Receipt acks land in the functions-only receipts collection, which
+  /// the client cannot listen to, so while both chats sit open the
+  /// projection is re-read on this interval instead. Twenty seconds
+  /// keeps the sender's status from sitting at "Sent" indefinitely
+  /// without turning the rate-limited callable into a poll storm.
+  static const Duration peerStateRefreshInterval = Duration(seconds: 20);
+
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   MessagingService? _messagesInstance;
@@ -559,6 +567,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// floor: the server accepted it) until a projection says more.
   ConversationPeerState _peerState = const ConversationPeerState();
   DateTime? _lastPeerStateFetch;
+  Timer? _peerStateRefreshTimer;
   final Set<String> _deliveredAcksInFlight = {};
   final Set<String> _momentSavesInFlight = {};
   final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
@@ -611,7 +620,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _listenToMessages();
       }
       _refreshPeerState(force: true);
+      _startPeerStateRefreshTimer();
     }
+  }
+
+  /// Starts (or restarts) the bounded foreground peer-state refresh.
+  /// The timer only ever runs while this screen is mounted and the app
+  /// is in the foreground: [didChangeAppLifecycleState] cancels it when
+  /// the app leaves the foreground and restarts it on resume.
+  void _startPeerStateRefreshTimer() {
+    _peerStateRefreshTimer?.cancel();
+    _peerStateRefreshTimer = Timer.periodic(
+      peerStateRefreshInterval,
+      (_) => unawaited(_refreshPeerState(force: true)),
+    );
+  }
+
+  void _stopPeerStateRefreshTimer() {
+    _peerStateRefreshTimer?.cancel();
+    _peerStateRefreshTimer = null;
   }
 
   /// Whether peer state may be loaded at all in this configuration: an
@@ -697,6 +724,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _stopPeerStateRefreshTimer();
     WidgetsBinding.instance.removeObserver(this);
     _checkInRefreshSignal.dispose();
     unawaited(_messageSubscription?.cancel());
@@ -714,6 +742,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _bumpCheckInRefresh();
       unawaited(_refreshPeerState(force: true));
+      _startPeerStateRefreshTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // No peer-state polling while the app is backgrounded; resume
+      // restarts the timer and refreshes immediately (above).
+      _stopPeerStateRefreshTimer();
     }
   }
 

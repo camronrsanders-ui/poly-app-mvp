@@ -15,6 +15,17 @@ const root = path.resolve(import.meta.dirname, '../..');
 const read = (relativePath) =>
   fs.readFileSync(path.join(root, relativePath), 'utf8');
 
+const indexConfig = JSON.parse(read('firestore.indexes.json'));
+
+function messagesIndex(fieldSequence) {
+  return indexConfig.indexes.find((entry) => {
+    if (entry.collectionGroup !== 'messages') return false;
+    if (entry.fields.length !== fieldSequence.length) return false;
+    return entry.fields.every((field, i) =>
+      field.fieldPath === fieldSequence[i][0] && field.order === fieldSequence[i][1]);
+  });
+}
+
 const rules = read('firestore.rules');
 const fields = read('functions/src/message_state_fields.ts');
 const callables = read('functions/src/message_state.ts');
@@ -186,6 +197,28 @@ test('settings screen carries the plain-word options and the exact explainer', (
   // Defaults on screen are the privacy defaults.
   assert.match(profile, /String _presenceSharing = 'nobody'/);
   assert.match(profile, /bool _readReceiptsEnabled = false/);
+});
+
+test('Firestore indexes include the latest-sent lookup composite', () => {
+  // The latest-sent query in getConversationPeerState filters on
+  // conversationId, senderUid and messageType and orders by createdAt
+  // descending. Neither the emulator nor unit tests can detect a
+  // missing index (production throws FAILED_PRECONDITION and the whole
+  // peer-state projection fails), so this pin is the CI-level guard.
+  assert.match(
+    callables,
+    /\.where\('conversationId', '==', conversationId\)\s*\.where\('senderUid', '==', uid\)\s*\.where\('messageType', '==', 'text'\)\s*\.orderBy\('createdAt', 'desc'\)/,
+  );
+  assert.ok(
+    messagesIndex([
+      ['conversationId', 'ASCENDING'],
+      ['senderUid', 'ASCENDING'],
+      ['messageType', 'ASCENDING'],
+      ['createdAt', 'DESCENDING'],
+    ]),
+    'Missing composite index for the latest-sent query ' +
+      '(conversationId, senderUid, messageType, createdAt desc)',
+  );
 });
 
 test('heartbeat lives in the shell and is foreground-only', () => {
