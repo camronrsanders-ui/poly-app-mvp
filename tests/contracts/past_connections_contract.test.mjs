@@ -7,6 +7,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const read = (relativePath) =>
   fs.readFileSync(path.join(root, relativePath), 'utf8');
 
+const indexTs = read('functions/src/index.ts');
 const entry = read('functions/src/entry.ts');
 const pastConnections = read('functions/src/past_connections.ts');
 const fields = read('functions/src/past_connection_fields.ts');
@@ -214,6 +215,39 @@ test('requestReconnect enforces the pair state and the outgoing cap', () => {
   // concurrently can still slip past — see the comment in the source.
   assert.match(section, /tx\.get\(outgoingQuery\)/);
   assert.match(section, /outgoingTxCount >= MAX_PENDING_OUTGOING_REQUESTS/);
+});
+
+test('respondToReconnect rejects when either participant has forgotten', () => {
+  const section =
+    pastConnections.match(
+      /export const respondToReconnect[\s\S]*?export const dismissEndedConnection/,
+    )?.[0] ?? '';
+  // Both branches (decline and accept) gate on the shared verdict,
+  // which refuses when either participant has forgotten.
+  const verdictUses = section.match(/canRespondToReconnect\(overlay, otherUid, nowMs\)/g) ?? [];
+  assert.ok(verdictUses.length >= 2, 'decline and accept must both check forgottenBy via canRespondToReconnect');
+  assert.match(fields, /eitherParticipantForgotten/);
+  assert.match(fields, /canRespondToReconnect/);
+});
+
+test('dismissEndedConnection clears the pending request via applyForget', () => {
+  const section =
+    pastConnections.match(
+      /export const dismissEndedConnection[\s\S]*$/,
+    )?.[0] ?? '';
+  assert.match(section, /applyForget\(overlay, uid\)/);
+  assert.match(fields, /applyForget/);
+});
+
+test('account deletion sweeps ended_connections overlays for the user', () => {
+  const deletion =
+    indexTs.match(/export const deleteMyAccount[\s\S]*?export \{blockUser/)?.[0] ?? '';
+  assert.ok(deletion.length > 0, 'deleteMyAccount section must be found');
+  assert.match(
+    deletion,
+    /collection\('ended_connections'\)\.where\('participantUids', 'array-contains', uid\)/,
+  );
+  assert.match(deletion, /deleteDocs\(endedConnections\.docs\)/);
 });
 
 test('returnPassedProfile deletes the caller pass and stays silent on blocks', () => {

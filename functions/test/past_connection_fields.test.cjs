@@ -11,7 +11,9 @@ const {
   RECONNECT_REQUEST_TTL_MS,
   FarewellNoteRefusedError,
   applyDecline,
+  applyForget,
   applySendRequest,
+  canRespondToReconnect,
   canSendRequest,
   countPendingOutgoing,
   effectivePendingRequest,
@@ -330,6 +332,67 @@ test('forget blocks sending in both directions', () => {
   assert.deepEqual(canSendRequest(doc, BOB, NOW), {
     ok: false,
     reason: 'forgotten',
+  });
+});
+
+test('forget clears a pending request the forgetter is involved in', () => {
+  // Sender forgets: their own outgoing request is withdrawn.
+  const sentByAlice = applySendRequest(freshDoc(), ALICE, NOW);
+  const aliceForgot = applyForget(sentByAlice, ALICE);
+  assert.equal(aliceForgot.forgottenBy[ALICE], true);
+  assert.equal(aliceForgot.pendingRequest, null);
+  // Recipient forgets: the incoming request is cleared too.
+  const sentToBob = applySendRequest(freshDoc(), ALICE, NOW);
+  const bobForgot = applyForget(sentToBob, BOB);
+  assert.equal(bobForgot.forgottenBy[BOB], true);
+  assert.equal(bobForgot.pendingRequest, null);
+  // No pending request: forget only marks the forgetter.
+  const noPending = applyForget(freshDoc(), ALICE);
+  assert.equal(noPending.pendingRequest, null);
+  assert.equal(noPending.forgottenBy[ALICE], true);
+});
+
+test('sender forgets then other accepts -> rejected, no reactivation', () => {
+  // Even on a stale overlay where the pending request survived the
+  // sender's forget (pre-fix data), acceptance must be refused.
+  const doc = applySendRequest(freshDoc(), ALICE, NOW);
+  doc.forgottenBy[ALICE] = true;
+  assert.deepEqual(canRespondToReconnect(doc, ALICE, NOW), {
+    ok: false,
+    reason: 'forgotten',
+  });
+  // And after applyForget the request is gone entirely.
+  const forgotten = applyForget(
+    applySendRequest(freshDoc(), ALICE, NOW),
+    ALICE,
+  );
+  assert.equal(canRespondToReconnect(forgotten, ALICE, NOW).ok, false);
+});
+
+test('recipient forgets then accept -> rejected', () => {
+  const doc = applySendRequest(freshDoc(), ALICE, NOW);
+  doc.forgottenBy[BOB] = true;
+  assert.deepEqual(canRespondToReconnect(doc, ALICE, NOW), {
+    ok: false,
+    reason: 'forgotten',
+  });
+  const forgotten = applyForget(
+    applySendRequest(freshDoc(), ALICE, NOW),
+    BOB,
+  );
+  assert.equal(canRespondToReconnect(forgotten, ALICE, NOW).ok, false);
+});
+
+test('an unforgotten waiting request can still be responded to', () => {
+  const doc = applySendRequest(freshDoc(), ALICE, NOW);
+  assert.deepEqual(canRespondToReconnect(doc, ALICE, NOW), {ok: true});
+  assert.deepEqual(canRespondToReconnect(doc, BOB, NOW), {
+    ok: false,
+    reason: 'no_pending',
+  });
+  assert.deepEqual(canRespondToReconnect(null, ALICE, NOW), {
+    ok: false,
+    reason: 'no_pending',
   });
 });
 

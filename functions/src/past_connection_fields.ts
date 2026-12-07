@@ -550,6 +550,67 @@ export function applyDecline(
   };
 }
 
+// True when either participant has forgotten this connection. A
+// forget closes the reconnection route for BOTH sides (see
+// canSendRequest): a request must never be deliverable to, or
+// acceptable by, a pair where one side has forgotten.
+export function eitherParticipantForgotten(
+  doc: EndedConnectionData | null,
+): boolean {
+  if (!doc) return false;
+  return doc.participantUids.some((uid) => doc.forgottenBy[uid]);
+}
+
+// Whether a waiting request from senderUid may be answered (accepted
+// OR declined) right now. A forget by EITHER participant defeats the
+// response: the sender's forget withdraws their request, and the
+// recipient's forget means they have closed this connection for
+// themselves, so no accept may reactivate the match. Callers map
+// every refusal here to the same generic "no waiting request" error,
+// so a forget never leaks to the other party.
+export type RespondVerdict =
+  | {ok: true}
+  | {ok: false; reason: 'forgotten' | 'no_pending'};
+
+export function canRespondToReconnect(
+  doc: EndedConnectionData | null,
+  senderUid: string,
+  nowMs: number,
+): RespondVerdict {
+  if (!doc) return {ok: false, reason: 'no_pending'};
+  if (eitherParticipantForgotten(doc)) {
+    return {ok: false, reason: 'forgotten'};
+  }
+  const pending = effectivePendingRequest(doc, nowMs);
+  if (!pending || pending.fromUid !== senderUid) {
+    return {ok: false, reason: 'no_pending'};
+  }
+  return {ok: true};
+}
+
+// Applies one participant's forget (dismissEndedConnection): marks
+// the forgetter and clears any pending request they are involved in.
+// The forgetter is always involved in a pair's pending request — they
+// are either its sender or its only possible recipient — so a pending
+// request never survives a forget; without this, a stale pending
+// request could still be accepted and reactivate the match.
+export function applyForget(
+  doc: EndedConnectionData,
+  forgetterUid: string,
+): EndedConnectionData {
+  const pending = doc.pendingRequest;
+  const forgetterInvolved =
+    pending !== null &&
+    (pending.fromUid === forgetterUid ||
+      (doc.participantUids.includes(forgetterUid) &&
+        doc.participantUids.includes(pending.fromUid)));
+  return {
+    ...doc,
+    pendingRequest: forgetterInvolved ? null : pending,
+    forgottenBy: {...doc.forgottenBy, [forgetterUid]: true},
+  };
+}
+
 // Builds the overlay to persist when senderUid's request is sent.
 export function applySendRequest(
   doc: EndedConnectionData,

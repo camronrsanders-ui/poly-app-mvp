@@ -11,7 +11,9 @@ import {
   MAX_PENDING_OUTGOING_REQUESTS,
   PASSED_RETENTION_LIMIT,
   applyDecline,
+  applyForget,
   applySendRequest,
+  canRespondToReconnect,
   canSendRequest,
   countPendingOutgoing,
   effectivePendingRequest,
@@ -622,8 +624,10 @@ export const respondToReconnect = onCall(
           throw notAvailable();
         }
         const overlay = overlayFromSnap(overlaySnap);
-        const pending = effectivePendingRequest(overlay, nowMs);
-        if (!overlay || !pending || pending.fromUid !== otherUid) {
+        // A forget by either participant defeats the response (the
+        // same generic error as a missing request, so the forget
+        // itself never leaks to the sender).
+        if (!overlay || !canRespondToReconnect(overlay, otherUid, nowMs).ok) {
           throw new HttpsError(
             'failed-precondition',
             'There is no waiting request for this connection.',
@@ -650,8 +654,12 @@ export const respondToReconnect = onCall(
         throw notAvailable();
       }
       const overlay = overlayFromSnap(overlaySnap);
-      const pending = effectivePendingRequest(overlay, nowMs);
-      if (!overlay || !pending || pending.fromUid !== otherUid) {
+      // A forget by either participant defeats acceptance: the
+      // sender's forget withdrew the request, and the recipient's
+      // own forget closed this connection for them. No match
+      // reactivation may happen past a forget. The error is the
+      // same generic one as a missing request, so nothing leaks.
+      if (!canRespondToReconnect(overlay, otherUid, nowMs).ok) {
         throw new HttpsError(
           'failed-precondition',
           'There is no waiting request for this connection.',
@@ -756,10 +764,10 @@ export const dismissEndedConnection = onCall(
       const overlay =
         overlayFromSnap(overlaySnap) ??
         overlayDerivedFromMatch(match, pair);
-      tx.set(overlayRef, {
-        ...overlay,
-        forgottenBy: {...overlay.forgottenBy, [uid]: true},
-      });
+      // Forgetting also clears any pending request the forgetter is
+      // involved in (as sender or recipient), so it can no longer be
+      // accepted and reactivate the match.
+      tx.set(overlayRef, {...applyForget(overlay, uid)});
     });
 
     return {forgotten: true};
