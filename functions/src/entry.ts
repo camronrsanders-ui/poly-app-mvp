@@ -23,3 +23,11 @@ export {
   listCircleConversationMessages,
   sendCircleConversationMessage,
 } from './group_messaging';
+export {
+  listMyPastConnections,
+  returnPassedProfile,
+  dismissPassedProfile,
+  requestReconnect,
+  respondToReconnect,
+  dismissEndedConnection,
+} from './past_connections';

@@ -676,7 +676,7 @@ export const deleteMyAccount = onCall(
         incomingBlocks, privateMedia, grantsOwned, grantsReceived, requestsFrom,
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
-        discoverSessionsContainingMember,
+        discoverSessionsContainingMember, endedConnections,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -700,6 +700,7 @@ export const deleteMyAccount = onCall(
         db.collection('reports').where('reportedUid', '==', uid).get(),
         db.collection('profile_media').where('ownerUid', '==', uid).get(),
         db.collection('_discover_sessions').where('candidateUids', 'array-contains', uid).get(),
+        db.collection('ended_connections').where('participantUids', 'array-contains', uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -728,6 +729,10 @@ export const deleteMyAccount = onCall(
       deleteDocs(preferencesAsRecipient.docs);
       deleteDocs(preferencesAsRequester.docs);
       deleteDocs(profileMedia.docs);
+      // Past Connections overlays (§5b) hold the deleting user's
+      // farewell-note text/UID and any pending reconnection request
+      // involving them; neither may outlive the account.
+      deleteDocs(endedConnections.docs);
 
       // Check-ins are present-tense only (Phase 2 spec §3.3): every
       // conversation this account belongs to loses its check-in doc in
@@ -793,6 +798,8 @@ export const deleteMyAccount = onCall(
         'private_media_review', 'private_media_list',
         'profile_photo_upload', 'profile_photo_confirm', 'profile_photo_review',
         'profile_photo_access', 'profile_photo_delete', 'profile_photo_list', 'profile_photo_moderation_list',
+        'past_connections_list', 'past_pass_return', 'past_pass_dismiss',
+        'past_reconnect_request', 'past_reconnect_respond', 'past_ended_dismiss',
       ]) {
         writer.delete(db.collection('_rate_limits').doc(`${action}_${uid}`));
       }

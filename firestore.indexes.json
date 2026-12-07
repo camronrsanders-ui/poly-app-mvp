@@ -110,6 +110,14 @@
       ]
     },
     {
+      "collectionGroup": "profile_passes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "fromUid", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "profile_media",
       "queryScope": "COLLECTION",
       "fields": [
