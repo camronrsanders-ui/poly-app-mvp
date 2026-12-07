@@ -351,19 +351,6 @@ void main() {
     },
   );
 
-  // SUPERSEDED PIN — recorded honestly, 2026-12-07.
-  // The PR #103-era pin asserted Learn had exactly ONE entry point:
-  // the icon-only book action in the Profile header, with no Learn
-  // entry on any other tab. That pin is superseded by the founder's
-  // 2026-12-07 direction after his device test, where he could not
-  // find Learn at all: every tab header now carries a LABELED Learn
-  // entry (book icon + the word "Learn"), exactly one per header.
-  // Discover and My Circle own their headers, so their entries live
-  // in those screens' header frames and are pinned in their own
-  // tests; this test pins the shell AppBar tabs (Messages, Profile),
-  // the four-tab bar, and the no-heart rule. The founder also ruled
-  // 2026-12-07 that Learn must NOT be reachable from the Safety
-  // Center; that pin lives in test/safety_center_test.dart.
   testWidgets(
     'Learn home holds up at 200% text with no overflow',
     (tester) async {
@@ -395,6 +382,19 @@ void main() {
     },
   );
 
+  // SUPERSEDED PIN — recorded honestly, 2026-12-07.
+  // The PR #103-era pin asserted Learn had exactly ONE entry point:
+  // the icon-only book action in the Profile header, with no Learn
+  // entry on any other tab. That pin is superseded by the founder's
+  // 2026-12-07 direction after his device test, where he could not
+  // find Learn at all: every tab header now carries a LABELED Learn
+  // entry (book icon + the word "Learn"), exactly one per header.
+  // Discover and My Circle own their headers, so their entries live
+  // in those screens' header frames and are pinned in their own
+  // tests; this test pins the shell AppBar tabs (Messages, Profile),
+  // the four-tab bar, and the no-heart rule. The founder also ruled
+  // 2026-12-07 that Learn must NOT be reachable from the Safety
+  // Center; that pin lives in test/safety_center_test.dart.
   testWidgets(
     'Main shell keeps four tabs and every AppBar header carries the '
     'labeled Learn entry',
@@ -425,9 +425,6 @@ void main() {
       expect(find.byIcon(Icons.favorite_outline), findsNothing);
       expect(find.byTooltip('Get help & learn'), findsNothing);
 
-      await tester.tap(find.byTooltip('Learn'));
-      await tester.pumpAndSettle();
-      expect(find.text('Support & crisis help'), findsOneWidget);
       // Messages and Profile are the shell-AppBar tabs: each header
       // carries exactly one labeled Learn entry — book icon AND the
       // word "Learn" — and one tap opens Learn as a full-screen route.
@@ -507,7 +504,10 @@ void main() {
           find.byKey(const ValueKey('learn-entry-button')),
         );
         await tester.pumpAndSettle();
-        expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
+        // Learn opens on its constellation home (Cycle 4 §2, #107):
+        // the 'Support & crisis help' section card is what shows
+        // first; the crisis heading itself lives one tap inside it.
+        expect(find.text('Support & crisis help'), findsOneWidget);
 
         await tester.pageBack();
         await tester.pumpAndSettle();

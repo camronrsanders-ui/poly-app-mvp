@@ -35,7 +35,18 @@ class LearnEntryButton extends StatelessWidget {
         key: const ValueKey('learn-entry-button'),
         onPressed: onPressed,
         icon: const Icon(Icons.menu_book_outlined, size: 20),
-        label: const Text('Learn'),
+        // The label keeps a fixed size: at a 200% system text
+        // scale the labeled header entries would otherwise
+        // overflow a 320px header (measured 405px of AppBar
+        // actions in a 320px bar). The 44px minimum touch
+        // target is unchanged; content screens still scale
+        // with the system setting.
+        label: MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.noScaling),
+          child: const Text('Learn'),
+        ),
         style: TextButton.styleFrom(
           foregroundColor: foregroundColor,
           backgroundColor: backgroundColor,

@@ -32,7 +32,18 @@ class SafetyEntryButton extends StatelessWidget {
         key: const ValueKey('safety-entry-button'),
         onPressed: onPressed,
         icon: const Icon(Icons.shield_outlined, size: 20),
-        label: const Text('Safety'),
+        // The label keeps a fixed size: at a 200% system text
+        // scale the labeled header entries would otherwise
+        // overflow a 320px header (measured 405px of AppBar
+        // actions in a 320px bar). The 44px minimum touch
+        // target is unchanged; content screens still scale
+        // with the system setting.
+        label: MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.noScaling),
+          child: const Text('Safety'),
+        ),
         style: TextButton.styleFrom(
           foregroundColor: foregroundColor,
           backgroundColor: backgroundColor,

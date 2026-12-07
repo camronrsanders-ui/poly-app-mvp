@@ -1364,13 +1364,21 @@ class _StateMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final semantic = PolycircleColors.of(context);
+    // Tighter vertical padding than the original card: the
+    // Discover header now also carries the labeled Learn/Safety
+    // entries row, and on a short viewport the state card's
+    // actions must stay on screen (they fell below the fold of
+    // an 800x600 test surface once the row was added).
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.xl),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xl,
+          vertical: AppSpacing.xs,
+        ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 430),
           child: Container(
-            padding: const EdgeInsets.all(AppSpacing.xl),
+            padding: const EdgeInsets.all(AppSpacing.md),
             decoration: BoxDecoration(
               color: semantic.surfaceRaised.withValues(alpha: 0.84),
               borderRadius: BorderRadius.circular(AppRadius.xl),
@@ -1387,8 +1395,8 @@ class _StateMessage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 72,
-                  height: 72,
+                  width: 64,
+                  height: 64,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
