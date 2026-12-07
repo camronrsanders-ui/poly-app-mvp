@@ -41,8 +41,9 @@ Future<void> pumpCircle(
   MyCircleEnsureConversation? ensureConversationAction,
   MyCircleOpenConversationAction? openConversationAction,
   bool reduceMotion = false,
+  Size size = const Size(1100, 1800),
 }) async {
-  tester.view.physicalSize = const Size(1100, 1800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -294,6 +295,59 @@ void main() {
       expect(find.text('Avery, 30'), findsOneWidget);
       expect(ensured, isEmpty);
       expect(openedProfiles, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus panel at the Android acceptance surface (411x731, text '
+    'scale 1.0) with longer-than-seeded strings and the roster sheet '
+    'open does not overflow',
+    (tester) async {
+      // Regression guard for the Android live acceptance failure at
+      // checkpoint 04: the seeded connection (Jordan) is the
+      // focused person, his panel carries the Message + View
+      // actions, and the Everyone roster sheet is open over it.
+      // The strings here are deliberately longer than the seed's
+      // ('Non-hierarchical polyamorous' structure, a three-clause
+      // status, a two-line headline's worth of text): before the
+      // panel was bounded, the actions Wrap claimed its full
+      // one-line width, the details column narrowed to a sliver,
+      // and its unbounded lines wrapped the panel tall enough to
+      // overflow the screen's non-scrollable column.
+      await pumpCircle(
+        tester,
+        size: const Size(411, 731),
+        loadConnections: () async => [
+          <String, dynamic>{
+            'uid': 'jordan',
+            'displayName': 'Jordan Alexander',
+            'age': 33,
+            'city': 'Medford',
+            'region': 'MA',
+            'relationshipStructure': 'Non-hierarchical polyamorous',
+            'relationshipStatus': 'Partnered and open to connections',
+            'headline': 'Existing connection for messaging tests and '
+                'long evenings of games, photography, and travel',
+          },
+        ],
+      );
+
+      expect(find.text('Jordan Alexander, 33'), findsOneWidget);
+      expect(find.text('Connected to you'), findsOneWidget);
+      expect(find.text('Message'), findsOneWidget);
+      expect(find.text('View'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Everyone · 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Everyone in My Circle'), findsOneWidget);
+      await tester.tap(find.textContaining('All connections ·'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(ListTile, 'Jordan Alexander'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

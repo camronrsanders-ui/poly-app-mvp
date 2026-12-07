@@ -3714,18 +3714,33 @@ class _FocusedPersonGlass extends StatelessWidget {
     final headline = person['headline']?.toString().trim() ?? '';
 
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    // In the side-by-side layout the details column shares the
+    // panel with the actions, so every line there is bounded: an
+    // unbounded basis or relationship style wraps to as many
+    // lines as the narrowed column forces, and this panel — a
+    // non-flex child of the screen's non-scrollable column —
+    // grows until that column overflows (the Android live
+    // acceptance failure at checkpoint 04, where the seeded
+    // connection's panel carries the Message + View actions).
+    // The large-text layout stacks the actions below the
+    // details inside the screen's scroll view, so its lines
+    // stay unbounded there and keep wrapping in full.
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '$name'
           '${age != null ? ', $age' : ''}',
+          maxLines: largeText ? null : 2,
+          overflow: largeText ? null : TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
         ),
         Text(
           basis,
+          maxLines: largeText ? null : 2,
+          overflow: largeText ? null : TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -3733,6 +3748,8 @@ class _FocusedPersonGlass extends StatelessWidget {
         if (relationship.isNotEmpty)
           Text(
             relationship,
+            maxLines: largeText ? null : 2,
+            overflow: largeText ? null : TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -3740,6 +3757,8 @@ class _FocusedPersonGlass extends StatelessWidget {
         if (location.isNotEmpty)
           Text(
             location,
+            maxLines: largeText ? null : 1,
+            overflow: largeText ? null : TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -3822,7 +3841,22 @@ class _FocusedPersonGlass extends StatelessWidget {
                     children: [details, const SizedBox(height: 8), actions],
                   )
                 : Row(
-                    children: [Expanded(child: details), actions],
+                    children: [
+                      Expanded(child: details),
+                      // The Wrap is a non-flex child of this Row,
+                      // so without a cap it is measured at
+                      // unbounded width and claims its full
+                      // one-line width (Message + View side by
+                      // side), starving the details column beside
+                      // it. Capped, the pair wraps onto two lines
+                      // — the same accommodation the large-text
+                      // layout already makes — and the details
+                      // keep the panel's remaining width.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 148),
+                        child: actions,
+                      ),
+                    ],
                   ),
           ),
         ),
