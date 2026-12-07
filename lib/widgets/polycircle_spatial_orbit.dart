@@ -1665,9 +1665,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // node.position by construction, focused or not.
     const pillMaxWidth = 112.0;
 
-    final nodeWidth = focused
-        ? math.max(displayedSize, pillMaxWidth)
-        : displayedSize;
+    final nodeWidth =
+        focused ? math.max(displayedSize, pillMaxWidth) : displayedSize;
 
     final towardOwner = sceneCenter - node.position;
     final viewLight = towardOwner / math.max(towardOwner.distance, 36);
