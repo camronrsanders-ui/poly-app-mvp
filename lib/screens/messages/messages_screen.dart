@@ -409,7 +409,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     if (profile['kind']?.toString() == 'circle') {
                       final circleId = profile['circleId']?.toString() ?? '';
                       if (circleId.isEmpty) return const SizedBox.shrink();
-                      final circleName = profile['title']?.toString().trim() ?? '';
+                      final circleName =
+                          profile['title']?.toString().trim() ?? '';
                       final name = circleName.isEmpty ? 'Circle' : circleName;
                       final preview = profile['lastMessagePreview']
                                   ?.toString()
