@@ -208,8 +208,10 @@ test('requestReconnect enforces the pair state and the outgoing cap', () => {
   assert.match(section, /canSendRequest\(overlay, uid, nowMs\)/);
   assert.match(section, /assertEndedMatch\(match, uid\)/);
   // Item 8: the cap is re-counted INSIDE the transaction (tx.get on the
-  // same query), not only before it, so cross-pair concurrent sends
-  // cannot both pass an outside count.
+  // same query), not only before it. That closes the common cross-pair
+  // case (both overlays already exist); a query read does not lock
+  // against phantom inserts, so a brand-new overlay created
+  // concurrently can still slip past — see the comment in the source.
   assert.match(section, /tx\.get\(outgoingQuery\)/);
   assert.match(section, /outgoingTxCount >= MAX_PENDING_OUTGOING_REQUESTS/);
 });

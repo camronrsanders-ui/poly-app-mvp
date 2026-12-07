@@ -488,11 +488,16 @@ export const requestReconnect = onCall(
 
     // The 5-pending-outgoing cap spans all of the caller's pairs. It is
     // counted once here as a fast fail, and RE-counted inside the
-    // per-pair transaction below (all reads before the write): two
-    // concurrent calls for different pairs both read the transactional
-    // snapshot, so the second to commit sees the first's pending
-    // request on its transaction retry and is refused at the cap
-    // instead of both passing an outside count of 4.
+    // per-pair transaction below (all reads before the write). The
+    // in-transaction re-count closes the common case — when both
+    // pairs' overlays already exist, a concurrent send's write
+    // conflicts and the loser's retry re-reads the winner's pending
+    // request and is refused at the cap. It is NOT a hard guarantee:
+    // a query read inside a Firestore transaction does not lock
+    // against phantom inserts, so a brand-new overlay created
+    // concurrently (a pair with no overlay document yet) can still
+    // slip past the cap. Closing that last hole would need a
+    // per-caller counter document; the cap logic here is unchanged.
     const outgoingQuery = db
       .collection('ended_connections')
       .where('participantUids', 'array-contains', uid)

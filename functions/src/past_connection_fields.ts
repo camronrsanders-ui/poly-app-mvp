@@ -104,6 +104,9 @@ export const FAREWELL_NOTE_PROFANITY_WORDS: readonly string[] = [
   'fucker',
   'fuckers',
   'fucking',
+  // Conventional single-substitution respelling of "fuck" (u -> v);
+  // a whole-token match, so it can only trip on the respelling itself.
+  'fvck',
   'motherfucker',
   'motherfuckers',
   'piss',
@@ -114,6 +117,9 @@ export const FAREWELL_NOTE_PROFANITY_WORDS: readonly string[] = [
   'shitty',
   'slut',
   'sluts',
+  // Conventional single-substitution respelling of "suck" (u -> v);
+  // a whole-token match, so it can only trip on the respelling itself.
+  'svck',
   'twat',
   'wanker',
   'whore',
@@ -264,13 +270,28 @@ function farewellNoteContainsRefusedLanguage(normalized: string): boolean {
   for (const token of tokens) {
     if (PROFANITY_WORD_SET.has(token)) return true;
   }
+  // "h8" is the conventional leet spelling of "hate" used as a
+  // standalone abuse token ("h8 u", "h8 you"). '8' is deliberately NOT
+  // folded globally (it has no single letter meaning), and tokensOf
+  // above splits digits away, so this check runs on alphanumeric
+  // tokens: a token must equal "h8" exactly. No benign word is "h8",
+  // and a longer token that merely contains it (a code, a plate) does
+  // not trip the check.
+  const alnumTokens = normalized
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 0);
+  if (alnumTokens.some((token) => token === 'h8')) return true;
   // Abuse phrases on the spaced text (apostrophes removed so "youre"
   // and "you're" are the same surface). A standalone "u" expands to
   // "you" for phrase matching, so "screw u" and "i hate u" land on the
   // listed phrases; the expansion is phrase-only and never changes the
   // stored note or the wordlist pass.
   const spaced = normalized.replace(/['’]/g, '');
-  const spacedExpanded = spaced.replace(/\bu\b/g, 'you');
+  // The same phrase-only expansion folds a standalone "h8" onto
+  // "hate", so "h8 u" lands on the listed "hate you" phrase as well.
+  const spacedExpanded = spaced
+    .replace(/\bh8\b/g, 'hate')
+    .replace(/\bu\b/g, 'you');
   for (const phrase of FAREWELL_NOTE_ABUSE_PHRASES) {
     const plainPhrase = phrase.replace(/['’]/g, '');
     if (spaced.includes(plainPhrase) || spacedExpanded.includes(plainPhrase)) {

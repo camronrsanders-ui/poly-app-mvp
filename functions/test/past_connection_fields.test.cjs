@@ -176,6 +176,38 @@ test('canonical evasions stay refused', () => {
   refused("you're pathetic");
 });
 
+test('QA re-check: conventional u->v respellings are refused', () => {
+  assert.ok(FAREWELL_NOTE_PROFANITY_WORDS.includes('fvck'));
+  assert.ok(FAREWELL_NOTE_PROFANITY_WORDS.includes('svck'));
+  refused('fvck');
+  refused('fvck you');
+  refused('you fvck');
+  refused('svck');
+  refused('you svck');
+});
+
+test('QA re-check: standalone "h8" abuse token is refused', () => {
+  refused('h8 u');
+  refused('h8 you');
+  refused('h8 u so much');
+  refused('h8');
+});
+
+test('QA re-check: benign notes stay allowed (no fvck/svck/h8 false positives)', () => {
+  for (const note of [
+    'class',
+    'pass',
+    'assume',
+    'Wishing you well',
+    'Thank u, take care',
+    '*hugs* Take care',
+    'We had a classy run, thank you',
+    'Our café chats were lovely',
+  ]) {
+    assert.equal(normalizeFarewellNote(note), note);
+  }
+});
+
 test('benign notes stay allowed, punctuation and all', () => {
   for (const note of [
     'Wishing you well',
