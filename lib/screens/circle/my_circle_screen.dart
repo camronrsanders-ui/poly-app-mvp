@@ -125,6 +125,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   Map<String, dynamic>? _focused;
 
   int _worldTravelDirection = 1;
+
+  /// Roster view memory for this session only: false shows
+  /// "This Circle", true shows "All connections". The roster
+  /// always opens on This Circle in a new session.
+  bool _rosterAllConnections = false;
   bool _worldTravelSwapped = false;
   bool _orbitPaused = false;
   bool _creatingCircle = false;
@@ -354,7 +359,9 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   Future<void> _openWorldPeople(
     _CircleWorld world,
     Set<String> connectedUids,
-  ) async {
+    _UniverseModel model, {
+    VoidCallback? onInvitePeople,
+  }) async {
     final person = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
@@ -363,11 +370,30 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       builder: (context) => _WorldPeopleSheet(
         worldName: world.name,
         people: world.people,
+        allConnections: model.connections,
+        invites: model.invites,
+        connections: model.connections,
         focusedUid: _uidOf(
           _selectedIn(world),
         ),
+        initialAllConnections: _rosterAllConnections,
+        onViewChanged: (all) => _rosterAllConnections = all,
         nameBuilder: (person) => _displayName(person, connectedUids),
         basisBuilder: (person) => _basisLine(person, world, connectedUids),
+        avatarBuilder: _personPhoto,
+        onRespondInvite: (invite, accept) async {
+          await _respondToCircleInvitation(
+            invite: invite,
+            accept: accept,
+          );
+          return true;
+        },
+        onManage: _openManager,
+        onOpenProfile: (person) => _openProfile(
+          person,
+          isConfirmedConnection: true,
+        ),
+        onInvitePeople: onInvitePeople,
       ),
     );
 
@@ -1027,32 +1053,6 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     );
   }
 
-  Future<void> _openCircleInvitations(
-    _UniverseModel model,
-  ) async {
-    if (model.invites.isEmpty) return;
-
-    final decision = await showModalBottomSheet<_CircleInviteDecision>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _IncomingCircleInvitesSheet(
-        invites: model.invites,
-        connections: model.connections,
-      ),
-    );
-
-    if (!mounted || decision == null) {
-      return;
-    }
-
-    await _respondToCircleInvitation(
-      invite: decision.invite,
-      accept: decision.accept,
-    );
-  }
-
   Future<void> _openSafety() async {
     final injectedAction = widget.openSafetyAction;
     if (injectedAction != null) {
@@ -1087,8 +1087,9 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   }
 
   Future<void> _openProfile(
-    Map<String, dynamic> person,
-  ) async {
+    Map<String, dynamic> person, {
+    bool isConfirmedConnection = false,
+  }) async {
     final injectedAction = widget.openProfileAction;
     final String? result;
     if (injectedAction != null) {
@@ -1099,6 +1100,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           builder: (_) => ProfileDetailScreen(
             profile: person,
             showConnectAction: false,
+            isConfirmedConnection: isConfirmedConnection,
           ),
         ),
       );
@@ -1106,7 +1108,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
 
     if (!mounted) return;
 
-    if (result == 'blocked') {
+    if (result == 'blocked' || result == 'ended') {
       _reload();
     }
   }
@@ -1448,12 +1450,13 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                   onCreate: _createCircle,
                 )
               : null,
-          invitationCount: model.invites.length,
-          onOpenInvitations: model.invites.isNotEmpty
-              ? () => _openCircleInvitations(
-                    model,
-                  )
-              : null,
+          invites: model.invites,
+          inviteConnections: model.connections,
+          respondingInviteId: _respondingCircleInviteId,
+          onRespondInvite: (invite, accept) => _respondToCircleInvitation(
+            invite: invite,
+            accept: accept,
+          ),
           onShowArchivedCircles: model.archivedCircles.isNotEmpty
               ? () => _openArchivedCircles(model)
               : null,
@@ -1534,9 +1537,12 @@ class _MyCircleScreenState extends State<MyCircleScreen>
               ),
               if (model.invites.isNotEmpty)
                 _CircleInvitationNotice(
-                  count: model.invites.length,
-                  onTap: () => _openCircleInvitations(
-                    model,
+                  invites: model.invites,
+                  connections: model.connections,
+                  respondingInviteId: _respondingCircleInviteId,
+                  onRespond: (invite, accept) => _respondToCircleInvitation(
+                    invite: invite,
+                    accept: accept,
                   ),
                 ),
               stage(
@@ -1583,7 +1589,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                               _focused = person;
                             });
                           },
-                          onOpen: _openProfile,
+                          onOpen: (person) => _openProfile(
+                            person,
+                            isConfirmedConnection:
+                                connectedUids.contains(_uidOf(person)),
+                          ),
                           height: orbitHeight,
                           centerBuilder: (_) => _OwnerWorld(
                             displayName:
@@ -1640,7 +1650,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 canOpenRoster: _pendingWorldId == null,
                 onPrevious: () => _stepFocus(active, -1),
                 onNext: () => _stepFocus(active, 1),
-                onShowEveryone: () => _openWorldPeople(active, connectedUids),
+                onShowEveryone: () =>
+                    _openWorldPeople(active, connectedUids, model),
               ),
               _FocusedPersonGlass(
                 person: selected,
@@ -1648,7 +1659,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 basis: _basisLine(selected, active, connectedUids),
                 relationship: _relationshipStyle(selected),
                 location: _location(selected),
-                onOpen: () => _openProfile(selected),
+                onOpen: () => _openProfile(
+                  selected,
+                  isConfirmedConnection:
+                      connectedUids.contains(_uidOf(selected)),
+                ),
               ),
               const SizedBox(height: 10),
             ],
@@ -1672,6 +1687,24 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     final activeCircleIsOwner = model.circles.any(
       (circle) => circle.circleId == activeCircleId && circle.isOwner,
     );
+
+    void invitePeople() {
+      CircleSummary? circle;
+      for (final candidate in model.circles) {
+        if (candidate.circleId == activeCircleId) {
+          circle = candidate;
+          break;
+        }
+      }
+      if (circle == null || !circle.isOwner) return;
+      _inviteToCircle(
+        circle: circle,
+        connections: model.connections,
+      );
+    }
+
+    final emptyConnectedUids =
+        _visibleTopologyFor(active, model).map((link) => link.toId).toSet();
 
     return Stack(
       children: [
@@ -1697,45 +1730,30 @@ class _MyCircleScreenState extends State<MyCircleScreen>
               ),
               if (model.invites.isNotEmpty)
                 _CircleInvitationNotice(
-                  count: model.invites.length,
-                  onTap: () => _openCircleInvitations(
-                    model,
+                  invites: model.invites,
+                  connections: model.connections,
+                  respondingInviteId: _respondingCircleInviteId,
+                  onRespond: (invite, accept) => _respondToCircleInvitation(
+                    invite: invite,
+                    accept: accept,
                   ),
                 ),
               Expanded(
                 child: _EmptyCircleStage(
                   name: active.name,
                   displayName: model.profile['displayName']?.toString() ?? '',
-                  onInvite: activeCircleIsOwner
-                      ? () {
-                          CircleSummary? circle;
-
-                          final circleId = active.id.startsWith(
-                            'circle:',
-                          )
-                              ? active.id.substring(
-                                  'circle:'.length,
-                                )
-                              : '';
-
-                          for (final candidate in model.circles) {
-                            if (candidate.circleId == circleId) {
-                              circle = candidate;
-                              break;
-                            }
-                          }
-
-                          if (circle == null || !circle.isOwner) {
-                            return;
-                          }
-
-                          _inviteToCircle(
-                            circle: circle,
-                            connections: model.connections,
-                          );
-                        }
-                      : null,
+                  onInvite: activeCircleIsOwner ? invitePeople : null,
                 ),
+              ),
+              TextButton.icon(
+                onPressed: () => _openWorldPeople(
+                  active,
+                  emptyConnectedUids,
+                  model,
+                  onInvitePeople: activeCircleIsOwner ? invitePeople : null,
+                ),
+                icon: const Icon(Icons.people_alt_rounded),
+                label: const Text('Everyone · 0'),
               ),
               const SizedBox(height: 10),
             ],
@@ -2150,7 +2168,7 @@ class _EmptyCircleStage extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Just you for now',
+              '$name is just you right now.',
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: colors.primary,
                     fontWeight: FontWeight.w700,
@@ -2450,310 +2468,120 @@ class _InviteCircleMemberSheet extends StatelessWidget {
   }
 }
 
-class _CircleInvitationNotice extends StatelessWidget {
+/// The pinned invitation notice: directly under the My Circle
+/// header, above the orbit, in every state and world. Each
+/// invitation names its Circle and carries inline Accept / Decline
+/// — no tap-through required to act. Multiple invitations stack
+/// as a compact list capped at 3 rows, with "See all" expanding
+/// in place.
+class _CircleInvitationNotice extends StatefulWidget {
   const _CircleInvitationNotice({
-    required this.count,
-    required this.onTap,
-  });
-
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        18,
-        0,
-        18,
-        8,
-      ),
-      child: Material(
-        color: colors.secondaryContainer.withAlpha(170),
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 11,
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.mark_email_unread_rounded,
-                  color: colors.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    count == 1
-                        ? '1 Circle invitation'
-                        : '$count Circle invitations',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleInviteDecision {
-  const _CircleInviteDecision({
-    required this.invite,
-    required this.accept,
-  });
-
-  final CircleInviteSummary invite;
-  final bool accept;
-}
-
-class _IncomingCircleInvitesSheet extends StatelessWidget {
-  const _IncomingCircleInvitesSheet({
     required this.invites,
     required this.connections,
+    required this.onRespond,
+    this.respondingInviteId,
   });
 
   final List<CircleInviteSummary> invites;
   final List<Map<String, dynamic>> connections;
+  final String? respondingInviteId;
+  final Future<void> Function(CircleInviteSummary invite, bool accept)
+      onRespond;
 
-  String _inviterName(
-    CircleInviteSummary invite,
-  ) {
-    for (final person in connections) {
+  @override
+  State<_CircleInvitationNotice> createState() =>
+      _CircleInvitationNoticeState();
+}
+
+class _CircleInvitationNoticeState extends State<_CircleInvitationNotice> {
+  bool _expanded = false;
+
+  String _inviterName(CircleInviteSummary invite) {
+    for (final person in widget.connections) {
       if (person['uid']?.toString() == invite.inviterUid) {
         final name = person['displayName']?.toString().trim() ?? '';
-
-        if (name.isNotEmpty) {
-          return name;
-        }
+        if (name.isNotEmpty) return name;
       }
     }
-
     return 'A connection';
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final invites = widget.invites;
+    final visible =
+        _expanded ? invites : invites.take(3).toList(growable: false);
 
-    return Material(
-      color: colors.surface,
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(32),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: .66,
-        minChildSize: .44,
-        maxChildSize: .90,
-        builder: (
-          context,
-          scrollController,
-        ) {
-          return Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+      child: Material(
+        color: colors.secondaryContainer.withAlpha(170),
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 12),
-              Container(
-                width: 42,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: colors.outlineVariant,
-                  borderRadius: BorderRadius.circular(
-                    999,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  22,
-                  22,
-                  22,
-                  14,
-                ),
-                child: Row(
+              for (final invite in visible) ...[
+                Row(
                   children: [
-                    Container(
-                      width: 50,
-                      height: 50,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: colors.primaryContainer,
-                      ),
-                      child: Icon(
-                        Icons.hub_outlined,
-                        color: colors.onPrimaryContainer,
-                      ),
+                    Icon(
+                      Icons.mark_email_unread_rounded,
+                      color: colors.primary,
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Circle invitations',
-                            style: Theme.of(
-                              context,
-                            ).textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                          ),
-                          const SizedBox(
-                            height: 4,
+                            "You're invited to join ${invite.circleName}",
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           Text(
-                            'You choose which worlds become part of yours.',
-                            style: Theme.of(
-                              context,
-                            ).textTheme.bodyMedium?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
+                            '${_inviterName(invite)} invited you',
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView.separated(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(
-                    14,
-                  ),
-                  itemCount: invites.length,
-                  separatorBuilder: (_, __) => const SizedBox(
-                    height: 10,
-                  ),
-                  itemBuilder: (context, index) {
-                    final invite = invites[index];
-
-                    final inviter = _inviterName(
-                      invite,
-                    );
-
-                    return Card(
-                      elevation: 0,
-                      child: Padding(
-                        padding: const EdgeInsets.all(
-                          16,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  child: Text(
-                                    invite.circleName.characters.first
-                                        .toUpperCase(),
-                                  ),
-                                ),
-                                const SizedBox(
-                                  width: 12,
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    invite.circleName,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium?.copyWith(
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(
-                              height: 12,
-                            ),
-                            Text(
-                              '$inviter invited you '
-                              'to join this Circle.',
-                              style: Theme.of(
-                                context,
-                              ).textTheme.bodyMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                            ),
-                            const SizedBox(
-                              height: 8,
-                            ),
-                            Text(
-                              'Joining only adds you to '
-                              'the Circle. Relationship '
-                              'labels remain separately '
-                              'controlled.',
-                              style: Theme.of(
-                                context,
-                              ).textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                            ),
-                            const SizedBox(
-                              height: 18,
-                            ),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () => Navigator.of(
-                                      context,
-                                    ).pop(
-                                      _CircleInviteDecision(
-                                        invite: invite,
-                                        accept: false,
-                                      ),
-                                    ),
-                                    child: const Text(
-                                      'Decline',
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(
-                                  width: 10,
-                                ),
-                                Expanded(
-                                  child: FilledButton(
-                                    onPressed: () => Navigator.of(
-                                      context,
-                                    ).pop(
-                                      _CircleInviteDecision(
-                                        invite: invite,
-                                        accept: true,
-                                      ),
-                                    ),
-                                    child: const Text(
-                                      'Accept',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: widget.respondingInviteId != null
+                            ? null
+                            : () => widget.onRespond(invite, false),
+                        child: const Text('Decline'),
                       ),
-                    );
-                  },
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: widget.respondingInviteId != null
+                            ? null
+                            : () => widget.onRespond(invite, true),
+                        child: const Text('Accept'),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+                if (invite != visible.last) const SizedBox(height: 12),
+              ],
+              if (invites.length > 3 && !_expanded)
+                TextButton(
+                  onPressed: () => setState(() => _expanded = true),
+                  child: const Text('See all'),
+                ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -3850,20 +3678,47 @@ class _OrbitFocusControls extends StatelessWidget {
 /// Searchable roster of everyone in the active world. Lists the
 /// FULL roster, not just the orbit's rendered window; choosing a
 /// person focuses them in the orbit.
+/// The Everyone roster: the grown-up connections list. Two
+/// segmented views — "This Circle" (connections + co-members of
+/// the world on stage) and "All connections" (confirmed
+/// connections only, across worlds) — with the Invitations
+/// section above the switcher and "Manage relationships" as the
+/// header action. Search filters within the active view.
 class _WorldPeopleSheet extends StatefulWidget {
   const _WorldPeopleSheet({
     required this.worldName,
     required this.people,
+    required this.allConnections,
+    required this.invites,
+    required this.connections,
     required this.focusedUid,
+    required this.initialAllConnections,
+    required this.onViewChanged,
     required this.nameBuilder,
     required this.basisBuilder,
+    required this.avatarBuilder,
+    required this.onRespondInvite,
+    required this.onManage,
+    required this.onOpenProfile,
+    this.onInvitePeople,
   });
 
   final String worldName;
   final List<Map<String, dynamic>> people;
+  final List<Map<String, dynamic>> allConnections;
+  final List<CircleInviteSummary> invites;
+  final List<Map<String, dynamic>> connections;
   final String focusedUid;
+  final bool initialAllConnections;
+  final ValueChanged<bool> onViewChanged;
   final String Function(Map<String, dynamic>) nameBuilder;
   final String Function(Map<String, dynamic>) basisBuilder;
+  final Widget Function(Map<String, dynamic>) avatarBuilder;
+  final Future<bool> Function(CircleInviteSummary invite, bool accept)
+      onRespondInvite;
+  final VoidCallback onManage;
+  final ValueChanged<Map<String, dynamic>> onOpenProfile;
+  final VoidCallback? onInvitePeople;
 
   @override
   State<_WorldPeopleSheet> createState() => _WorldPeopleSheetState();
@@ -3871,10 +3726,54 @@ class _WorldPeopleSheet extends StatefulWidget {
 
 class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
   String _query = '';
+  late bool _allConnections;
+  late List<CircleInviteSummary> _invites;
+  String? _respondingInviteId;
+
+  @override
+  void initState() {
+    super.initState();
+    _allConnections = widget.initialAllConnections;
+    _invites = List<CircleInviteSummary>.of(widget.invites);
+  }
+
+  String get _viewName => _allConnections ? 'All connections' : 'This Circle';
+
+  String _inviterName(CircleInviteSummary invite) {
+    for (final person in widget.connections) {
+      if (person['uid']?.toString() == invite.inviterUid) {
+        final name = person['displayName']?.toString().trim() ?? '';
+        if (name.isNotEmpty) return name;
+      }
+    }
+    return 'A connection';
+  }
+
+  Future<void> _respond(CircleInviteSummary invite, bool accept) async {
+    if (_respondingInviteId != null) return;
+    setState(() => _respondingInviteId = invite.inviteId);
+    try {
+      final done = await widget.onRespondInvite(invite, accept);
+      if (!mounted) return;
+      if (done) {
+        // One model, two renderings: the pinned notice re-renders
+        // from the reloaded model, and this section drops the row
+        // from its own copy in the same act.
+        setState(() {
+          _invites = _invites
+              .where((item) => item.inviteId != invite.inviteId)
+              .toList(growable: false);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _respondingInviteId = null);
+    }
+  }
 
   String _detail(
-    Map<String, dynamic> person,
-  ) {
+    Map<String, dynamic> person, {
+    required bool allView,
+  }) {
     final relationship = [
       person['relationshipStructure'],
       person['relationshipStatus'],
@@ -3897,9 +3796,11 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
 
     // Basis first: how this person is in your orbit, before how
     // they describe themselves (attributed to them, exactly as in
-    // the focus panel) and where they are.
+    // the focus panel) and where they are. Basis copy is identical
+    // in both views: a confirmed connection reads "Connected to
+    // you" everywhere; a co-member is named as one in This Circle.
     return [
-      widget.basisBuilder(person),
+      allView ? 'Connected to you' : widget.basisBuilder(person),
       relationship.isEmpty ? '' : 'Their relationship style: $relationship',
       location,
     ]
@@ -3915,7 +3816,9 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
 
     final query = _query.trim().toLowerCase();
 
-    final visible = widget.people
+    final source = _allConnections ? widget.allConnections : widget.people;
+
+    final visible = source
         .where(
           (person) =>
               query.isEmpty ||
@@ -3968,20 +3871,31 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Everyone in ${widget.worldName}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w800,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Everyone in ${widget.worldName}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleLarge
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                 ),
+                              ),
+                              TextButton.icon(
+                                onPressed: widget.onManage,
+                                icon: const Icon(Icons.tune_rounded),
+                                label: const Text('Manage relationships'),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'All ${widget.people.length} people in this world. '
-                            'The orbit shows some of them at a time, but nobody '
-                            'is left out — tap anyone to focus them.',
+                            'The orbit shows some people at a time, but '
+                            'nobody is left out.',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodyMedium
@@ -3989,22 +3903,121 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                                   color: colors.onSurfaceVariant,
                                 ),
                           ),
-                          const SizedBox(height: 14),
-                          TextField(
-                            decoration: const InputDecoration(
-                              prefixIcon: Icon(
-                                Icons.search_rounded,
+                        ],
+                      ),
+                    ),
+                    if (_invites.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 4, 22, 4),
+                        child: Text(
+                          'Invitations',
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                        ),
+                      ),
+                      for (final invite in _invites)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                          child: Card(
+                            elevation: 0,
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    "You're invited to join "
+                                    '${invite.circleName}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_inviterName(invite)} invited you',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          onPressed: _respondingInviteId != null
+                                              ? null
+                                              : () => _respond(invite, false),
+                                          child: const Text('Decline'),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: FilledButton(
+                                          onPressed: _respondingInviteId != null
+                                              ? null
+                                              : () => _respond(invite, true),
+                                          child: const Text('Accept'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
-                              hintText: 'Search people',
-                              border: OutlineInputBorder(),
                             ),
-                            onChanged: (value) {
-                              setState(() {
-                                _query = value;
-                              });
-                            },
+                          ),
+                        ),
+                    ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 8, 22, 0),
+                      child: SegmentedButton<bool>(
+                        segments: [
+                          ButtonSegment<bool>(
+                            value: false,
+                            label: Text(
+                              'This Circle · ${widget.people.length}',
+                            ),
+                          ),
+                          ButtonSegment<bool>(
+                            value: true,
+                            label: Text(
+                              'All connections · '
+                              '${widget.allConnections.length}',
+                            ),
                           ),
                         ],
+                        selected: {_allConnections},
+                        onSelectionChanged: (selection) {
+                          final all = selection.first;
+                          setState(() => _allConnections = all);
+                          widget.onViewChanged(all);
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 14, 22, 12),
+                      child: TextField(
+                        decoration: const InputDecoration(
+                          prefixIcon: Icon(
+                            Icons.search_rounded,
+                          ),
+                          hintText: 'Search people',
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (value) {
+                          setState(() {
+                            _query = value;
+                          });
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+                      child: Text(
+                        'People',
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
                       ),
                     ),
                   ],
@@ -4013,11 +4026,40 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
-                      child: Text(
-                        'No one matches that search.',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              query.isNotEmpty
+                                  ? 'No one matches in $_viewName'
+                                  : _allConnections
+                                      ? 'No connections yet.'
+                                      : '${widget.worldName} is just you '
+                                          'right now.',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
                             ),
+                            if (query.isEmpty &&
+                                !_allConnections &&
+                                widget.onInvitePeople != null) ...[
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: widget.onInvitePeople,
+                                icon: const Icon(
+                                  Icons.person_add_alt_1_rounded,
+                                ),
+                                label: const Text('Invite people'),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   )
@@ -4027,17 +4069,20 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                     itemBuilder: (context, index) {
                       final person = visible[index];
                       final name = widget.nameBuilder(person);
-                      final detail = _detail(person);
+                      final detail = _detail(
+                        person,
+                        allView: _allConnections,
+                      );
                       final uid = person['uid']?.toString() ?? '';
                       final focused =
                           uid.isNotEmpty && uid == widget.focusedUid;
 
                       return ListTile(
-                        leading: CircleAvatar(
-                          child: Text(
-                            name.isEmpty
-                                ? '?'
-                                : name.substring(0, 1).toUpperCase(),
+                        leading: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: ClipOval(
+                            child: widget.avatarBuilder(person),
                           ),
                         ),
                         title: Text(name),
@@ -4046,7 +4091,7 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                             : Text(
                                 detail,
                               ),
-                        trailing: focused
+                        trailing: focused && !_allConnections
                             ? const Chip(
                                 label: Text(
                                   'Focused',
@@ -4055,7 +4100,11 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                               )
                             : null,
                         onTap: () {
-                          Navigator.of(context).pop(person);
+                          if (_allConnections) {
+                            widget.onOpenProfile(person);
+                          } else {
+                            Navigator.of(context).pop(person);
+                          }
                         },
                       );
                     },
@@ -4114,8 +4163,10 @@ class _EmptyUniverse extends StatelessWidget {
     this.onFindPeople,
     this.onCreateCircle,
     this.worldDock,
-    this.invitationCount = 0,
-    this.onOpenInvitations,
+    this.invites = const <CircleInviteSummary>[],
+    this.inviteConnections = const <Map<String, dynamic>>[],
+    this.respondingInviteId,
+    this.onRespondInvite,
     this.onShowArchivedCircles,
   });
 
@@ -4126,8 +4177,11 @@ class _EmptyUniverse extends StatelessWidget {
   final VoidCallback? onFindPeople;
   final VoidCallback? onCreateCircle;
   final Widget? worldDock;
-  final int invitationCount;
-  final VoidCallback? onOpenInvitations;
+  final List<CircleInviteSummary> invites;
+  final List<Map<String, dynamic>> inviteConnections;
+  final String? respondingInviteId;
+  final Future<void> Function(CircleInviteSummary invite, bool accept)?
+      onRespondInvite;
   final VoidCallback? onShowArchivedCircles;
 
   @override
@@ -4154,10 +4208,12 @@ class _EmptyUniverse extends StatelessWidget {
                 ),
               ),
               if (worldDock != null) worldDock!,
-              if (invitationCount > 0 && onOpenInvitations != null)
+              if (invites.isNotEmpty && onRespondInvite != null)
                 _CircleInvitationNotice(
-                  count: invitationCount,
-                  onTap: onOpenInvitations!,
+                  invites: invites,
+                  connections: inviteConnections,
+                  respondingInviteId: respondingInviteId,
+                  onRespond: onRespondInvite!,
                 ),
               Expanded(
                 child: LayoutBuilder(

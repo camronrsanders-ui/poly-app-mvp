@@ -6,8 +6,15 @@ import assert from 'node:assert/strict';
 const root = path.resolve(import.meta.dirname, '../..');
 const index = fs.readFileSync(path.join(root, 'functions/src/index.ts'), 'utf8');
 const safety = fs.readFileSync(path.join(root, 'functions/src/safety.ts'), 'utf8');
-const connectionsScreen = fs.readFileSync(
-  path.join(root, 'lib/screens/connections/connections_screen.dart'),
+// Cycle 4 C4-1: the Connections screen is deleted. Its trusted
+// conversation/end paths now live on the profile (Ruling 1), opened
+// from My Circle with the confirmed-connection signal passed in.
+const profileScreen = fs.readFileSync(
+  path.join(root, 'lib/screens/profile/profile_detail_screen.dart'),
+  'utf8',
+);
+const myCircleScreen = fs.readFileSync(
+  path.join(root, 'lib/screens/circle/my_circle_screen.dart'),
   'utf8',
 );
 const profileDetail = fs.readFileSync(
@@ -102,44 +109,28 @@ test('repeat unmatch does not overwrite the original ended history', () => {
   assert.match(section, /if \(conversation\.exists && conversation\.get\('active'\) === true\)/);
 });
 
-test('Connections UI reuses a trusted existing conversation ID before calling creation', () => {
-  const existingIndex = connectionsScreen.indexOf("person['conversationId']");
-  const ensureIndex = connectionsScreen.indexOf('ensureConversation(otherUid)');
+test('Profile UI reuses a trusted existing conversation ID before calling creation', () => {
+  const existingIndex = profileScreen.indexOf("profile['conversationId']");
+  const ensureIndex = profileScreen.indexOf('ensureConversation(_uid)');
   assert.ok(existingIndex >= 0 && ensureIndex > existingIndex);
-  assert.match(connectionsScreen, /if \(conversationId\.isEmpty\)/);
+  assert.match(profileScreen, /if \(conversationId\.isEmpty\)/);
 });
 
 test('existing connections can reopen the trusted profile view without another Connect action', () => {
-  assert.match(connectionsScreen, /ProfileDetailScreen/);
-  assert.match(connectionsScreen, /showConnectAction:\s*false/);
-  assert.match(connectionsScreen, /value:\s*'profile'/);
-  assert.match(connectionsScreen, /Text\('View profile'\)/);
+  assert.match(myCircleScreen, /ProfileDetailScreen/);
+  assert.match(myCircleScreen, /showConnectAction:\s*false/);
+  assert.match(profileScreen, /isConfirmedConnection/);
+  assert.match(profileScreen, /Text\('Message'\)/);
   assert.match(profileDetail, /this\.showConnectAction\s*=\s*true/);
   assert.match(profileDetail, /if \(widget\.showConnectAction\)/);
 });
 
 
-test('Connections UI binds the unmatch seam to production services', () => {
-  assert.match(connectionsScreen, /final connections = ConnectionService\(\);/);
+test('Profile UI binds the unmatch seam to production services', () => {
+  assert.match(profileScreen, /await _connections\.endConnection\(_uid\);/);
+  assert.match(profileScreen, /MessagingService\(\)\.ensureConversation\(_uid\)/);
   assert.match(
-    connectionsScreen,
-    /_loadConnections = connections\.loadConnections;/,
-  );
-  assert.match(
-    connectionsScreen,
-    /_endConnection = connections\.endConnection;/,
-  );
-  assert.match(
-    connectionsScreen,
-    /final profileMedia = ProfileMediaService\(\);/,
-  );
-  assert.match(
-    connectionsScreen,
-    /_loadVisiblePhotos = profileMedia\.listVisiblePhotos;/,
-  );
-  assert.match(connectionsScreen, /await _endConnection\(otherUid\);/);
-  assert.match(
-    connectionsScreen,
+    profileScreen,
     /will close the conversation[\s\S]*revoke any Private Vault access in both directions[\s\S]*undone automatically/,
   );
 });

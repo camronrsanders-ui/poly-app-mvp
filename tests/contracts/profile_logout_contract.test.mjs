@@ -20,7 +20,7 @@ const editor = fs.readFileSync(
 test('main Profile tab uses the owner-facing self profile', () => {
   assert.match(
     shell,
-    /4\s*=>\s*const SelfProfileScreen\(\)/,
+    /3\s*=>\s*const SelfProfileScreen\(\)/,
   );
 });
 

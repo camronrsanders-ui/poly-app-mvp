@@ -634,12 +634,12 @@ void main() {
       await tester.tap(find.text('Create Circle'));
       await tester.pumpAndSettle();
       expect(creations, 1);
-      expect(find.text('Just you for now'), findsOneWidget);
+      expect(find.text('Park Friends is just you right now.'), findsOneWidget);
 
       await openWorld(tester, 'My Circle');
       expect(find.text('Your universe is waiting'), findsOneWidget);
       await openWorld(tester, 'Park Friends');
-      expect(find.text('Just you for now'), findsOneWidget);
+      expect(find.text('Park Friends is just you right now.'), findsOneWidget);
       expect(creations, 1);
     },
   );
@@ -714,13 +714,11 @@ void main() {
       );
 
       expect(find.text('Your universe is waiting'), findsOneWidget);
-      expect(find.text('1 Circle invitation'), findsOneWidget);
-
-      await tester.tap(find.text('1 Circle invitation'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Circle invitations'), findsOneWidget);
-      expect(find.text('Boston Crew'), findsOneWidget);
+      // C4-1: the pinned notice carries the invitation inline,
+      // above the zero state — no tap-through to a sheet.
+      expect(find.text("You're invited to join Boston Crew"), findsOneWidget);
+      expect(find.text('Accept'), findsOneWidget);
+      expect(find.text('Decline'), findsOneWidget);
     },
   );
 
@@ -1023,11 +1021,7 @@ void main() {
         },
       );
 
-      await tester.tap(find.text('1 Circle invitation'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Circle invitations'), findsOneWidget);
-      expect(find.text('Boston Crew'), findsOneWidget);
+      expect(find.text("You're invited to join Boston Crew"), findsOneWidget);
 
       await tester.tap(find.text('Accept'));
       await tester.pumpAndSettle();
@@ -1068,8 +1062,10 @@ void main() {
         },
       );
 
-      await tester.tap(find.text('1 Circle invitation'));
-      await tester.pumpAndSettle();
+      expect(
+        find.text("You're invited to join Chosen Family"),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('Decline'));
       await tester.pumpAndSettle();

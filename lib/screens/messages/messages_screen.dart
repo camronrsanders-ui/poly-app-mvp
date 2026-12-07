@@ -177,7 +177,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   icon: Icons.forum_outlined,
                   title: 'No conversations yet',
                   message:
-                      'When you connect with someone, start a chat from the Connections tab.',
+                      'When you connect with someone, start a chat from My Circle.',
                   inline: true,
                 ),
               ],

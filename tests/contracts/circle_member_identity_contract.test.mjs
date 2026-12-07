@@ -100,7 +100,7 @@ test('Circle invite action remains owner-only', () => {
 
   assert.match(
     screen,
-    /activeCircleIsOwner[\s\S]*\?\s*\(\)/,
+    /activeCircleIsOwner \? invitePeople : null/,
   );
 });
 

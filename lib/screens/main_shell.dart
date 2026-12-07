@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
+import '../services/circle_membership_service.dart';
+import '../widgets/orbit_night_sky.dart';
 import 'circle/my_circle_screen.dart';
-import 'connections/connections_screen.dart';
 import 'discover/discover_screen.dart';
 import 'learn/learn_screen.dart';
 import 'messages/messages_screen.dart';
@@ -16,29 +17,54 @@ typedef MainShellPageBuilder = Widget Function(
 
 typedef MainShellSafetyAction = Future<void> Function();
 
+typedef MainShellInvitationCountLoader = Future<int> Function();
+
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
     this.pageBuilder,
     this.openSafety,
+    this.loadInvitationCount,
+    this.initialRoute,
   });
 
   final MainShellPageBuilder? pageBuilder;
   final MainShellSafetyAction? openSafety;
+  final MainShellInvitationCountLoader? loadInvitationCount;
+
+  /// A route the app was opened with. The removed Connections route
+  /// (and any deep link to it) resolves to My Circle — see
+  /// [tabIndexForRoute]. Saved tab state from the five-tab shell is
+  /// dropped silently: indices are interpreted in the four-tab set.
+  final String? initialRoute;
+
+  /// Resolves a route name to a tab index in the four-tab shell.
+  /// Connections no longer exists as a destination; its route and
+  /// deep links redirect to My Circle (index 1).
+  static int tabIndexForRoute(String? route) {
+    final normalized = (route ?? '').trim().toLowerCase();
+    return switch (normalized) {
+      '/connections' || 'connections' || '/connect' || 'connect' => 1,
+      '/my-circle' || 'my-circle' || '/circle' || 'circle' => 1,
+      '/messages' || 'messages' => 2,
+      '/profile' || 'profile' => 3,
+      _ => 0,
+    };
+  }
 
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
+  late int _index;
   int _entryRevision = 0;
+  int _invitationCount = 0;
   late final List<Widget?> _pages;
 
   static const _titles = [
     'Discover',
-    'Connections',
-    'Circle',
+    'My Circle',
     'Messages',
     'Profile',
   ];
@@ -46,8 +72,28 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    _index = MainShell.tabIndexForRoute(widget.initialRoute);
     _pages = List<Widget?>.filled(_titles.length, null, growable: false);
-    _pages[0] = _buildPage(0);
+    _pages[_index] = _buildPage(_index);
+    _refreshInvitationCount();
+  }
+
+  Future<void> _refreshInvitationCount() async {
+    final injected = widget.loadInvitationCount;
+    // Injected page builders stand in for the whole backend in
+    // tests; only count invitations there when a loader is given.
+    if (injected == null && widget.pageBuilder != null) return;
+    try {
+      final count = injected != null
+          ? await injected()
+          : (await CircleMembershipService().listMyCircles()).invites.length;
+      if (mounted && count != _invitationCount) {
+        setState(() => _invitationCount = count);
+      }
+    } catch (_) {
+      // The badge is a convenience; a failed count never blocks
+      // the shell. My Circle itself still shows the invitations.
+    }
   }
 
   Widget _buildPage(int index) {
@@ -61,25 +107,27 @@ class _MainShellState extends State<MainShell> {
 
     return switch (index) {
       0 => const DiscoverScreen(),
-      1 => ConnectionsScreen(onFindPeople: () => _selectTab(0)),
-      2 => MyCircleScreen(onFindPeople: () => _selectTab(0)),
-      3 => const MessagesScreen(),
-      4 => const SelfProfileScreen(),
+      1 => MyCircleScreen(onFindPeople: () => _selectTab(0)),
+      2 => const MessagesScreen(),
+      3 => const SelfProfileScreen(),
       _ => const SizedBox.shrink(),
     };
   }
 
   bool _refreshOnEntry(int index) =>
-      index == 0 || index == 1 || index == 2 || index == 3 || index == 4;
+      index == 0 || index == 1 || index == 2 || index == 3;
 
-  /// Re-entering Discover, Connections, or Messages starts a fresh request.
-  /// Replacing a widget of the same type in the IndexedStack does not rerun
-  /// its State's initState. Give these entries fresh keys to retry Discover
-  /// and avoid reusing relationship lists after a change.
-  /// Circle and Profile keep their existing state when switching tabs.
+  /// Re-entering Discover, My Circle, or Messages starts a fresh
+  /// request. Replacing a widget of the same type in the IndexedStack
+  /// does not rerun its State's initState. Give these entries fresh
+  /// keys to retry Discover and avoid reusing relationship lists
+  /// after a change — entering My Circle refreshes connections,
+  /// invitations, and Circles, so an ended or blocked relationship
+  /// never lingers on the people's surface.
+  /// Profile keeps its existing state when switching tabs.
   Widget _buildEntryPage(int index) {
     final page = _buildPage(index);
-    if (index != 0 && index != 1 && index != 3) {
+    if (index == 3) {
       return page;
     }
     _entryRevision += 1;
@@ -97,8 +145,9 @@ class _MainShellState extends State<MainShell> {
       return;
     }
 
-    // A Discover Pass/Connect snackbar belongs to the section that created
-    // it. Never carry it over a Circle, Connections or Messages tap target.
+    // A Discover Pass/Connect snackbar belongs to the section that
+    // created it. Never carry it over a My Circle or Messages tap
+    // target.
     ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
 
     setState(() {
@@ -110,6 +159,8 @@ class _MainShellState extends State<MainShell> {
         _pages[value] ??= _buildPage(value);
       }
     });
+
+    _refreshInvitationCount();
   }
 
   Future<void> _openSafety() async {
@@ -137,7 +188,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final discoverSelected = _index == 0;
-    final ownsItsHeader = discoverSelected || _index == 1 || _index == 2;
+    final ownsItsHeader = discoverSelected || _index == 1;
 
     return Scaffold(
       backgroundColor: discoverSelected ? const Color(0xFF05030B) : null,
@@ -145,8 +196,20 @@ class _MainShellState extends State<MainShell> {
           ? null
           : AppBar(
               title: Text(_titles[_index]),
+              // The shell's app bars wear the dark sky header band
+              // in both themes (Cycle 4 §3, shell scope): the shared
+              // OrbitNightSky treatment as the band, light text on
+              // its established readability gradient, and plain
+              // surface content below it.
+              foregroundColor: Colors.white,
+              iconTheme: const IconThemeData(color: Colors.white),
+              titleTextStyle: Theme.of(context)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(color: Colors.white),
+              flexibleSpace: const OrbitNightSky(),
               actions: [
-                if (_index == 4 && FeatureFlags.learnEnabled)
+                if (_index == 3 && FeatureFlags.learnEnabled)
                   IconButton(
                     tooltip: 'Learn',
                     icon: const Icon(Icons.menu_book_outlined),
@@ -170,6 +233,7 @@ class _MainShellState extends State<MainShell> {
       bottomNavigationBar: _MainNavigation(
         selectedIndex: _index,
         immersive: discoverSelected,
+        invitationCount: _invitationCount,
         onDestinationSelected: _selectTab,
       ),
     );
@@ -180,40 +244,46 @@ class _MainNavigation extends StatelessWidget {
   const _MainNavigation({
     required this.selectedIndex,
     required this.immersive,
+    required this.invitationCount,
     required this.onDestinationSelected,
   });
 
   final int selectedIndex;
   final bool immersive;
+  final int invitationCount;
   final ValueChanged<int> onDestinationSelected;
 
   @override
   Widget build(BuildContext context) {
-    const destinations = [
-      NavigationDestination(
+    final hasInvitations = invitationCount > 0;
+    final destinations = [
+      const NavigationDestination(
         icon: Icon(Icons.explore_outlined),
         selectedIcon: Icon(Icons.explore),
         label: 'Discover',
       ),
-      // Preserve the full destination name in its tooltip and page header,
-      // but avoid wrapping a 11-character tab label on compact phones.
       NavigationDestination(
-        icon: Icon(Icons.people_alt_outlined),
-        selectedIcon: Icon(Icons.people_alt),
-        label: 'Connect',
-        tooltip: 'Connections',
+        icon: Badge(
+          isLabelVisible: hasInvitations,
+          label: Text('$invitationCount'),
+          child: const Icon(Icons.hub_outlined),
+        ),
+        selectedIcon: Badge(
+          isLabelVisible: hasInvitations,
+          label: Text('$invitationCount'),
+          child: const Icon(Icons.hub),
+        ),
+        label: 'My Circle',
+        tooltip: hasInvitations
+            ? 'My Circle, $invitationCount invitations waiting'
+            : 'My Circle',
       ),
-      NavigationDestination(
-        icon: Icon(Icons.hub_outlined),
-        selectedIcon: Icon(Icons.hub),
-        label: 'Circle',
-      ),
-      NavigationDestination(
+      const NavigationDestination(
         icon: Icon(Icons.chat_bubble_outline),
         selectedIcon: Icon(Icons.chat_bubble),
         label: 'Messages',
       ),
-      NavigationDestination(
+      const NavigationDestination(
         icon: Icon(Icons.person_outline),
         selectedIcon: Icon(Icons.person),
         label: 'Profile',
