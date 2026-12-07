@@ -312,7 +312,9 @@ typedef ChatSendAction = Future<void> Function({
 
 typedef ChatMemberAction = Future<void> Function(String otherUid);
 
-@visibleForTesting
+/// The shared report dialog flow. Used by the one-to-one chat screen
+/// and by group conversation members sheets (C4-10), so it is a plain
+/// production API, not a test seam.
 Future<void> showChatReportFlow({
   required BuildContext context,
   required String reportedUid,
