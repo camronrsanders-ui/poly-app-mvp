@@ -185,8 +185,12 @@ void main() {
 
       // Hold-to-peek on Jordan's planet: name + not-connected
       // basis, and no chat affordance anywhere in the glance.
+      // (RegExp matching, as in polycircle_spatial_orbit_test and
+      // my_circle_screen_test: a focused node's semantics label
+      // merges with its name-pill text, so an exact-string finder
+      // can never match the focused planet.)
       final planet = find.bySemanticsLabel(
-        'Jordan, in Garden with you, not connected to you',
+        RegExp('Jordan, in Garden with you, not connected to you'),
       );
       expect(planet, findsOneWidget);
       final gesture = await tester.startGesture(tester.getCenter(planet));
@@ -251,8 +255,13 @@ void main() {
         },
       );
 
-      // Reese is not focused; her planet still peeks.
-      final planet = find.bySemanticsLabel('Reese, connected to you');
+      // Reese is not focused in the panel; her planet still peeks.
+      // (RegExp for the same merged-label reason as above: the
+      // orbit's front-most planet is Reese, so her semantics label
+      // merges with her name-pill text.)
+      final planet = find.bySemanticsLabel(
+        RegExp('Reese, connected to you'),
+      );
       expect(planet, findsOneWidget);
       final gesture = await tester.startGesture(tester.getCenter(planet));
       await tester.pump(const Duration(milliseconds: 350));

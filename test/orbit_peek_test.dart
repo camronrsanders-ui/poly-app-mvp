@@ -187,10 +187,14 @@ void main() {
 
       final gesture = await tester.startGesture(_planetCenter(tester, 'bo'));
       await tester.pump(const Duration(milliseconds: 100));
-      await gesture.moveBy(const Offset(40, 0));
+      // Bo sits on the ring's horizontal axis (left of center), so
+      // a horizontal pull there is radial — toward/away from the
+      // center — and correctly produces no rotation. The drag must
+      // move tangentially: vertically for Bo's position.
+      await gesture.moveBy(const Offset(0, 40));
       await tester.pump(const Duration(milliseconds: 250));
       expect(_peekOverlay(), findsNothing);
-      await gesture.moveBy(const Offset(80, 0));
+      await gesture.moveBy(const Offset(0, 80));
       await tester.pump();
       expect(_peekOverlay(), findsNothing);
       // The touch became a drag: the ring moved.
@@ -427,11 +431,14 @@ void main() {
     testWidgets(
       'failed state is visually distinct and exposes no retry control',
       (tester) async {
-        await tester.pumpWidget(
-          photoApp(Future<List<VisibleProfilePhoto>>.error(
-            StateError('denied'),
-          )),
-        );
+        // Deliver the error through a completer AFTER the widget
+        // has subscribed (the pattern profile_photos_screen_test
+        // uses): a bare Future.error created before pumpWidget is
+        // reported by the test zone as an uncaught async error
+        // before FutureBuilder can surface it as the failed state.
+        final completer = Completer<List<VisibleProfilePhoto>>();
+        await tester.pumpWidget(photoApp(completer.future));
+        completer.completeError(StateError('denied'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('person-photo-failed')),

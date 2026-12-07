@@ -3764,9 +3764,13 @@ class _FocusedPersonGlass extends StatelessWidget {
     );
     // Message sits beside View for confirmed connections only
     // (§1.7); it is absent — not disabled — for everyone else.
+    // A Wrap, not a Row: at 200% text the two buttons no longer
+    // fit on one line inside the panel, and the pair must wrap
+    // onto a second line instead of overflowing the glass.
     final actions = isConfirmedConnection
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
+        ? Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
                 onPressed: onMessage,
@@ -3776,7 +3780,6 @@ class _FocusedPersonGlass extends StatelessWidget {
                 ),
                 label: const Text('Message'),
               ),
-              const SizedBox(width: 8),
               view,
             ],
           )
