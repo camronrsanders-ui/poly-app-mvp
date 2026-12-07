@@ -1652,6 +1652,23 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     final displayedSize = baseSize * finalScale;
 
+    // The focused name pill (maxWidth pillMaxWidth, below) hangs
+    // under the portrait inside this node's Column. The composition
+    // budget guarantees clearance for a portrait centered exactly on
+    // node.position, so the pill must never widen the portrait's
+    // layout: a Column that sized itself to a pill wider than the
+    // portrait would center the portrait inside the pill's width and
+    // paint it (pillWidth - displayedSize) / 2 to the right of
+    // node.position. The node therefore gets an explicit width at
+    // least as wide as the pill can ever be, and the Column centers
+    // the portrait inside THAT width — the portrait's center is
+    // node.position by construction, focused or not.
+    const pillMaxWidth = 112.0;
+
+    final nodeWidth = focused
+        ? math.max(displayedSize, pillMaxWidth)
+        : displayedSize;
+
     final towardOwner = sceneCenter - node.position;
     final viewLight = towardOwner / math.max(towardOwner.distance, 36);
     final lightFrom =
@@ -1659,8 +1676,9 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     return Positioned(
       key: ValueKey(widget.itemId(item)),
-      left: node.position.dx - displayedSize / 2,
+      left: node.position.dx - nodeWidth / 2,
       top: node.position.dy - displayedSize / 2,
+      width: nodeWidth,
       child: Semantics(
         button: true,
         selected: focused,
@@ -1758,7 +1776,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                   ),
                   Container(
                     constraints: const BoxConstraints(
-                      maxWidth: 112,
+                      maxWidth: pillMaxWidth,
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 11,
