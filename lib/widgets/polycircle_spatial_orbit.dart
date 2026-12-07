@@ -432,6 +432,16 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     if (inert) {
       _peekInert = true;
       _suppressTap = true;
+      // An inert gesture must not keep a live drag: clearing the
+      // drag state here is what guarantees a cancelled touch can
+      // never fling or snap the orbit on release — a drag already
+      // in progress when the second pointer landed (or when a
+      // shown peek was swiped away) ends right here, with its
+      // velocity discarded.
+      _dragging = false;
+      _lastPointerAngle = null;
+      _lastPointerAt = null;
+      _angularVelocity = 0;
     }
     if (_peekItemId != null) {
       setState(() => _peekItemId = null);
@@ -940,6 +950,16 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     DragEndDetails? details,
     Offset? center,
   }) async {
+    if (_peekInert) {
+      // A peek-cancelled touch never flings or snaps: discard the
+      // drag state and leave focus and rotation exactly as they
+      // were when the gesture was cancelled.
+      _dragging = false;
+      _lastPointerAngle = null;
+      _lastPointerAt = null;
+      _angularVelocity = 0;
+      return;
+    }
     if (!_dragging || _items.isEmpty) return;
     _dragging = false;
     final hadTangent = _lastPointerAngle != null;

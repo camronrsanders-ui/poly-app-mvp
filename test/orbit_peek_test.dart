@@ -279,6 +279,57 @@ void main() {
   );
 
   testWidgets(
+    'a second pointer down during an active drag cancels the drag: '
+    'release neither flings nor snaps the orbit',
+    (tester) async {
+      final controller = PolycircleSpatialOrbitController();
+      final focusedLog = <String>[];
+      final openedLog = <String>[];
+      await tester.pumpWidget(_testApp(
+        _orbit(
+          people: const [_ana, _bo, _cy, _di],
+          focusedLog: focusedLog,
+          openedLog: openedLog,
+          controller: controller,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Start a real drag: movement beyond slop before the hold
+      // threshold makes the touch a drag (tangential at Bo's
+      // position, as in the drag test above), so the ring rotates
+      // and the drag carries angular velocity.
+      final first = await tester.startGesture(_planetCenter(tester, 'bo'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await first.moveBy(const Offset(0, 40));
+      await tester.pump(const Duration(milliseconds: 100));
+      await first.moveBy(const Offset(0, 80));
+      await tester.pump();
+      final atCancel = Map<String, Offset>.of(controller.normalizedPositions);
+      final focusedAtCancel = List<String>.of(focusedLog);
+
+      // The second finger cancels the whole gesture outright.
+      final second = await tester.startGesture(_planetCenter(tester, 'cy'));
+      await tester.pump();
+      expect(_peekOverlay(), findsNothing);
+      expect(controller.normalizedPositions, atCancel);
+
+      // The rest of the first touch is inert, and releasing both
+      // fingers must not fling or snap the orbit or change focus.
+      await first.moveBy(const Offset(0, 80));
+      await tester.pump();
+      expect(controller.normalizedPositions, atCancel);
+      await second.up();
+      await first.up();
+      await tester.pumpAndSettle();
+      expect(controller.normalizedPositions, atCancel);
+      expect(focusedLog, focusedAtCancel);
+      expect(openedLog, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'holding during active drift shows the peek without rotating the '
     'ring or changing focus',
     (tester) async {
