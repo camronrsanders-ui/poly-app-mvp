@@ -4,6 +4,7 @@ const {FieldValue, Timestamp, getFirestore} = require('firebase-admin/firestore'
 const {getStorage} = require('firebase-admin/storage');
 const {readFile} = require('node:fs/promises');
 const path = require('node:path');
+const {profileMediaBucketNames} = require('./profile_media_buckets.cjs');
 
 const nativeFirebaseProjectIds = new Set([
   'poly-circle-j5v6dy',
@@ -485,25 +486,29 @@ async function seedDiscoverLocations() {
 
 // Every profile-photo consumer (listMyProfilePhotos,
 // getProfilePhotoAccess, and the moderation review path) resolves photos
-// through the Admin SDK's DEFAULT bucket: FIREBASE_CONFIG's storageBucket
-// where configured, otherwise "<projectId>.appspot.com". Seeded photo
-// objects must land in that same bucket or the callables cannot see them
-// — an object in any other bucket is a photo that silently never renders.
-function resolveProfileMediaBucket() {
-  let configuredBucket = '';
-  try {
-    configuredBucket = process.env.FIREBASE_CONFIG
-      ? String(JSON.parse(process.env.FIREBASE_CONFIG).storageBucket ?? '')
-      : '';
-  } catch (_) {
-    // A malformed config must never make the fixture bucket less strict.
-  }
-  return storage.bucket(configuredBucket || `${projectId}.appspot.com`);
+// through the Admin SDK's DEFAULT bucket in the Functions runtime. That
+// default comes from the FIREBASE_CONFIG the Firebase CLI injects, which
+// this standalone script cannot see — and the project's registered
+// bucket name is not guessable from the project id alone (this project's
+// staging config registers "<projectId>.firebasestorage.app", not the
+// "<projectId>.appspot.com" fallback a previous revision of this seed
+// used, which left every seeded portrait invisible on the founder's
+// 2026-12-07 rig run). profile_media_buckets.cjs therefore returns
+// every bucket name the runtime could resolve, and the seed writes each
+// fixture object to all of them: an object in a bucket the callables
+// never read is a photo that silently never renders, and the extra
+// copies cost nothing inside the Storage emulator.
+function resolveProfileMediaBuckets() {
+  return profileMediaBucketNames(projectId, process.env.FIREBASE_CONFIG)
+    .map((name) => storage.bucket(name));
 }
 
 async function seedDiscoverPhotos() {
   const selectedUids = new Set(selectedDiscoverPeople.map((person) => person.uid));
-  const bucket = resolveProfileMediaBucket();
+  const buckets = resolveProfileMediaBuckets();
+  console.log(
+    `Profile-photo fixture buckets: ${buckets.map((bucket) => bucket.name).join(', ')}`,
+  );
   const now = Timestamp.now();
 
   for (let index = 0; index < allDiscoverPeople.length; index += 1) {
@@ -512,11 +517,12 @@ async function seedDiscoverPhotos() {
     const photoId = `local-discover-photo-${ordinal}`;
     const storagePath = `users/${person.uid}/profile/${photoId}.jpg`;
     const mediaRef = db.collection('profile_media').doc(photoId);
-    const file = bucket.file(storagePath);
 
     if (!selectedUids.has(person.uid)) {
       await mediaRef.delete();
-      await file.delete({ignoreNotFound: true});
+      for (const bucket of buckets) {
+        await bucket.file(storagePath).delete({ignoreNotFound: true});
+      }
       continue;
     }
 
@@ -525,23 +531,27 @@ async function seedDiscoverPhotos() {
     const bytes = await readFile(
       path.join(discoverPortraitDirectory, portraitFileName),
     );
-    await saveDiscoverFixturePhoto(file, bytes, {
-      contentType: 'image/jpeg',
-      metadata: {
-        ownerUid: person.uid,
-        photoId,
-        processed: 'true',
-        emulatorFixture: 'true',
-      },
-    });
     // Fail loudly, like the moderation fixtures do: a Discover photo the
-    // callable cannot see would render as a silent initial on every card.
-    const [objectExists] = await file.exists();
-    if (!objectExists) {
-      throw new Error(
-        `Discover fixture ${photoId} did not land in bucket ${bucket.name} `
-        + `at ${storagePath}; refusing to seed an invisible portrait.`,
-      );
+    // callable cannot see would render as a silent initial on every card,
+    // so the object must land in every bucket the callable could read.
+    for (const bucket of buckets) {
+      const file = bucket.file(storagePath);
+      await saveDiscoverFixturePhoto(file, bytes, {
+        contentType: 'image/jpeg',
+        metadata: {
+          ownerUid: person.uid,
+          photoId,
+          processed: 'true',
+          emulatorFixture: 'true',
+        },
+      });
+      const [objectExists] = await file.exists();
+      if (!objectExists) {
+        throw new Error(
+          `Discover fixture ${photoId} did not land in bucket ${bucket.name} `
+          + `at ${storagePath}; refusing to seed an invisible portrait.`,
+        );
+      }
     }
     await mediaRef.set({
       photoId,
@@ -562,25 +572,27 @@ async function seedDiscoverPhotos() {
   // Circle orbit. Seed his portrait through the same path.
   const jordanPhotoId = 'local-jordan-photo-01';
   const jordanPath = `users/local-jordan/profile/${jordanPhotoId}.jpg`;
-  const jordanFile = bucket.file(jordanPath);
   const jordanBytes = await readFile(
     path.join(discoverPortraitDirectory, fixturePortraitFiles['local-jordan']),
   );
-  await saveDiscoverFixturePhoto(jordanFile, jordanBytes, {
-    contentType: 'image/jpeg',
-    metadata: {
-      ownerUid: 'local-jordan',
-      photoId: jordanPhotoId,
-      processed: 'true',
-      emulatorFixture: 'true',
-    },
-  });
-  const [jordanExists] = await jordanFile.exists();
-  if (!jordanExists) {
-    throw new Error(
-      `Jordan fixture ${jordanPhotoId} did not land in bucket ${bucket.name} `
-      + `at ${jordanPath}; refusing to seed an invisible portrait.`,
-    );
+  for (const bucket of buckets) {
+    const jordanFile = bucket.file(jordanPath);
+    await saveDiscoverFixturePhoto(jordanFile, jordanBytes, {
+      contentType: 'image/jpeg',
+      metadata: {
+        ownerUid: 'local-jordan',
+        photoId: jordanPhotoId,
+        processed: 'true',
+        emulatorFixture: 'true',
+      },
+    });
+    const [jordanExists] = await jordanFile.exists();
+    if (!jordanExists) {
+      throw new Error(
+        `Jordan fixture ${jordanPhotoId} did not land in bucket ${bucket.name} `
+        + `at ${jordanPath}; refusing to seed an invisible portrait.`,
+      );
+    }
   }
   await db.collection('profile_media').doc(jordanPhotoId).set({
     photoId: jordanPhotoId,
@@ -604,17 +616,18 @@ async function seedModerationFixtures() {
   // review callable bans self-review) and never Cam (his member gallery
   // evidence stays empty), and every doc id is a fixed string.
   //
-  // These objects must land in the bucket the review callables read:
-  // profile_media_moderation.ts resolves photos through the Admin SDK's
-  // DEFAULT bucket (getStorage().bucket()), which initializeApp()
-  // derives from FIREBASE_CONFIG's storageBucket — in every environment
-  // configured for this repo that is "<projectId>.appspot.com". An object
-  // written to any other bucket is invisible to the review path: its
+  // These objects must land in every bucket the review callables could
+  // read: profile_media_moderation.ts resolves photos through the Admin
+  // SDK's DEFAULT bucket (getStorage().bucket()), whose name comes from
+  // the FIREBASE_CONFIG the CLI injects into the Functions runtime —
+  // not reliably "<projectId>.appspot.com" (this project's registered
+  // staging bucket is the ".firebasestorage.app" spelling). An object
+  // written to a bucket the review path never reads is invisible: its
   // preview download 404s and the rejected list call leaves the
-  // moderator queue empty. resolveProfileMediaBucket mirrors the
-  // functions-side resolution: FIREBASE_CONFIG first, then the
-  // conventional default bucket name for the project.
-  const bucket = resolveProfileMediaBucket();
+  // moderator queue empty. resolveProfileMediaBuckets returns every
+  // candidate name (see profile_media_buckets.cjs), so the fixtures are
+  // written to all of them.
+  const buckets = resolveProfileMediaBuckets();
   const now = Date.now();
   const fixtures = [
     {
@@ -666,7 +679,9 @@ async function seedModerationFixtures() {
       ?? `users/${fixture.ownerUid}/profile/${fixture.photoId}.jpg`;
     const mediaRef = db.collection('profile_media').doc(fixture.photoId);
     await mediaRef.delete();
-    await bucket.file(storagePath).delete({ignoreNotFound: true});
+    for (const bucket of buckets) {
+      await bucket.file(storagePath).delete({ignoreNotFound: true});
+    }
 
     const doc = {
       photoId: fixture.photoId,
@@ -683,25 +698,29 @@ async function seedModerationFixtures() {
       const bytes = await readFile(
         path.join(discoverPortraitDirectory, fixture.portrait),
       );
-      await saveDiscoverFixturePhoto(bucket.file(storagePath), bytes, {
-        contentType: 'image/jpeg',
-        metadata: {
-          ownerUid: fixture.ownerUid,
-          photoId: fixture.photoId,
-          processed: 'true',
-          emulatorFixture: 'true',
-        },
-      });
       // Fail the seed loudly rather than silently producing an empty
       // moderation queue: the review list downloads each pending object
-      // from this bucket, and one missing object rejects the whole call.
-      const [objectExists] = await bucket.file(storagePath).exists();
-      if (!objectExists) {
-        throw new Error(
-          `Moderation fixture ${fixture.photoId} did not land in bucket `
-          + `${bucket.name} at ${storagePath}; refusing to seed an `
-          + 'unreviewable queue.',
-        );
+      // from the runtime's default bucket, and one missing object
+      // rejects the whole call — so the object must land in every
+      // candidate bucket.
+      for (const bucket of buckets) {
+        await saveDiscoverFixturePhoto(bucket.file(storagePath), bytes, {
+          contentType: 'image/jpeg',
+          metadata: {
+            ownerUid: fixture.ownerUid,
+            photoId: fixture.photoId,
+            processed: 'true',
+            emulatorFixture: 'true',
+          },
+        });
+        const [objectExists] = await bucket.file(storagePath).exists();
+        if (!objectExists) {
+          throw new Error(
+            `Moderation fixture ${fixture.photoId} did not land in bucket `
+            + `${bucket.name} at ${storagePath}; refusing to seed an `
+            + 'unreviewable queue.',
+          );
+        }
       }
       doc.processedSizeBytes = bytes.length;
     }
