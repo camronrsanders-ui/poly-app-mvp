@@ -248,66 +248,10 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     if (_uid.isEmpty || _acting || !widget.isConfirmedConnection) return;
     final name =
         _text('displayName').isEmpty ? 'this connection' : _text('displayName');
-    final noteController = TextEditingController();
-    String? noteError;
     final note = await showDialog<String?>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocalState) => AlertDialog(
-          title: const Text('End connection?'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ending your connection with $name will close the conversation and '
-                  'revoke any Private Vault access in both directions. This cannot be '
-                  'undone automatically.',
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: noteController,
-                  maxLength: FarewellNotePolicy.maxLength,
-                  maxLines: 3,
-                  decoration: InputDecoration(
-                    labelText: 'Leave a note for $name? — optional',
-                    errorText: noteError,
-                  ),
-                  onChanged: (_) {
-                    if (noteError != null) {
-                      setLocalState(() => noteError = null);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final refusal =
-                    FarewellNotePolicy.refusalFor(noteController.text);
-                if (refusal != null) {
-                  setLocalState(() => noteError = refusal);
-                  return;
-                }
-                Navigator.pop(
-                  context,
-                  FarewellNotePolicy.validate(noteController.text),
-                );
-              },
-              child: const Text('End connection'),
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => _EndConnectionDialog(name: name),
     );
-    noteController.dispose();
     if (note == null || !mounted) return;
     setState(() => _acting = true);
     try {
@@ -806,6 +750,86 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
           const SizedBox(height: 28),
         ],
       ),
+    );
+  }
+}
+
+/// The end-connection confirm dialog with the optional farewell note.
+/// It owns its [TextEditingController] so the controller is disposed
+/// by the framework when the dialog route is removed — disposing it
+/// as the showDialog future resolves would break the exit animation
+/// (the field rebuilds against a disposed controller).
+class _EndConnectionDialog extends StatefulWidget {
+  const _EndConnectionDialog({required this.name});
+
+  final String name;
+
+  @override
+  State<_EndConnectionDialog> createState() => _EndConnectionDialogState();
+}
+
+class _EndConnectionDialogState extends State<_EndConnectionDialog> {
+  final TextEditingController _noteController = TextEditingController();
+  String? _noteError;
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final refusal = FarewellNotePolicy.refusalFor(_noteController.text);
+    if (refusal != null) {
+      setState(() => _noteError = refusal);
+      return;
+    }
+    Navigator.pop(context, FarewellNotePolicy.validate(_noteController.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.name;
+    return AlertDialog(
+      title: const Text('End connection?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Ending your connection with $name will close the conversation and '
+              'revoke any Private Vault access in both directions. This cannot be '
+              'undone automatically.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _noteController,
+              maxLength: FarewellNotePolicy.maxLength,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: 'Leave a note for $name? — optional',
+                errorText: _noteError,
+              ),
+              onChanged: (_) {
+                if (_noteError != null) {
+                  setState(() => _noteError = null);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('End connection'),
+        ),
+      ],
     );
   }
 }

@@ -196,6 +196,45 @@ void main() {
     expect(forgotten, ['e-1']);
   });
 
+  testWidgets('Request to reconnect tap calls requestReconnect',
+      (tester) async {
+    final requested = <String>[];
+    await _pump(
+      tester,
+      _payload(ended: [_endedRow('e-1', 'Ana')]),
+      requestReconnect: (uid) async => requested.add(uid),
+    );
+
+    await tester.tap(find.text('Request to reconnect'));
+    await tester.pumpAndSettle();
+    expect(requested, ['e-1']);
+  });
+
+  testWidgets('Passed dismiss asks for finality confirmation first',
+      (tester) async {
+    final dismissed = <String>[];
+    await _pump(
+      tester,
+      _payload(passed: [
+        {
+          'uid': 'passed-1',
+          'displayName': 'Robin',
+          'passedAtMs': DateTime.utc(2026, 11, 2, 12).millisecondsSinceEpoch,
+        },
+      ]),
+      dismissPassedProfile: (uid) async => dismissed.add(uid),
+    );
+
+    await tester.tap(find.byTooltip('Remove this pass for good'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove this pass?'), findsOneWidget);
+    expect(dismissed, isEmpty);
+
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(dismissed, ['passed-1']);
+  });
+
   testWidgets('empty states render for both sections', (tester) async {
     await _pump(tester, _payload());
     expect(find.text('No passed profiles to show.'), findsOneWidget);

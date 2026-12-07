@@ -56,7 +56,9 @@ void main() {
     );
     await tester.enterText(find.byType(TextField), 'Take care.');
     await tester.pumpAndSettle();
-    expect(find.text('10 / 120'), findsOneWidget);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.maxLength, FarewellNotePolicy.maxLength);
+    expect(field.controller!.text, 'Take care.');
 
     await tester.tap(find.text('End connection').last);
     await tester.pumpAndSettle();

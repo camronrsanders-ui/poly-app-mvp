@@ -648,9 +648,9 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
                           if (count <= 0) {
                             return const SizedBox.shrink();
                           }
-                          return Badge(
-                            label: Text('$count'),
-                            child: const SizedBox(width: 8),
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Badge(label: Text('$count')),
                           );
                         },
                       ),

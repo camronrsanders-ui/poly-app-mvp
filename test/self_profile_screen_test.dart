@@ -351,4 +351,25 @@ void main() {
     expect(find.text('Past Connections'), findsOneWidget);
     expect(find.byType(Badge), findsNothing);
   });
+  testWidgets('Past Connections badge refreshes after returning',
+      (tester) async {
+    final counts = <int>[2, 0];
+    var badgeLoads = 0;
+    await pumpSelfProfile(
+      tester,
+      loadProfile: (uid) async => profile(),
+      loadPastConnectionsBadge: () async =>
+          counts[badgeLoads++ % counts.length],
+      openPastConnections: (context) async {},
+    );
+
+    await scrollTo(tester, find.text('Past Connections'));
+    expect(find.text('2'), findsOneWidget);
+
+    await tester.tap(find.text('Past Connections'));
+    await tester.pumpAndSettle();
+
+    expect(badgeLoads, greaterThanOrEqualTo(2));
+    expect(find.byType(Badge), findsNothing);
+  });
 }

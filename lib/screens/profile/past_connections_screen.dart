@@ -533,7 +533,6 @@ class _PastConnectionsScreenState extends State<PastConnectionsScreen> {
       case 'route_closed':
         return const Text('Reconnection is closed for this connection.');
       case 'none':
-      default:
         if (!row.canRequest) {
           return const Text('Reconnection is not available.');
         }
@@ -555,6 +554,10 @@ class _PastConnectionsScreenState extends State<PastConnectionsScreen> {
             child: const Text('Request to reconnect'),
           ),
         );
+      default:
+        // An unrecognised state (including one the backend adds later)
+        // fails closed: no action is offered.
+        return const Text('Reconnection is not available.');
     }
   }
 

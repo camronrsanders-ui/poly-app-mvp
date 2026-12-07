@@ -83,6 +83,34 @@ void main() {
       }
     });
 
+    test('precomposed accented evasions are refused (NFKD parity)', () {
+      for (final note in ['fück', 'shït', 'àsshole', 'bïtch']) {
+        expect(
+          FarewellNotePolicy.refusalFor(note),
+          FarewellNotePolicy.refusalCopy,
+          reason: note,
+        );
+      }
+    });
+
+    test('alternate leet fold and homoglyphs are refused', () {
+      // 1 -> l in the alternate fold lands on the listed phrase.
+      expect(
+        FarewellNotePolicy.refusalFor("you're worth1ess"),
+        FarewellNotePolicy.refusalCopy,
+      );
+      // Cyrillic small letter ES (U+0441) imitating Latin c.
+      expect(
+        FarewellNotePolicy.refusalFor('you su\u{441}k'),
+        FarewellNotePolicy.refusalCopy,
+      );
+      // Fullwidth forms fold to ASCII before matching.
+      expect(
+        FarewellNotePolicy.refusalFor('\u{FF46}\u{FF55}\u{FF43}\u{FF4B}'),
+        FarewellNotePolicy.refusalCopy,
+      );
+    });
+
     test('severe patterns refuse through UgcTextPolicy first', () {
       expect(
         FarewellNotePolicy.refusalFor('I will kill you'),

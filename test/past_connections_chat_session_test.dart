@@ -58,6 +58,17 @@ void main() {
       expect(visible, [old]);
     });
 
+    test('system docs are recognised by either field alone', () {
+      expect(
+        isSystemMessageData(const {'senderUid': 'system'}),
+        isTrue,
+      );
+      expect(
+        isSystemMessageData(const {'messageType': 'system'}),
+        isTrue,
+      );
+    });
+
     test('system docs are recognised by type or sender', () {
       expect(
         isSystemMessageData(const {
@@ -87,5 +98,12 @@ void main() {
     expect(find.text('You reconnected.'), findsOneWidget);
     final text = tester.widget<Text>(find.text('You reconnected.'));
     expect(text.textAlign, TextAlign.center);
+    expect(
+      find.ancestor(
+        of: find.text('You reconnected.'),
+        matching: find.byType(Center),
+      ),
+      findsOneWidget,
+    );
   });
 }

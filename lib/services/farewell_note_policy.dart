@@ -178,6 +178,121 @@ class FarewellNotePolicy {
     'ß': 'ss',
   };
 
+  // Precomposed accented letters (Latin-1 Supplement and the common
+  // Latin Extended-A forms) folded to their base letters. This is the
+  // piece of NFKD the matching needs: the TS module decomposes
+  // precomposed forms (its own comment names "fück"), and a phone
+  // keyboard produces the precomposed form, so without this table
+  // "fück" / "shït" / "àsshole" would slip past the client while the
+  // server refuses them.
+  static const Map<String, String> _precomposedFold = <String, String>{
+    'à': 'a',
+    'á': 'a',
+    'â': 'a',
+    'ã': 'a',
+    'ä': 'a',
+    'å': 'a',
+    'ā': 'a',
+    'ă': 'a',
+    'ą': 'a',
+    'ǎ': 'a',
+    'ȁ': 'a',
+    'ȃ': 'a',
+    'ç': 'c',
+    'ć': 'c',
+    'č': 'c',
+    'ĉ': 'c',
+    'ċ': 'c',
+    'ď': 'd',
+    'đ': 'd',
+    'ð': 'd',
+    'è': 'e',
+    'é': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'ē': 'e',
+    'ĕ': 'e',
+    'ė': 'e',
+    'ę': 'e',
+    'ě': 'e',
+    'ȅ': 'e',
+    'ȇ': 'e',
+    'ĝ': 'g',
+    'ğ': 'g',
+    'ġ': 'g',
+    'ģ': 'g',
+    'ĥ': 'h',
+    'ħ': 'h',
+    'ì': 'i',
+    'í': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ĩ': 'i',
+    'ī': 'i',
+    'ĭ': 'i',
+    'į': 'i',
+    'ı': 'i',
+    'ĵ': 'j',
+    'ķ': 'k',
+    'ĺ': 'l',
+    'ļ': 'l',
+    'ľ': 'l',
+    'ŀ': 'l',
+    'ł': 'l',
+    'ñ': 'n',
+    'ń': 'n',
+    'ņ': 'n',
+    'ň': 'n',
+    'ò': 'o',
+    'ó': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ō': 'o',
+    'ŏ': 'o',
+    'ő': 'o',
+    'ǒ': 'o',
+    'ȍ': 'o',
+    'ȏ': 'o',
+    'ŕ': 'r',
+    'ŗ': 'r',
+    'ř': 'r',
+    'ś': 's',
+    'ŝ': 's',
+    'ş': 's',
+    'š': 's',
+    'ș': 's',
+    'ţ': 't',
+    'ť': 't',
+    'ț': 't',
+    'ù': 'u',
+    'ú': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ũ': 'u',
+    'ū': 'u',
+    'ŭ': 'u',
+    'ů': 'u',
+    'ű': 'u',
+    'ų': 'u',
+    'ǔ': 'u',
+    'ȕ': 'u',
+    'ȗ': 'u',
+    'ý': 'y',
+    'ÿ': 'y',
+    'ŷ': 'y',
+    'ź': 'z',
+    'ż': 'z',
+    'ž': 'z',
+    'þ': 'th',
+    'œ': 'oe',
+    'ﬀ': 'ff',
+    'ﬁ': 'fi',
+    'ﬂ': 'fl',
+    'ﬃ': 'ffi',
+    'ﬄ': 'ffl',
+  };
+
   /// Returns the user-facing refusal for [raw], or null when the note
   /// may be sent. An absent/blank note is always allowed (it is
   /// optional). Over-length returns [tooLongCopy]; refused content
@@ -227,23 +342,37 @@ class FarewellNotePolicy {
   ) {
     final buffer = StringBuffer();
     for (final rune in value.runes) {
-      var char = String.fromCharCode(rune);
       // Fullwidth forms (NFKD compatibility decomposition).
-      if (rune >= 0xFF01 && rune <= 0xFF5E) {
-        char = String.fromCharCode(rune - 0xFEE0);
-      } else if (rune == 0x3000) {
-        char = ' ';
+      var effective = rune;
+      if (effective >= 0xFF01 && effective <= 0xFF5E) {
+        effective -= 0xFEE0;
+      } else if (effective == 0x3000) {
+        effective = 0x20;
       }
-      // Combining marks (the Latin-relevant ranges of \p{M}).
-      if ((rune >= 0x0300 && rune <= 0x036F) ||
-          (rune >= 0x1AB0 && rune <= 0x1AFF) ||
-          (rune >= 0x1DC0 && rune <= 0x1DFF) ||
-          (rune >= 0x20D0 && rune <= 0x20FF) ||
-          (rune >= 0xFE20 && rune <= 0xFE2F)) {
-        continue;
+      final lowered = String.fromCharCode(effective).toLowerCase();
+      for (final lowerRune in lowered.runes) {
+        // Combining marks (the Latin-relevant ranges of \p{M}) are
+        // stripped, whether the input carried them separately or a
+        // lowercase mapping produced one (İ -> i + combining dot).
+        if ((lowerRune >= 0x0300 && lowerRune <= 0x036F) ||
+            (lowerRune >= 0x1AB0 && lowerRune <= 0x1AFF) ||
+            (lowerRune >= 0x1DC0 && lowerRune <= 0x1DFF) ||
+            (lowerRune >= 0x20D0 && lowerRune <= 0x20FF) ||
+            (lowerRune >= 0xFE20 && lowerRune <= 0xFE2F)) {
+          continue;
+        }
+        var char = String.fromCharCode(lowerRune);
+        // Circled letters (NFKD compatibility forms): ⓐ–ⓩ -> a–z.
+        if (lowerRune >= 0x24D0 && lowerRune <= 0x24E9) {
+          char = String.fromCharCode(0x61 + lowerRune - 0x24D0);
+        }
+        buffer.write(
+          _precomposedFold[char] ??
+              _confusableFold[char] ??
+              leetFold[char] ??
+              char,
+        );
       }
-      final lower = char.toLowerCase();
-      buffer.write(_confusableFold[lower] ?? leetFold[lower] ?? lower);
     }
     return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }

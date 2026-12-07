@@ -102,8 +102,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _likeUser = widget.likeUser ?? connections.likeUser;
       _passUser = widget.passUser ?? connections.passUser;
     }
+    // Lazy: constructing the service touches Firebase singletons, so
+    // the default is a closure that builds it only when an Undo is
+    // actually tapped (tests inject the seam or never tap Undo).
     _returnPassedProfile = widget.returnPassedProfile ??
-        PastConnectionsService().returnPassedProfile;
+        ((uid) => PastConnectionsService().returnPassedProfile(uid));
     _profilePhotosLoader = widget.profileImageBuilder == null
         ? widget.profilePhotosLoader ?? ProfileMediaService().listVisiblePhotos
         : null;

@@ -127,7 +127,10 @@ test('existing connections can reopen the trusted profile view without another C
 
 
 test('Profile UI binds the unmatch seam to production services', () => {
-  assert.match(profileScreen, /await _connections\.endConnection\(_uid\);/);
+  assert.match(
+    profileScreen,
+    /await _connections\.endConnection\(\s*_uid,\s*farewellNote: note\.isEmpty \? null : note,\s*\);/,
+  );
   assert.match(profileScreen, /MessagingService\(\)\.ensureConversation\(_uid\)/);
   assert.match(
     profileScreen,

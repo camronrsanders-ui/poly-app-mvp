@@ -734,4 +734,36 @@ void main() {
     expect(find.text('Back in your Discover'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('Pass Undo failure is honest and restores nothing',
+      (tester) async {
+    final repository = _FakeDiscoverRepository();
+    final location = _FakeLocationProvider(_readyLocation());
+    await tester.pumpWidget(
+      _app(
+        repository,
+        location,
+        passUser: (uid) async {},
+        returnPassedProfile: (uid) async {
+          throw StateError('offline');
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _nextProfiles(tester, 1);
+    await tester.drag(
+      find.byKey(const ValueKey('discover-world-scroll-view')),
+      const Offset(0, -500),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('discovery-pass')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discovery-pass')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Profile 1, 26'), findsNothing);
+    expect(find.text('Could not undo that Pass right now.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
