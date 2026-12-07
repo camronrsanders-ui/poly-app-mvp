@@ -54,7 +54,15 @@ test('Orbit stress fixtures are emulator-only and limited to reviewed densities'
   assert.match(seed, /seedDiscoverPhotos/);
   assert.match(seed, /collection\('profile_media'\)/);
   assert.match(seed, /status: 'active'/);
-  assert.match(seed, /storage\.bucket\(`\$\{projectId\}\.firebasestorage\.app`\)/);
+  // Seeded photos must land in the bucket the profile-photo callables
+  // resolve (the Admin SDK default bucket: FIREBASE_CONFIG's
+  // storageBucket, else "<projectId>.appspot.com"). A previous revision
+  // pinned "<projectId>.firebasestorage.app" here; on the founder's
+  // 2026-12-05 device test every seeded portrait silently failed to
+  // render because the callables never look in that bucket.
+  assert.match(seed, /resolveProfileMediaBucket/);
+  assert.match(seed, /storageBucket/);
+  assert.doesNotMatch(seed, /firebasestorage\.app/);
   assert.doesNotMatch(read('lib/services/discovery_service.dart'), /local-discover-/);
 });
 
