@@ -730,8 +730,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(returned, ['profile-1']);
-    expect(find.text('Profile 1, 26'), findsOneWidget);
     expect(find.text('Back in your Discover'), findsOneWidget);
+    // The orbit keeps its current focus (a pass/undo never yanks the
+    // member's view); the restored profile is back in the queue and
+    // is the next one along.
+    await _nextProfiles(tester, 1);
+    expect(find.text('Profile 1, 26'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('Pass Undo failure is honest and restores nothing',
