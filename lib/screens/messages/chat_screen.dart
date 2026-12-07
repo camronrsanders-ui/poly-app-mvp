@@ -64,6 +64,58 @@ List<T> mergeChatDocs<T>({
   return sorted;
 }
 
+/// Whether a message document is a system line (spec §5b.5): the
+/// restoring callable writes it with `senderUid == 'system'` and
+/// `messageType == 'system'`, and clients can never forge one.
+@visibleForTesting
+bool isSystemMessageData(Map<String, dynamic> data) {
+  return data['messageType'] == 'system' || data['senderUid'] == 'system';
+}
+
+/// Keeps only the messages at/after [sessionStartedAt] (spec §5b.5):
+/// a restored conversation presents as new and empty, with the
+/// "You reconnected." system line as its first message. Messages
+/// whose timestamp has not resolved yet are kept — they belong to
+/// the live tail, not to the buried history. A null session start
+/// keeps everything.
+@visibleForTesting
+List<T> filterChatDocsToSession<T>({
+  required Iterable<T> docs,
+  required Timestamp? sessionStartedAt,
+  required Timestamp? Function(T item) createdAtOf,
+}) {
+  if (sessionStartedAt == null) return docs.toList(growable: false);
+  return docs.where((item) {
+    final createdAt = createdAtOf(item);
+    if (createdAt == null) return true;
+    return !createdAt.toDate().isBefore(sessionStartedAt.toDate());
+  }).toList(growable: false);
+}
+
+/// A centered, quiet system line in the chat timeline (for example
+/// "You reconnected."). No sender, no reply affordances.
+class ChatSystemLine extends StatelessWidget {
+  const ChatSystemLine({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Center(
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Public only as a narrow regression-test seam for live-window retention.
 @visibleForTesting
 List<T> chatDocsEvictedFromLiveWindow<T>({
@@ -438,6 +490,7 @@ class ChatScreen extends StatefulWidget {
     required this.otherUid,
     required this.otherDisplayName,
   })  : currentUid = null,
+        sessionStartedAt = null,
         disableMessageStream = false,
         sendAction = null,
         endConnectionAction = null,
@@ -457,6 +510,7 @@ class ChatScreen extends StatefulWidget {
     required this.blockAction,
     required this.reportAction,
     this.checkInActions,
+    this.sessionStartedAt,
     this.disableMessageStream = true,
   });
 
@@ -464,6 +518,11 @@ class ChatScreen extends StatefulWidget {
   final String otherUid;
   final String otherDisplayName;
   final String? currentUid;
+
+  /// Session boundary seam (spec §5b.5): when set, only messages at
+  /// or after this instant render. Production reads it from the
+  /// conversation document; tests inject it directly.
+  final Timestamp? sessionStartedAt;
   final bool disableMessageStream;
   final ChatSendAction? sendAction;
   final ChatMemberAction? endConnectionAction;
@@ -511,7 +570,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _retainedDocsById = {};
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _messageSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _systemSubscription;
   List<QueryDocumentSnapshot<Map<String, dynamic>>> _liveDocs = const [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _systemDocs = const [];
+  Timestamp? _sessionStartedAt;
 
   /// Whether any live snapshot has been delivered yet. The arrival
   /// check needs this beside the newest-message id: before the first
@@ -549,12 +611,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
+    _sessionStartedAt = widget.sessionStartedAt;
     if (_currentUid != null) {
       if (widget.disableMessageStream) {
         _loadingLiveMessages = false;
         _hasMoreHistory = false;
       } else {
         _listenToMessages();
+        _listenToSystemMessages();
+        unawaited(_loadSessionStartedAt());
       }
     }
   }
@@ -564,6 +629,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _checkInRefreshSignal.dispose();
     unawaited(_messageSubscription?.cancel());
+    unawaited(_systemSubscription?.cancel());
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _controller.dispose();
@@ -589,6 +655,35 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               onError: _onLiveError,
               cancelOnError: true,
             );
+  }
+
+  Future<void> _loadSessionStartedAt() async {
+    try {
+      final startedAt =
+          await _messages.loadSessionStartedAt(widget.conversationId);
+      if (!mounted || startedAt == null) return;
+      setState(() => _sessionStartedAt = startedAt);
+    } catch (_) {
+      // No readable boundary: the conversation renders in full, which
+      // is the pre-§5b behaviour for conversations that never ended.
+    }
+  }
+
+  void _listenToSystemMessages() {
+    _systemSubscription =
+        _messages.watchSystemMessages(widget.conversationId).listen(
+      (snapshot) {
+        if (!mounted) return;
+        setState(() {
+          _systemDocs = snapshot.docs.toList(growable: false);
+        });
+      },
+      onError: (_) {
+        // System lines are additive: a failed read never takes the
+        // text conversation down with it.
+      },
+      cancelOnError: false,
+    );
   }
 
   void _onLiveSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) {
@@ -740,10 +835,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   List<QueryDocumentSnapshot<Map<String, dynamic>>> get _visibleDocs {
-    return mergeChatDocs<QueryDocumentSnapshot<Map<String, dynamic>>>(
+    final merged = mergeChatDocs<QueryDocumentSnapshot<Map<String, dynamic>>>(
       retained: _retainedDocsById.values,
-      live: _liveDocs,
+      live: [..._liveDocs, ..._systemDocs],
       idOf: (doc) => doc.id,
+      createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+    );
+    return filterChatDocsToSession(
+      docs: merged,
+      sessionStartedAt: _sessionStartedAt,
       createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
     );
   }
@@ -1296,6 +1396,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         final docIndex = showHistoryStatus ? index - 1 : index;
         final doc = docs[docIndex];
         final data = doc.data();
+        if (isSystemMessageData(data)) {
+          return ChatSystemLine(text: data['text'] as String? ?? '');
+        }
         final senderUid = data['senderUid'] as String? ?? '';
         final isMine = senderUid == uid;
         final isDeleted = data['isDeleted'] == true;

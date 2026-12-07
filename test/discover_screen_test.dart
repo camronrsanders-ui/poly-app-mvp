@@ -125,6 +125,7 @@ Widget _app(
   DiscoverLocationSession? locationSession,
   Future<bool> Function(String uid)? likeUser,
   Future<void> Function(String uid)? passUser,
+  Future<void> Function(String uid)? returnPassedProfile,
   Widget Function(String uid)? profileImageBuilder,
   Future<List<VisibleProfilePhoto>> Function(String uid)? profilePhotosLoader,
 }) {
@@ -143,6 +144,7 @@ Widget _app(
         locationSession: locationSession ?? DiscoverLocationSession(),
         likeUser: likeUser ?? (_) async => false,
         passUser: passUser ?? (_) async {},
+        returnPassedProfile: returnPassedProfile,
         onViewProfile: (_) {},
         profileImageBuilder: profileImageBuilder ??
             (profilePhotosLoader == null
@@ -688,4 +690,48 @@ void main() {
       );
     });
   }
+  testWidgets('Pass shows Undo; Undo returns the profile to Discover',
+      (tester) async {
+    final repository = _FakeDiscoverRepository();
+    final location = _FakeLocationProvider(_readyLocation());
+    final passed = <String>[];
+    final returned = <String>[];
+    await tester.pumpWidget(
+      _app(
+        repository,
+        location,
+        passUser: (uid) async {
+          passed.add(uid);
+        },
+        returnPassedProfile: (uid) async {
+          returned.add(uid);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _nextProfiles(tester, 1);
+    expect(find.text('Profile 1, 26'), findsOneWidget);
+
+    await tester.drag(
+      find.byKey(const ValueKey('discover-world-scroll-view')),
+      const Offset(0, -500),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('discovery-pass')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discovery-pass')));
+    await tester.pumpAndSettle();
+
+    expect(passed, ['profile-1']);
+    expect(find.text('Profile 1, 26'), findsNothing);
+    expect(find.text('Undo'), findsOneWidget);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+
+    expect(returned, ['profile-1']);
+    expect(find.text('Profile 1, 26'), findsOneWidget);
+    expect(find.text('Back in your Discover'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
