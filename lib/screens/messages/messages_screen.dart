@@ -1,11 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../services/connection_service.dart';
+import '../../services/message_state_service.dart';
 import '../../services/safety_service.dart';
 import '../../theme/app_theme.dart';
 import 'chat_screen.dart';
 
 typedef ConversationListLoader = Future<List<Map<String, dynamic>>> Function();
+
+/// Loads the subset of [uids] the backend projects as "Active now" for
+/// the signed-in viewer (Cycle 4 §4.1). Uids the viewer may not see are
+/// absent from the result — there is no per-person negative signal.
+typedef ActiveNowLoader = Future<Set<String>> Function(List<String> uids);
 
 typedef OpenConversationAction = Future<void> Function({
   required String conversationId,
@@ -19,11 +27,13 @@ class MessagesScreen extends StatefulWidget {
     this.loadConnections,
     this.loadBlockedUsers,
     this.openConversation,
+    this.loadActiveNowUids,
   });
 
   final ConversationListLoader? loadConnections;
   final ConversationListLoader? loadBlockedUsers;
   final OpenConversationAction? openConversation;
+  final ActiveNowLoader? loadActiveNowUids;
 
   @override
   State<MessagesScreen> createState() => _MessagesScreenState();
@@ -34,6 +44,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
   late final SafetyService _safety;
   late Future<List<Map<String, dynamic>>> _future;
 
+  /// Peers the backend currently projects as "Active now" for this
+  /// viewer. Empty until a projection lands, and empty is also the
+  /// correct steady state whenever nobody is entitled-and-active: the
+  /// list shows presence only as a positive signal (§4.1).
+  Set<String> _activeNowUids = const {};
+
   @override
   void initState() {
     super.initState();
@@ -43,7 +59,41 @@ class _MessagesScreenState extends State<MessagesScreen> {
     if (widget.loadBlockedUsers == null) {
       _safety = SafetyService();
     }
-    _future = _loadConversations();
+    _future = _startLoad();
+  }
+
+  Future<List<Map<String, dynamic>>> _startLoad() async {
+    final conversations = await _loadConversations();
+    // Presence never blocks the list: the rows render first, and the
+    // "Active now" lines land when the projection returns.
+    unawaited(_loadPresence(conversations));
+    return conversations;
+  }
+
+  Future<void> _loadPresence(List<Map<String, dynamic>> conversations) async {
+    final uids = conversations
+        .map((profile) => profile['uid']?.toString().trim() ?? '')
+        .where((uid) => uid.isNotEmpty)
+        .toList(growable: false);
+    if (uids.isEmpty) return;
+    try {
+      final injected = widget.loadActiveNowUids;
+      final Set<String> active;
+      if (injected != null) {
+        active = await injected(uids);
+      } else if (widget.loadConnections == null) {
+        // Production path only: injected list loaders in tests stand in
+        // for the whole backend, so presence stays unloaded there unless
+        // a presence loader is injected too.
+        active = await MessageStateService().loadActiveNowPeers(uids);
+      } else {
+        return;
+      }
+      if (mounted) setState(() => _activeNowUids = active);
+    } catch (_) {
+      // Presence is a positive-only signal; a failed projection simply
+      // shows nothing, which is indistinguishable from "not active".
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadConversations() async {
@@ -85,7 +135,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _refresh() async {
-    final next = _loadConversations();
+    final next = _startLoad();
     setState(() {
       _future = next;
     });
@@ -216,6 +266,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 name: name,
                 preview: preview,
                 timestamp: timestamp,
+                activeNow: _activeNowUids.contains(otherUid),
                 onTap: () async {
                   final injectedOpen = widget.openConversation;
                   if (injectedOpen != null) {
@@ -254,12 +305,19 @@ class _ConversationRow extends StatelessWidget {
     required this.preview,
     required this.timestamp,
     required this.onTap,
+    this.activeNow = false,
   });
 
   final String name;
   final String preview;
   final String timestamp;
   final VoidCallback onTap;
+
+  /// Cycle 4 §4.1: presence renders in this list as a dot PLUS the words
+  /// "Active now" — never color alone — and only for peers the backend
+  /// projected as entitled-and-active. It never sorts or decorates the
+  /// row beyond this one line.
+  final bool activeNow;
 
   @override
   Widget build(BuildContext context) {
@@ -272,6 +330,7 @@ class _ConversationRow extends StatelessWidget {
       label: [
         'Conversation with $name',
         preview,
+        if (activeNow) 'Active now',
         if (timestamp.isNotEmpty) timestamp,
       ].join(', '),
       child: Material(
@@ -336,6 +395,30 @@ class _ConversationRow extends StatelessWidget {
                             color: semantic.textSecondary,
                           ),
                         ),
+                        if (activeNow) ...[
+                          const SizedBox(height: AppSpacing.xxs),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF2E7D32),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Active now',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: semantic.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),

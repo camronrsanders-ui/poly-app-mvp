@@ -1,0 +1,293 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:polycircle/screens/messages/chat_screen.dart';
+import 'package:polycircle/screens/messages/messages_screen.dart';
+import 'package:polycircle/screens/profile/profile_screen.dart';
+import 'package:polycircle/services/message_state_service.dart';
+import 'package:polycircle/widgets/conversation_space_header.dart';
+
+// Cycle 4 §4 (C4-6) — presence + sent/delivered/read.
+//
+// The server matrices (every cell of §4.1 and §4.3) are pinned in the
+// functions suite against the pure projection module. These widget tests
+// pin the client half: presence renders only where §4.1 allows it and
+// only as a positive signal, the status word follows the honesty rule,
+// and the settings screen carries the plain-word options with the
+// privacy defaults.
+
+Map<String, dynamic> _conversation({
+  required String uid,
+  required String name,
+  required String conversationId,
+  required int lastMessageAtMs,
+}) =>
+    <String, dynamic>{
+      'uid': uid,
+      'displayName': name,
+      'conversationId': conversationId,
+      'lastMessageAtMs': lastMessageAtMs,
+      'lastMessagePreview': 'Hello',
+    };
+
+Future<void> _pumpMessages(
+  WidgetTester tester, {
+  required ActiveNowLoader loadActiveNowUids,
+}) async {
+  tester.view.physicalSize = const Size(1000, 1400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: MessagesScreen(
+          loadConnections: () async => [
+            _conversation(
+              uid: 'alex',
+              name: 'Alex',
+              conversationId: 'chat-alex',
+              lastMessageAtMs: 400,
+            ),
+            _conversation(
+              uid: 'bailey',
+              name: 'Bailey',
+              conversationId: 'chat-bailey',
+              lastMessageAtMs: 300,
+            ),
+          ],
+          loadBlockedUsers: () async => const [],
+          openConversation: (
+              {required conversationId,
+              required otherUid,
+              required otherDisplayName}) async {},
+          loadActiveNowUids: loadActiveNowUids,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('§4.1 presence in the conversation list', () {
+    testWidgets('an entitled-and-active peer shows dot plus the words',
+        (tester) async {
+      await _pumpMessages(
+        tester,
+        loadActiveNowUids: (uids) async => {'alex'},
+      );
+      expect(find.text('Active now'), findsOneWidget);
+      // The words belong to Alex's row only: Bailey, absent from the
+      // projection, gets no signal of any kind. Rows sort newest first,
+      // so the presence line must sit between Alex's name and Bailey's.
+      final activeNowY = tester.getCenter(find.text('Active now')).dy;
+      final alexY = tester.getCenter(find.text('Alex')).dy;
+      final baileyY = tester.getCenter(find.text('Bailey')).dy;
+      expect(activeNowY, greaterThan(alexY));
+      expect(activeNowY, lessThan(baileyY));
+      // Never "Online", never a last-seen time.
+      expect(find.textContaining('Online'), findsNothing);
+      expect(find.textContaining('last seen'), findsNothing);
+    });
+
+    testWidgets('an empty projection shows no presence anywhere',
+        (tester) async {
+      await _pumpMessages(
+        tester,
+        loadActiveNowUids: (uids) async => const {},
+      );
+      expect(find.text('Active now'), findsNothing);
+    });
+  });
+
+  group('§4.1 presence in the conversation header', () {
+    testWidgets('active peer: dot plus words replace the tagline',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ConversationSpaceHeader(
+              otherDisplayName: 'Alex',
+              peerActiveNow: true,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Active now'), findsOneWidget);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('inactive or non-entitled peer: the header says nothing',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ConversationSpaceHeader(otherDisplayName: 'Alex'),
+          ),
+        ),
+      );
+      expect(find.text('Active now'), findsNothing);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsNothing,
+      );
+      expect(find.textContaining('Create a world together'), findsOneWidget);
+    });
+  });
+
+  group('§4.2 Sent/Delivered honesty', () {
+    test('with no delivery verification the word is Sent, never Delivered',
+        () {
+      // No projection at all (peer state not loaded / nothing verified).
+      expect(latestSentStatusWord(null), 'Sent');
+      expect(latestSentStatusWord('sent'), 'Sent');
+      // Junk from a future or faulty payload still cannot mint Delivered.
+      expect(latestSentStatusWord(''), 'Sent');
+      expect(latestSentStatusWord('delivered-ish'), 'Sent');
+    });
+
+    test('Delivered and Read appear only on an explicit projection', () {
+      expect(latestSentStatusWord('delivered'), 'Delivered');
+      expect(latestSentStatusWord('read'), 'Read');
+    });
+
+    test('peer state parsing fails closed', () {
+      const empty = ConversationPeerState();
+      expect(empty.peerActiveNow, isFalse);
+      expect(empty.latestSentState, isNull);
+      final junk = ConversationPeerState.fromMap(const {
+        'peerActiveNow': 'yes',
+        'latestSentState': 'seen',
+      });
+      expect(junk.peerActiveNow, isFalse);
+      expect(junk.latestSentState, isNull);
+    });
+  });
+
+  group('§4 settings on the Profile screen', () {
+    Future<void> pumpProfile(
+      WidgetTester tester, {
+      required MessagingSettings settings,
+      MessagingSettingsSaver? saver,
+    }) async {
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProfileScreen.test(
+              currentUid: 'member-1',
+              loadProfile: (uid) async => <String, dynamic>{
+                'displayName': 'Cam',
+                'age': 30,
+                'city': 'Somerville',
+                'region': 'MA',
+                'bio': 'Hello',
+                'headline': 'Open connections',
+                'genderIdentity': 'Man',
+                'pronouns': 'he/him',
+                'orientation': 'Gay',
+                'relationshipStructure': 'Polyamorous',
+                'relationshipStatus': 'Partnered',
+                'partnered': true,
+                'lookingForNote': 'Community',
+                'interests': <String>[],
+                'openToConnections': true,
+                'profileVisibility': 'public',
+                'mapVisibility': 'matches_only',
+                'intentionTags': <String>[],
+                'ageMin': 25,
+                'ageMax': 45,
+                'distanceRadius': 25,
+                'preferredStructures': <String>[],
+                'preferredIntentions': <String>[],
+              },
+              saveProfile: (uid, values) async {},
+              managePhotosAction: () async {},
+              signOutAction: () async {},
+              deleteAccountAction: () async {},
+              loadMessagingSettings: () async => settings,
+              saveMessagingSettings: saver ??
+                  ({presenceSharing, readReceiptsEnabled}) async =>
+                      MessagingSettings(
+                        presenceSharing:
+                            presenceSharing ?? settings.presenceSharing,
+                        readReceiptsEnabled: readReceiptsEnabled ??
+                            settings.readReceiptsEnabled,
+                      ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text("Share when I'm active"),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'defaults: Nobody + receipts off, with the exact plain-word explainer',
+        (tester) async {
+      await pumpProfile(tester, settings: const MessagingSettings());
+      expect(find.text("Share when I'm active"), findsOneWidget);
+      expect(find.text('Nobody'), findsOneWidget);
+      expect(find.text('Send read receipts'), findsOneWidget);
+      expect(
+        find.text(
+          "When this is on, people you message can see when you've read "
+          "their messages — and you can see when they've read yours. "
+          "It's always both ways.",
+        ),
+        findsOneWidget,
+      );
+      final switchTile = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Send read receipts'),
+      );
+      expect(switchTile.value, isFalse);
+    });
+
+    testWidgets('stored settings render: My connections + receipts on',
+        (tester) async {
+      await pumpProfile(
+        tester,
+        settings: const MessagingSettings(
+          presenceSharing: 'connections',
+          readReceiptsEnabled: true,
+        ),
+      );
+      expect(find.text('My connections'), findsOneWidget);
+      final switchTile = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Send read receipts'),
+      );
+      expect(switchTile.value, isTrue);
+    });
+
+    testWidgets('flipping the receipts switch saves through the seam',
+        (tester) async {
+      bool? savedReceipts;
+      await pumpProfile(
+        tester,
+        settings: const MessagingSettings(),
+        saver: ({presenceSharing, readReceiptsEnabled}) async {
+          savedReceipts = readReceiptsEnabled;
+          return MessagingSettings(
+            readReceiptsEnabled: readReceiptsEnabled ?? false,
+          );
+        },
+      );
+      await tester.tap(
+        find.widgetWithText(SwitchListTile, 'Send read receipts'),
+      );
+      await tester.pumpAndSettle();
+      expect(savedReceipts, isTrue);
+    });
+  });
+}

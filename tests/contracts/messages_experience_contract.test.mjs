@@ -22,7 +22,10 @@ test('Conversation Space keeps relationship identity compact and inside the app 
 test('Conversation Space preserves authoritative messaging and safety controls', () => {
   assert.match(chat, /watchMessages\(widget\.conversationId\)/);
   assert.match(chat, /sendMessage\(/);
-  assert.match(chat, /markRead\(messageId\)/);
+  // Read state is acked through the trusted callable path (Cycle 4 §4),
+  // never written onto the message document by the client.
+  assert.match(chat, /_queueMarkRead\(doc\.id\)/);
+  assert.match(chat, /_ackReceipt\(messageId, 'read'\)/);
   assert.match(
     chat,
     /_showMessageActions\([\s\S]{0,100}messageId:\s*doc\.id/,

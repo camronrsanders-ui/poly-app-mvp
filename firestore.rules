@@ -322,12 +322,18 @@ service cloud.firestore {
         && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
         && ugcTextAllowed(request.resource.data.text)
         && request.resource.data.createdAt == request.time
-        && request.resource.data.readBy is list && request.resource.data.readBy.size() == 1
-        && request.resource.data.readBy[0] == request.auth.uid
+        // Legacy tolerance only: a readBy key, when present at all, may
+        // contain nothing but the sender themself. Clients no longer write
+        // it (Cycle 4 §4): delivery/read markers live exclusively in the
+        // functions-only conversation_receipts collection, so a sender can
+        // never read the other participant's read state off this document.
+        && (!('readBy' in request.resource.data)
+          || (request.resource.data.readBy is list
+            && request.resource.data.readBy.size() == 1
+            && request.resource.data.readBy[0] == request.auth.uid))
         && isConversationParticipant(request.resource.data.conversationId)
         && conversationIsActive(request.resource.data.conversationId)
         && conversationUsersActive(request.resource.data.conversationId)
-        && request.resource.data.readBy.hasOnly(conversationParticipants(request.resource.data.conversationId))
         && conversationIsUnblocked(request.resource.data.conversationId)
         && getAfter(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId)).data.lastMessageId == messageId
         && getAfter(/databases/$(database)/documents/conversations/$(request.resource.data.conversationId)).data.lastMessageAt == request.time;
@@ -336,16 +342,12 @@ service cloud.firestore {
         && conversationIsActive(resource.data.conversationId)
         && conversationUsersActive(resource.data.conversationId)
         && conversationIsUnblocked(resource.data.conversationId);
-      allow update: if signedIn() && userIsActive(request.auth.uid)
-        && isConversationParticipant(resource.data.conversationId)
-        && conversationIsActive(resource.data.conversationId)
-        && conversationUsersActive(resource.data.conversationId)
-        && conversationIsUnblocked(resource.data.conversationId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
-        && request.resource.data.readBy is list && request.resource.data.readBy.size() <= 2
-        && request.resource.data.readBy.hasAll(resource.data.readBy)
-        && request.resource.data.readBy.hasOnly(conversationParticipants(resource.data.conversationId))
-        && request.auth.uid in request.resource.data.readBy;
+      // No client updates at all (Cycle 4 §4): unsend runs through the
+      // trusted callable, and read/delivery markers are written only by
+      // the ackConversationReceipt callable into conversation_receipts.
+      // A client-writable readBy here would leak the reader's read state
+      // to the sender whenever the §4.3 reciprocal matrix says no.
+      allow update: if false;
       allow delete: if false;
     }
 
@@ -372,6 +374,15 @@ service cloud.firestore {
     // App-Check-protected callables so no client can query another member's
     // precise location or write location documents directly.
     match /member_locations/{uid} { allow read, write: if false; }
+    // Cycle 4 §4 presence/message state is backend-only. Settings,
+    // foreground heartbeats, and delivery/read receipt markers are read
+    // and written exclusively by the message_state callables, which
+    // project per-viewer results under the §4.1/§4.3 matrices. No client
+    // may read another member's raw activity or receipt markers — or
+    // their own through any path but the projecting callables.
+    match /messaging_settings/{uid} { allow read, write: if false; }
+    match /presence_heartbeats/{uid} { allow read, write: if false; }
+    match /conversation_receipts/{conversationId} { allow read, write: if false; }
     match /private_media/{mediaId} { allow read, write: if false; }
     match /private_media_grants/{grantId} { allow read, write: if false; }
     match /private_media_requests/{requestId} { allow read, write: if false; }

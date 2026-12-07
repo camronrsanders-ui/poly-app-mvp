@@ -100,9 +100,30 @@ Common fields:
 - createdAt: timestamp
 - isDeleted: boolean
 - messageType: string
-- readBy: array<string>
+- readBy: array<string> (legacy/server-created records only — see below)
 
 Ordinary chat uses `messageType: text` and is the only message shape clients may create directly under Firestore rules. The chat query explicitly filters to `messageType == text` so structured conversation artifacts do not masquerade as ordinary message bubbles.
+
+Since Cycle 4 §4, clients no longer write `readBy` on text messages and may not update message documents at all: a client-readable read marker would leak the reader's read state to the sender whenever the §4.3 reciprocal matrix says it must not be visible. Delivery/read markers live in `conversation_receipts` instead. Server-created Shared Moment/Plan records may still carry a creator-only `readBy` from their create callables; it never contains the other participant.
+
+## messaging_settings/{uid} (functions-only)
+A member's Cycle 4 §4 settings, read and written exclusively by the `getMyMessagingSettings` / `updateMyMessagingSettings` callables. No client may read or write this collection directly — not even its owner.
+- presenceSharing: string — `nobody` (default when absent) or `connections`; there is no `everyone` value
+- readReceiptsEnabled: boolean — default false when absent; read state is visible only when BOTH conversation parties have it on
+- updatedAt: timestamp
+
+## presence_heartbeats/{uid} (functions-only)
+- lastForegroundAt: timestamp — server-stamped by the `touchPresence` callable while the member's app is foregrounded
+
+Raw heartbeats are never returned to any client. The `getActiveNowPeers` and `getConversationPeerState` callables project them per viewer under the §4.1 matrix (confirmed connection + subject sharing = connections + heartbeat within `PRESENCE_ACTIVE_WINDOW_MS` + no block either way); a non-entitled viewer receives no field for the person at all. There is no "last seen" anywhere by design.
+
+## conversation_receipts/{conversationId} (functions-only)
+Per-recipient delivery/read markers for one conversation, written only by the `ackConversationReceipt` callable from the recipient's own client confirmations, and read only by the `getConversationPeerState` projection.
+- conversationId: string
+- byRecipient: map<uid, {deliveredMessageId, deliveredMessageCreatedAtMs, readMessageId, readMessageCreatedAtMs}> — monotonic markers naming the newest message that recipient's client confirmed delivered / read
+- updatedAt: timestamp
+
+The sender's visible state ("Sent" / "Delivered" / "Read") is computed from these markers server-side: "Delivered" only on a recipient-side confirmation, "Read" only when both parties' read receipts are on.
 
 ### Shared Moments
 Shared Moments intentionally reuse the conversation/message lifecycle rather than introducing a second shared datastore. Trusted App-Check-protected callables may create `messageType: shared_moment` records with:
