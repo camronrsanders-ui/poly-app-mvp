@@ -196,8 +196,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
     setState(() => _startingConversation = true);
     try {
-      var conversationId =
-          person['conversationId']?.toString().trim() ?? '';
+      var conversationId = person['conversationId']?.toString().trim() ?? '';
       if (conversationId.isEmpty) {
         final injectedEnsure = widget.ensureConversation;
         conversationId = injectedEnsure != null
@@ -330,9 +329,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 const SizedBox(height: AppSpacing.lg),
                 Center(
                   child: _NewMessageAction(
-                    onPressed: _startingConversation
-                        ? null
-                        : _openNewMessagePicker,
+                    onPressed:
+                        _startingConversation ? null : _openNewMessagePicker,
                   ),
                 ),
               ],
@@ -884,9 +882,8 @@ class _NewMessagePickerState extends State<_NewMessagePicker> {
                         final uid = person['uid']?.toString() ?? '';
                         final rawName =
                             person['displayName']?.toString().trim() ?? '';
-                        final name = rawName.isEmpty
-                            ? 'Polycircle connection'
-                            : rawName;
+                        final name =
+                            rawName.isEmpty ? 'Polycircle connection' : rawName;
                         return ListTile(
                           leading: _PickerAvatar(
                             name: name,

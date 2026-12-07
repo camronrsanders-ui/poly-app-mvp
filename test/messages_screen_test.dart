@@ -24,8 +24,8 @@ Future<void> pumpMessages(
           loadBlockedUsers: loadBlockedUsers,
           openConversation: openConversation,
           ensureConversation: ensureConversation,
-          loadVisiblePhotos: loadVisiblePhotos ??
-              (_) async => const <VisibleProfilePhoto>[],
+          loadVisiblePhotos:
+              loadVisiblePhotos ?? (_) async => const <VisibleProfilePhoto>[],
         ),
       ),
     ),
