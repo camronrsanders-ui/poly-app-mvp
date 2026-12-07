@@ -4,12 +4,11 @@ import 'package:polycircle/content/learn_content.dart';
 import 'package:polycircle/screens/learn/learn_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
 
-Future<void> pumpLearn(WidgetTester tester) async {
-  // Tall viewport: the Get Help card leads the page and, with its
-  // call/text action buttons, runs ~1100px tall before the support
-  // card and glossary, so a default 800x600 surface never reaches
-  // the glossary.
-  tester.view.physicalSize = const Size(800, 2600);
+Future<void> pumpLearn(
+  WidgetTester tester, {
+  Size size = const Size(420, 900),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -21,11 +20,160 @@ Future<void> pumpLearn(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> openSection(WidgetTester tester, String name) async {
+  await tester.tap(find.text(name));
+  await tester.pumpAndSettle();
+}
+
+/// Labels of the 'Call'/'Text' buttons whose top edge falls strictly
+/// between [top] and [bottom] — used to pin one crisis resource's
+/// actions to that resource's row on a tall viewport where the whole
+/// section is built at once.
+List<String> actionLabelsBetween(
+  WidgetTester tester,
+  double top,
+  double bottom,
+) {
+  final labels = <String>[];
+  for (final label in ['Call', 'Text']) {
+    final finder = find.text(label);
+    for (var i = 0; i < tester.widgetList(finder).length; i++) {
+      final dy = tester.getTopLeft(finder.at(i)).dy;
+      if (dy > top && dy < bottom) labels.add(label);
+    }
+  }
+  return labels;
+}
+
 void main() {
   testWidgets(
-    'Learn opens with the Get Help card first, above the glossary',
+    'Learn home shows exactly the four section cards in order, with '
+    'descriptions and counts',
     (tester) async {
-      await pumpLearn(tester);
+      await pumpLearn(tester, size: const Size(800, 2600));
+
+      expect(find.byType(Card), findsNWidgets(4));
+
+      const names = [
+        'Support & crisis help',
+        'Books',
+        'Glossary',
+        'Learning paths',
+      ];
+      var previousTop = -1.0;
+      for (final name in names) {
+        expect(find.text(name), findsOneWidget);
+        final top = tester.getTopLeft(find.text(name)).dy;
+        expect(top > previousTop, isTrue, reason: name);
+        previousTop = top;
+      }
+
+      expect(
+        find.text(
+          'Crisis lines and support organizations. Free, confidential '
+          'help, day or night.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Books about polyamory and ethical non-monogamy, including '
+          'Black and Latino authors.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Plain-language definitions for relationship words.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Short guided paths of brief reads, a few minutes each.',
+        ),
+        findsOneWidget,
+      );
+
+      expect(find.text('6 crisis lines · 11 support entries'),
+          findsOneWidget);
+      expect(find.text('8 books'), findsOneWidget);
+      expect(find.text('33 terms'), findsOneWidget);
+      expect(find.text('7 paths · 28 short reads'), findsOneWidget);
+
+      // One idea per screen: the home carries no glossary search and
+      // no section content of its own.
+      expect(
+        find.byKey(const ValueKey('learn-glossary-search')),
+        findsNothing,
+      );
+      expect(find.text(LearnContent.helpCardHeading), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Content parity: the library counts and the home count texts '
+    'agree with the data',
+    (tester) async {
+      expect(LearnContent.books.length, 8);
+      expect(LearnContent.glossary.length, 33);
+      expect(LearnContent.learningPaths.length, 7);
+      expect(
+        LearnContent.learningPaths.fold<int>(
+          0,
+          (total, path) => total + path.reads.length,
+        ),
+        28,
+      );
+      expect(LearnContent.crisisResources.length, 6);
+      expect(
+        LearnContent.supportGroups.fold<int>(
+          0,
+          (total, group) => total + group.entries.length,
+        ),
+        11,
+      );
+
+      await pumpLearn(tester, size: const Size(800, 2600));
+
+      final supportEntries = LearnContent.supportGroups.fold<int>(
+        0,
+        (total, group) => total + group.entries.length,
+      );
+      final microReads = LearnContent.learningPaths.fold<int>(
+        0,
+        (total, path) => total + path.reads.length,
+      );
+      expect(
+        find.text(
+          '${LearnContent.crisisResources.length} crisis lines '
+          '· $supportEntries support entries',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('${LearnContent.books.length} books'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('${LearnContent.glossary.length} terms'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          '${LearnContent.learningPaths.length} paths '
+          '· $microReads short reads',
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Support & crisis help is two taps from home, crisis lines first, '
+    'with the Call/Text split preserved',
+    (tester) async {
+      await pumpLearn(tester, size: const Size(800, 2600));
+
+      await openSection(tester, 'Support & crisis help');
 
       expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
       for (final resource in LearnContent.crisisResources) {
@@ -33,12 +181,54 @@ void main() {
         expect(find.text(resource.contact), findsOneWidget);
       }
 
-      final helpTop =
-          tester.getTopLeft(find.text(LearnContent.helpCardHeading)).dy;
-      final searchTop = tester
-          .getTopLeft(find.byKey(const ValueKey('learn-glossary-search')))
+      // The crisis lines are the section's first content: a crisis
+      // name appears above the first support group heading.
+      final crisisTop =
+          tester.getTopLeft(find.text('988 Suicide & Crisis Lifeline')).dy;
+      final supportTop = tester
+          .getTopLeft(find.text(LearnContent.supportGroups.first.heading))
           .dy;
-      expect(helpTop < searchTop, isTrue);
+      expect(crisisTop < supportTop, isTrue);
+
+      // 988's row carries its own separate Call and Text buttons.
+      final nextCrisisTop =
+          tester.getTopLeft(find.text('Crisis Text Line')).dy;
+      expect(
+        actionLabelsBetween(tester, crisisTop, nextCrisisTop),
+        containsAll(['Call', 'Text']),
+      );
+
+      // Call BlackLine (the last crisis row) also carries separate
+      // Call and Text buttons, above the support groups.
+      final blackLineTop =
+          tester.getTopLeft(find.text('Call BlackLine')).dy;
+      expect(
+        actionLabelsBetween(tester, blackLineTop, supportTop),
+        containsAll(['Call', 'Text']),
+      );
+    },
+  );
+
+  testWidgets(
+    'Books is two taps from home to a book\'s full content',
+    (tester) async {
+      await pumpLearn(tester);
+
+      await openSection(tester, 'Books');
+
+      final book = LearnContent.books.first;
+      expect(find.text(book.title), findsOneWidget);
+      expect(find.text(book.author), findsNothing);
+
+      await tester.tap(find.text(book.title));
+      await tester.pumpAndSettle();
+
+      expect(find.text(book.author), findsOneWidget);
+      expect(
+        find.text('Read this if… ${book.readThisIf}.'),
+        findsOneWidget,
+      );
+      expect(find.text(book.libraryActionLabel), findsOneWidget);
     },
   );
 
@@ -46,6 +236,8 @@ void main() {
     'Glossary search filters terms live',
     (tester) async {
       await pumpLearn(tester);
+
+      await openSection(tester, 'Glossary');
 
       await tester.enterText(
         find.byKey(const ValueKey('learn-glossary-search')),
@@ -74,7 +266,11 @@ void main() {
   testWidgets(
     'Category chips narrow the glossary',
     (tester) async {
-      await pumpLearn(tester);
+      // Wide viewport so the whole chip row is on screen and the
+      // 'Feelings' chip is tappable without a horizontal scroll.
+      await pumpLearn(tester, size: const Size(800, 900));
+
+      await openSection(tester, 'Glossary');
 
       await tester.tap(find.widgetWithText(ChoiceChip, 'Feelings'));
       await tester.pumpAndSettle();
@@ -90,6 +286,8 @@ void main() {
     'A term expands to show its definition and example',
     (tester) async {
       await pumpLearn(tester);
+
+      await openSection(tester, 'Glossary');
 
       final metamour = LearnContent.glossary.firstWhere(
         (term) => term.term == 'Metamour',
@@ -120,9 +318,11 @@ void main() {
   );
 
   testWidgets(
-    'Learning paths and the book shelf render their content',
+    'Learning paths is two taps from home to a readable micro-read',
     (tester) async {
       await pumpLearn(tester);
+
+      await openSection(tester, 'Learning paths');
 
       final scrollable = find.byType(Scrollable).first;
       await tester.scrollUntilVisible(
@@ -130,22 +330,55 @@ void main() {
         300,
         scrollable: scrollable,
       );
-      expect(find.text('Working through jealousy'), findsOneWidget);
-      expect(find.text('Jealousy as a smoke detector'), findsOneWidget);
+      await tester.ensureVisible(find.text('Working through jealousy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Working through jealousy'));
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
-        find.text('Polysecure'),
+        find.text('Jealousy as a smoke detector'),
         300,
         scrollable: scrollable,
       );
-      expect(find.text('Polysecure'), findsOneWidget);
+      expect(find.text('Jealousy as a smoke detector'), findsOneWidget);
       expect(
         find.text(
-          'Read this if… you want to understand attachment styles and '
-          'build emotional safety across multiple bonds.',
+          'Why jealousy usually signals an unmet need or a fear '
+          'underneath, and how to find it.',
         ),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'Learn home holds up at 200% text with no overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: Scaffold(body: LearnScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      for (final name in [
+        'Support & crisis help',
+        'Books',
+        'Glossary',
+        'Learning paths',
+      ]) {
+        expect(find.text(name), findsOneWidget, reason: name);
+      }
     },
   );
 
@@ -194,7 +427,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Learn'));
       await tester.pumpAndSettle();
-      expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
+      expect(find.text('Support & crisis help'), findsOneWidget);
 
       await tester.pageBack();
       await tester.pumpAndSettle();
