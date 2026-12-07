@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/content/learn_content.dart';
 import 'package:polycircle/screens/learn/learn_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
+import 'package:polycircle/widgets/learn_entry_button.dart';
+import 'package:polycircle/widgets/orbit_night_sky.dart';
+import 'package:polycircle/widgets/safety_entry_button.dart';
 
 Future<void> pumpLearn(WidgetTester tester) async {
   // Tall viewport: the Get Help card leads the page and, with its
@@ -149,9 +152,22 @@ void main() {
     },
   );
 
+  // SUPERSEDED PIN — recorded honestly, 2026-12-07.
+  // The PR #103-era pin asserted Learn had exactly ONE entry point:
+  // the icon-only book action in the Profile header, with no Learn
+  // entry on any other tab. That pin is superseded by the founder's
+  // 2026-12-07 direction after his device test, where he could not
+  // find Learn at all: every tab header now carries a LABELED Learn
+  // entry (book icon + the word "Learn"), exactly one per header.
+  // Discover and My Circle own their headers, so their entries live
+  // in those screens' header frames and are pinned in their own
+  // tests; this test pins the shell AppBar tabs (Messages, Profile),
+  // the four-tab bar, and the no-heart rule. The founder also ruled
+  // 2026-12-07 that Learn must NOT be reachable from the Safety
+  // Center; that pin lives in test/safety_center_test.dart.
   testWidgets(
-    'Main shell keeps four tabs and opens Learn only from the Profile '
-    'book action',
+    'Main shell keeps four tabs and every AppBar header carries the '
+    'labeled Learn entry',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -173,41 +189,157 @@ void main() {
         ),
         findsNothing,
       );
+      // No heart entry anywhere in the shell (founder pick,
+      // 2026-12-06: the book stays, the heart goes — and the labeled
+      // book now appears in every header instead of Profile only).
+      expect(find.byIcon(Icons.favorite_outline), findsNothing);
+      expect(find.byTooltip('Get help & learn'), findsNothing);
 
-      // The Profile header carries the book action — the shell's one
-      // Learn entry point — and it opens Learn as a full-screen route.
-      await tester.tap(find.text('Profile').last);
-      await tester.pumpAndSettle();
-      expect(find.text('Shell page 3'), findsOneWidget);
-      expect(find.byTooltip('Learn'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(AppBar),
-          matching: find.byIcon(Icons.menu_book_outlined),
+      // Messages and Profile are the shell-AppBar tabs: each header
+      // carries exactly one labeled Learn entry — book icon AND the
+      // word "Learn" — and one tap opens Learn as a full-screen route.
+      for (final tab in ['Messages', 'Profile']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byKey(const ValueKey('learn-entry-button')),
+          ),
+          findsOneWidget,
+          reason: '$tab header must carry exactly one Learn entry',
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.menu_book_outlined),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Learn'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Learn'), findsOneWidget);
+
+        // Founder refinement, 2026-12-07: the Safety entry in the
+        // same header is labeled too (shield + "Safety"), and BOTH
+        // entries are high-contrast white on the night-sky band —
+        // never muted purple-on-purple. A safety control that can't
+        // be seen is a safety failure (founder's words).
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byKey(const ValueKey('safety-entry-button')),
+          ),
+          findsOneWidget,
+          reason: '$tab header must carry exactly one Safety entry',
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Safety'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.shield_outlined),
+          ),
+          findsOneWidget,
+        );
+        final learnButton = tester.widget<LearnEntryButton>(
+          find.byType(LearnEntryButton),
+        );
+        final safetyButton = tester.widget<SafetyEntryButton>(
+          find.byType(SafetyEntryButton),
+        );
+        expect(learnButton.foregroundColor, Colors.white);
+        expect(safetyButton.foregroundColor, Colors.white);
+        const band = OrbitNightSky.baseColor;
+        for (final fg in [
+          learnButton.foregroundColor!,
+          safetyButton.foregroundColor!,
+        ]) {
+          final ratio = (fg.computeLuminance() + 0.05) /
+              (band.computeLuminance() + 0.05);
+          expect(ratio, greaterThan(4.5));
+        }
+
+        await tester.tap(
+          find.byKey(const ValueKey('learn-entry-button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets(
+    'Labeled Learn and Safety entries fit the AppBar headers at 200% '
+    'text scale on a small surface',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: child!,
+          ),
+          home: MainShell(
+            pageBuilder: (index, onFindPeople) => Center(
+              child: Text('Shell page $index'),
+            ),
+          ),
         ),
-        findsOneWidget,
       );
-      // The duplicate heart action is gone (founder pick, 2026-12-06:
-      // the book stays, the heart goes).
-      expect(find.byTooltip('Get help & learn'), findsNothing);
-      expect(find.byIcon(Icons.favorite_outline), findsNothing);
-
-      await tester.tap(find.byTooltip('Learn'));
       await tester.pumpAndSettle();
-      expect(find.text(LearnContent.helpCardHeading), findsOneWidget);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.text('Shell page 3'), findsOneWidget);
-
-      // No other tab header carries a Learn action: the book on
-      // Profile is the single entry point.
-      await tester.tap(find.text('Messages').last);
-      await tester.pumpAndSettle();
-      expect(find.text('Shell page 2'), findsOneWidget);
-      expect(find.byTooltip('Learn'), findsNothing);
-      expect(find.byTooltip('Get help & learn'), findsNothing);
-      expect(find.byIcon(Icons.favorite_outline), findsNothing);
+      for (final tab in ['Messages', 'Profile']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        // Both labeled entries stay fully inside the small surface
+        // at 200% text scale, with no overflow.
+        for (final key in [
+          const ValueKey('learn-entry-button'),
+          const ValueKey('safety-entry-button'),
+        ]) {
+          final entry = find.byKey(key);
+          expect(entry, findsOneWidget, reason: '$tab $key');
+          expect(tester.getRect(entry).right, lessThanOrEqualTo(320));
+          expect(tester.getRect(entry).left, greaterThanOrEqualTo(0));
+        }
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Learn'),
+          ),
+          findsOneWidget,
+          reason: tab,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Safety'),
+          ),
+          findsOneWidget,
+          reason: tab,
+        );
+        expect(tester.takeException(), isNull, reason: tab);
+      }
     },
   );
 

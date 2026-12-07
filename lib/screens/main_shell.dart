@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
 import '../services/circle_membership_service.dart';
+import '../widgets/learn_entry_button.dart';
 import '../widgets/orbit_night_sky.dart';
+import '../widgets/safety_entry_button.dart';
 import 'circle/my_circle_screen.dart';
 import 'discover/discover_screen.dart';
 import 'learn/learn_screen.dart';
@@ -195,7 +197,10 @@ class _MainShellState extends State<MainShell> {
       appBar: ownsItsHeader
           ? null
           : AppBar(
-              title: Text(_titles[_index]),
+              title: Text(
+                _titles[_index],
+                overflow: TextOverflow.ellipsis,
+              ),
               // The shell's app bars wear the dark sky header band
               // in both themes (Cycle 4 §3, shell scope): the shared
               // OrbitNightSky treatment as the band, light text on
@@ -209,16 +214,26 @@ class _MainShellState extends State<MainShell> {
                   ?.copyWith(color: Colors.white),
               flexibleSpace: const OrbitNightSky(),
               actions: [
-                if (_index == 3 && FeatureFlags.learnEnabled)
-                  IconButton(
-                    tooltip: 'Learn',
-                    icon: const Icon(Icons.menu_book_outlined),
+                // Founder direction, 2026-12-07: the labeled Learn
+                // entry (book icon + "Learn") sits in EVERY tab's
+                // header — the icon-only Profile book from PR #103
+                // could not be found on the founder's device test.
+                // Discover and My Circle own their headers, so they
+                // render the same LearnEntryButton in their own
+                // header frames; this AppBar covers Messages and
+                // Profile. Exactly one entry per header.
+                if (FeatureFlags.learnEnabled)
+                  LearnEntryButton(
                     onPressed: _openLearn,
+                    foregroundColor: Colors.white,
                   ),
-                IconButton(
-                  tooltip: 'Safety center',
-                  icon: const Icon(Icons.shield_outlined),
+                // Founder refinement, 2026-12-07: the Safety entry
+                // is labeled and high-contrast too — white on the
+                // night-sky band. A safety control that can't be
+                // seen is a safety failure (founder's words).
+                SafetyEntryButton(
                   onPressed: _openSafety,
+                  foregroundColor: Colors.white,
                 ),
               ],
             ),

@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../config/feature_flags.dart';
 import '../../content/learn_content.dart';
 import '../../services/profile_photo_moderation_service.dart';
 import '../../services/safety_service.dart';
-import '../learn/learn_screen.dart';
 import 'profile_photo_moderation_screen.dart';
 
 typedef BlockedUsersLoader = Future<List<Map<String, dynamic>>> Function();
@@ -125,16 +123,13 @@ class SafetyCenterScreen extends StatelessWidget {
               'emergency number.',
               style: theme.textTheme.bodySmall,
             ),
-            if (FeatureFlags.learnEnabled) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LearnPage()),
-                ),
-                icon: const Icon(Icons.menu_book_outlined),
-                label: const Text('Get help & learn'),
-              ),
-            ],
+            // Founder ruling, 2026-12-07: Learn is NOT reachable
+            // from the Safety Center — the 'Get help & learn' entry
+            // that used to sit here is removed. The crisis resources
+            // above stay: they are rendered natively in this card
+            // from LearnContent.crisisResources, so removing the
+            // Learn route deepens no crisis access. Learn is
+            // reached from the labeled entry in every tab header.
           ],
         ),
       ),
