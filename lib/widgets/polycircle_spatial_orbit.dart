@@ -602,10 +602,15 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   }
 
   void _syncIdleDrift() {
+    // A world holding a single person rotates too: the drift
+    // advances only the camera angle, so one person circling the
+    // center is the same quiet motion as twelve — and the world
+    // that appears first is usually that one-person world. Only an
+    // empty world has nothing to turn.
     final canDrift = widget.cinematic &&
         widget.continuousDrift &&
         widget.allowCinematicEntry &&
-        widget.items.length > 1 &&
+        widget.items.isNotEmpty &&
         _foreground &&
         _routeTicking &&
         !_reduceMotion &&

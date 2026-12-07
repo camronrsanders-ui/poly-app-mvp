@@ -187,7 +187,8 @@ void main() {
           reduceMotion: reduced,
           loadConnections: () async => [connection('Avery', 'Avery')],
         );
-        // With only one person the orbit itself does not rotate.
+        // The sky drifts on its own. Avery's one-person orbit
+        // rotates too (founder defect, Dec 7) — asserted below.
         final orbit =
             tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
           find.byWidgetPredicate(isSpatialOrbit),
@@ -207,7 +208,18 @@ void main() {
             (widget.image as AssetImage).assetName ==
                 OrbitNightSky.artworkAsset));
         await tester.pump(const Duration(seconds: 5));
-        expect(controller.normalizedPositions, people);
+        if (reduced) {
+          expect(controller.normalizedPositions, people);
+        } else {
+          // A one-person world rotates like every other world:
+          // only the camera moves — Avery stays the focused person
+          // while the ring turns around them.
+          expect(
+            (controller.normalizedPositions['Avery']! - people['Avery']!)
+                .distance,
+            greaterThan(.005),
+          );
+        }
         expect(find.text('Avery, 30'), findsOneWidget);
         if (reduced) {
           expect(offset(), first);
@@ -310,6 +322,87 @@ void main() {
       },
     );
   }
+
+  // Founder defect (Dec 7): the initially displayed Circle — his own,
+  // holding a single person — did not rotate at all; rotation only
+  // appeared after switching to a different Circle. Every world must
+  // rotate equivalently, on first mount and after a switch, however
+  // many people it holds. Reduced motion still means stillness.
+  for (final reduced in [false, true]) {
+    testWidgets(
+      reduced
+          ? 'Reduce Motion keeps a one-person personal world still'
+          : 'a one-person personal world rotates on first mount',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          enableIdleOrbit: true,
+          reduceMotion: reduced,
+          loadConnections: () async => [connection('Jordan', 'Jordan')],
+        );
+        final orbit =
+            tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+          find.byWidgetPredicate(isSpatialOrbit),
+        );
+        final controller = orbit.controller!;
+        final first = controller.normalizedPositions;
+        // No world switch anywhere in this test: the rotation must
+        // already be running on the world that appears first.
+        await tester.pump(const Duration(seconds: 3));
+        final afterDrift = controller.normalizedPositions;
+        if (reduced) {
+          expect(afterDrift, first);
+          return;
+        }
+        expect(
+          (afterDrift['Jordan']! - first['Jordan']!).distance,
+          greaterThan(.005),
+        );
+        // The drift is a camera move only: Jordan stays focused.
+        expect(find.text('Jordan, 30'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('a shared Circle with a single member rotates too',
+      (tester) async {
+    await pumpCircle(
+      tester,
+      enableIdleOrbit: true,
+      loadConnections: () async => [connection('Jordan', 'Jordan')],
+      loadSnapshot: () async => snapshot(
+        circles: [
+          sharedCircle(
+            name: 'Chosen Family',
+            members: [
+              {'uid': 'sam', 'displayName': 'Sam'},
+            ],
+          ),
+        ],
+      ),
+    );
+    // Switch worlds by hand: once the drift is running the scene
+    // never settles, so pumpAndSettle cannot be used here. The
+    // 620 ms world travel advances frame by frame, so step the
+    // clock in increments until the new world is presented.
+    await tester.tap(find.text('Chosen Family'));
+    for (var step = 0; step < 4; step++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    await tester.pump();
+    final orbit = tester.widget<PolycircleSpatialOrbit<Map<String, dynamic>>>(
+      find.byWidgetPredicate(isSpatialOrbit),
+    );
+    final controller = orbit.controller!;
+    final first = controller.normalizedPositions;
+    expect(first.keys, contains('sam'));
+    await tester.pump(const Duration(seconds: 3));
+    final afterDrift = controller.normalizedPositions;
+    expect(
+      (afterDrift['sam']! - first['sam']!).distance,
+      greaterThan(.005),
+    );
+  });
 
   testWidgets(
       'loaded YOU portrait survives the entire flick without remounting',
