@@ -76,7 +76,15 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
         ? await widget.loader!(widget.circleId)
         : await _serviceOrCreate
             .listCircleConversationMessages(widget.circleId);
-    _thread = thread;
+    // Publish the thread so the AppBar members action enables; the
+    // FutureBuilder alone would never rebuild the AppBar.
+    if (mounted) {
+      setState(() {
+        _thread = thread;
+      });
+    } else {
+      _thread = thread;
+    }
     return thread;
   }
 
