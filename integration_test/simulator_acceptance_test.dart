@@ -401,15 +401,24 @@ void main() {
         maxPumps: 160,
       );
       await tester.tap(focusView);
+      // Anchor on the profile's Message action, not the
+      // 'Step into their world' heading: C4-1's new action row pushes
+      // that heading below the profile ListView's build extent on the
+      // shorter Android emulator viewport, so the heading is never
+      // built there even though the profile is open (CI attempt log:
+      // the View tap landed with no hit-test warning, then the
+      // heading wait timed out on Android while iOS passed). The
+      // Message button sits at the top of the profile and is built
+      // on both platforms.
       await waitForFinder(
         tester,
-        find.text('Step into their world'),
+        find.text('Message'),
         description: 'connected member public profile',
         maxPumps: 160,
       );
       await waitForForegroundRouteSettled(
         tester,
-        find.text('Step into their world'),
+        find.text('Message'),
         description: 'Member profile detail',
       );
       // Ruling 1 (C4-1): the old Connections card menu's actions —
@@ -445,7 +454,7 @@ void main() {
       await tester.pageBack();
       await waitForFinder(
         tester,
-        find.text('Step into their world'),
+        find.text('Message'),
         description: 'member profile after dismissing safety menu',
       );
       await takeAcceptanceScreenshot(
