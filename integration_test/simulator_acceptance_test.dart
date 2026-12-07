@@ -324,50 +324,72 @@ void main() {
         '03a-discover-pass-counter',
       );
 
-      await openNavTab(tester, 'Connect');
+      // C4-1: the Connections tab is gone; its list lives on as the
+      // Everyone roster on the My Circle tab (position 2 of four).
+      // Drive the seeded connection through that merged surface.
+      await openNavTab(tester, 'My Circle');
       await waitForFinder(
         tester,
-        find.textContaining('Jordan'),
-        description: 'seeded connection',
+        find.byKey(const ValueKey('mine')),
+        description: 'rendered My Circle orbit rather than loading state',
         maxPumps: 160,
       );
       // A Discover Pass confirmation must not obstruct another tab.
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Passed'), findsNothing);
-      await takeAcceptanceScreenshot(binding, tester, '04-connections');
 
-      // UI-14: inspect a real seeded member's public profile through its
-      // existing Connection options. Only open the safety menu; never report,
-      // block, or send interest as part of screenshot acceptance.
-      final connectionOptions = find.byTooltip('Connection options');
-      // A Finder.first throws before scrollUntilVisible can bring a lazy
-      // child into existence. Keep the unfiltered Finder through the scroll.
-      await tester.scrollUntilVisible(
-        connectionOptions,
-        180,
-        scrollable: find.byType(Scrollable).first,
-        maxScrolls: 20,
+      // Open the Everyone roster and prove the seeded connection is in
+      // the All connections view — the direct successor of the old
+      // Connections list (confirmed connections only, across worlds).
+      final everyoneEntry = find.textContaining('Everyone ·');
+      await waitForFinder(
+        tester,
+        everyoneEntry,
+        description: 'Everyone roster entry on My Circle',
+        maxPumps: 160,
       );
-      expect(connectionOptions, findsOneWidget);
-      // Connection tiles may animate indefinitely while loading photos;
-      // jump to the centered option, then pump a bounded number of frames.
-      await Scrollable.ensureVisible(
-        tester.element(connectionOptions),
-        alignment: 0.5,
-        duration: Duration.zero,
+      await tester.tap(everyoneEntry);
+      await waitForFinder(
+        tester,
+        find.text('Everyone in My Circle'),
+        description: 'Everyone roster sheet',
+        maxPumps: 160,
       );
-      await pumpBounded(tester);
-      // Verify the popup really opened; a clipped tap must not count.
-      await tester.tap(connectionOptions);
+      await tester.tap(find.textContaining('All connections ·'));
       await pumpBounded(tester);
       await waitForFinder(
         tester,
-        find.text('View profile'),
-        description: 'open Connections options menu',
+        find.widgetWithText(ListTile, 'Jordan'),
+        description: 'seeded connection in All connections roster',
+        maxPumps: 160,
       );
-      expect(find.text('Open chat'), findsOneWidget);
-      expect(find.text('End connection'), findsOneWidget);
-      await tester.tap(find.text('View profile'));
+      await takeAcceptanceScreenshot(binding, tester, '04-connections');
+
+      // UI-14 (C4-1 home): inspect a real seeded member's public profile
+      // through the roster. In the This Circle view a row tap closes
+      // the sheet and focuses the person in the orbit; the focus
+      // panel's View action opens their profile. Only open the safety
+      // menu; never report, block, or send interest as part of
+      // screenshot acceptance.
+      await tester.tap(find.textContaining('This Circle ·'));
+      await pumpBounded(tester);
+      final rosterJordan = find.widgetWithText(ListTile, 'Jordan');
+      await waitForFinder(
+        tester,
+        rosterJordan,
+        description: 'seeded connection in This Circle roster',
+        maxPumps: 160,
+      );
+      await tester.tap(rosterJordan);
+      await pumpBounded(tester);
+      final focusView = find.widgetWithText(FilledButton, 'View');
+      await waitForFinder(
+        tester,
+        focusView.hitTestable(),
+        description: 'focus panel View action for focused member',
+        maxPumps: 160,
+      );
+      await tester.tap(focusView);
       await waitForFinder(
         tester,
         find.text('Step into their world'),
@@ -379,6 +401,15 @@ void main() {
         find.text('Step into their world'),
         description: 'Member profile detail',
       );
+      // Ruling 1 (C4-1): the old Connections card menu's actions —
+      // "Open chat" and "End connection" — now live on the profile of
+      // a confirmed connection, as Message and End connection. Prove
+      // both render here. Do not message or end the connection from
+      // this checkpoint: chat is exercised from Messages below, and
+      // ending the connection would break the later seeded
+      // conversation steps.
+      expect(find.text('Message'), findsOneWidget);
+      expect(find.text('End connection'), findsOneWidget);
       // Both media and consent-filtered Circle details are asynchronous.
       // A spinner is not acceptable proof of the completed member page.
       var memberProfileLoaded = false;
@@ -414,12 +445,13 @@ void main() {
       await tester.pageBack();
       await waitForFinder(
         tester,
-        find.textContaining('Jordan'),
-        description: 'Connections restored after member profile',
+        find.byKey(const ValueKey('mine')),
+        description: 'My Circle restored after member profile',
         maxPumps: 160,
       );
+      expect(find.textContaining('Jordan'), findsWidgets);
 
-      await openNavTab(tester, 'Circle');
+      await openNavTab(tester, 'My Circle');
       await waitForFinder(
         tester,
         find.text('Your relationship universe'),
@@ -691,7 +723,7 @@ void main() {
       );
 
       // Learn (2026-11-11 placement revision): Learn is not a
-      // bottom-navigation tab — the bar stays at five destinations.
+      // bottom-navigation tab — the bar stays at four destinations.
       // It opens as a full-screen route from the book action at the
       // top of the Profile screen.
       expect(navLabel('Learn'), findsNothing);
@@ -1206,7 +1238,7 @@ void main() {
 
       // The independent moderator fixture has no matches. Exercise the
       // actual empty-Circle button through the shell, not a stub callback.
-      await openNavTab(tester, 'Circle');
+      await openNavTab(tester, 'My Circle');
       final findPeople = find.text('Find people').hitTestable();
       await waitForFinder(
         tester,
