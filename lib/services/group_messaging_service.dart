@@ -149,8 +149,7 @@ class GroupMessagingService {
     int? limit,
   }) async {
     _requireUid();
-    final callable =
-        _functions.httpsCallable('listCircleConversationMessages');
+    final callable = _functions.httpsCallable('listCircleConversationMessages');
     final result = await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       if (beforeMs != null) 'beforeMs': beforeMs,
@@ -190,8 +189,7 @@ class GroupMessagingService {
     if (trimmed.length > 2000) throw ArgumentError('Message is too long.');
     UgcTextPolicy.ensureAllowed(trimmed);
 
-    final callable =
-        _functions.httpsCallable('sendCircleConversationMessage');
+    final callable = _functions.httpsCallable('sendCircleConversationMessage');
     await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       'text': trimmed,

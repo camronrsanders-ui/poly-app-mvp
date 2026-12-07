@@ -9,8 +9,8 @@ import 'circle_conversation_screen.dart';
 
 typedef ConversationListLoader = Future<List<Map<String, dynamic>>> Function();
 
-typedef GroupConversationListLoader
-    = Future<List<GroupConversationSummary>> Function();
+typedef GroupConversationListLoader = Future<List<GroupConversationSummary>>
+    Function();
 
 typedef OpenConversationAction = Future<void> Function({
   required String conversationId,
@@ -237,14 +237,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
               if (profile['kind']?.toString() == 'circle') {
                 final circleId = profile['circleId']?.toString() ?? '';
                 if (circleId.isEmpty) return const SizedBox.shrink();
-                final circleName =
-                    profile['title']?.toString().trim() ?? '';
+                final circleName = profile['title']?.toString().trim() ?? '';
                 final name = circleName.isEmpty ? 'Circle' : circleName;
                 final preview = profile['lastMessagePreview']
-                        ?.toString()
-                        .trim()
-                        .isNotEmpty ==
-                    true
+                            ?.toString()
+                            .trim()
+                            .isNotEmpty ==
+                        true
                     ? profile['lastMessagePreview'].toString().trim()
                     : 'No messages yet';
                 return _ConversationRow(
@@ -404,8 +403,7 @@ class _ConversationRow extends StatelessWidget {
                                 name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style:
-                                    theme.textTheme.titleMedium?.copyWith(
+                                style: theme.textTheme.titleMedium?.copyWith(
                                   color: semantic.textPrimary,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -429,8 +427,7 @@ class _ConversationRow extends StatelessWidget {
                                 ),
                                 child: Text(
                                   kindLabel!,
-                                  style:
-                                      theme.textTheme.labelSmall?.copyWith(
+                                  style: theme.textTheme.labelSmall?.copyWith(
                                     color: semantic.textSecondary,
                                     fontWeight: FontWeight.w700,
                                   ),

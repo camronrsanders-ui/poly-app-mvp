@@ -54,9 +54,7 @@ class GroupMessageBubble extends StatelessWidget {
             vertical: AppSpacing.sm,
           ),
           decoration: BoxDecoration(
-            color: isMine
-                ? theme.colorScheme.primary
-                : semantic.surfaceMuted,
+            color: isMine ? theme.colorScheme.primary : semantic.surfaceMuted,
             borderRadius: BorderRadius.circular(AppRadius.lg),
           ),
           child: Column(

@@ -288,8 +288,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
         actions: [
           IconButton(
             tooltip: 'Circle members',
-            onPressed:
-                _thread == null ? null : () => _showMembers(_thread!),
+            onPressed: _thread == null ? null : () => _showMembers(_thread!),
             icon: const Icon(Icons.people_alt_rounded),
           ),
         ],
@@ -348,8 +347,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
                 child: thread.messages.isEmpty
                     ? Center(
                         child: Padding(
-                          padding:
-                              const EdgeInsets.all(AppSpacing.xl),
+                          padding: const EdgeInsets.all(AppSpacing.xl),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
