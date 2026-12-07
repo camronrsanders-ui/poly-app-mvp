@@ -643,6 +643,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (_) {
       // A failed projection degrades to the floor: no presence shown and
       // the latest sent message stays at "Sent". Never block the chat.
+      // The reset is load-bearing, not cosmetic: an earlier successful
+      // projection in this session may have shown presence or an
+      // elevated status, and a later failure — for example the peer
+      // blocking this member, which the server answers with
+      // permission-denied — must not leave that stale state rendered.
+      // §4.4 requires blocked people to be absent from caches too.
+      if (mounted) {
+        setState(() => _peerState = const ConversationPeerState());
+      }
     }
   }
 

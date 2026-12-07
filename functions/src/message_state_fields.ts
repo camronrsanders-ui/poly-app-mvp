@@ -229,18 +229,43 @@ export interface LatestSentProjectionInput {
   recipientReadReceiptsEnabled: boolean;
 }
 
+// Whether a receipt marker covers the latest sent message. A marker
+// covers the message it names, by id. A marker timestamped strictly
+// after the latest message also covers it: the recipient confirmed a
+// newer message, so this one reached them first. A marker with the
+// SAME timestamp as the latest message but a DIFFERENT id does not
+// cover it: two messages can share a millisecond, and claiming
+// delivery/read for a message the marker may not name would over-claim
+// against the §4.2 honesty rule.
+function receiptMarkerCovers(
+  markerMessageId: string | null,
+  markerMessageCreatedAtMs: number | null,
+  latestMessageId: string,
+  latestMessageCreatedAtMs: number,
+): boolean {
+  if (markerMessageId !== null && markerMessageId === latestMessageId) {
+    return true;
+  }
+  return markerMessageCreatedAtMs !== null
+    && markerMessageCreatedAtMs > latestMessageCreatedAtMs;
+}
+
 // The §4.2 honesty rule, as a function: the state is 'delivered' ONLY when
 // the recipient's side actually confirmed receipt of this message (a
-// delivery marker at or past it), and 'read' only on a read confirmation
-// AND the §4.3 both-on matrix. With no confirmation the state is 'sent' —
-// Sent is the ceiling wherever verification does not exist, and nothing
-// here ever upgrades on a timer or a guess.
+// delivery marker covering it, per receiptMarkerCovers), and 'read' only
+// on a read confirmation AND the §4.3 both-on matrix. With no confirmation
+// the state is 'sent' — Sent is the ceiling wherever verification does
+// not exist, and nothing here ever upgrades on a timer or a guess.
 export function projectLatestSentState(
   input: LatestSentProjectionInput,
 ): LatestSentState {
-  const {receipt, latestMessageCreatedAtMs} = input;
-  const readCovers = receipt.readMessageCreatedAtMs !== null
-    && receipt.readMessageCreatedAtMs >= latestMessageCreatedAtMs;
+  const {receipt, latestMessageId, latestMessageCreatedAtMs} = input;
+  const readCovers = receiptMarkerCovers(
+    receipt.readMessageId,
+    receipt.readMessageCreatedAtMs,
+    latestMessageId,
+    latestMessageCreatedAtMs,
+  );
   if (
     readCovers
     && input.senderReadReceiptsEnabled
@@ -248,8 +273,12 @@ export function projectLatestSentState(
   ) {
     return 'read';
   }
-  const deliveredCovers = receipt.deliveredMessageCreatedAtMs !== null
-    && receipt.deliveredMessageCreatedAtMs >= latestMessageCreatedAtMs;
+  const deliveredCovers = receiptMarkerCovers(
+    receipt.deliveredMessageId,
+    receipt.deliveredMessageCreatedAtMs,
+    latestMessageId,
+    latestMessageCreatedAtMs,
+  );
   // A read confirmation is itself proof of delivery: if the recipient read
   // the message, it reached them, even when the receipt matrix hides the
   // read state itself.

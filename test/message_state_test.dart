@@ -166,6 +166,86 @@ void main() {
     });
   });
 
+  group('§4.4 a failed peer-state refresh clears the cached projection', () {
+    testWidgets(
+        'presence from a successful refresh is gone after a failing one',
+        (tester) async {
+      var loaderCalls = 0;
+      Future<ConversationPeerState> loader(String conversationId) async {
+        loaderCalls += 1;
+        if (loaderCalls == 1) {
+          return const ConversationPeerState(
+            peerActiveNow: true,
+            latestSentMessageId: 'own-message-1',
+            latestSentState: 'read',
+          );
+        }
+        // The server's post-block answer: permission-denied across the
+        // block (§4.4). Any throw must fail the cache closed.
+        throw StateError('permission-denied');
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatScreen.test(
+            conversationId: 'chat-alex',
+            otherUid: 'alex',
+            otherDisplayName: 'Alex',
+            currentUid: 'member-1',
+            sendAction: ({required conversationId, required text}) async {},
+            endConnectionAction: (otherUid) async {},
+            blockAction: (otherUid) async {},
+            reportAction: ({
+              required reportedUid,
+              required reason,
+              required details,
+              required contentType,
+              contentId,
+              conversationId,
+            }) async {},
+            peerStateLoader: loader,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The successful refresh renders presence, and its projection
+      // carries the elevated 'read' state for the latest sent message.
+      expect(loaderCalls, 1);
+      expect(find.text('Active now'), findsOneWidget);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsOneWidget,
+      );
+
+      // Sending triggers the next refresh (forced), which now fails.
+      await tester.enterText(
+        find.byKey(const Key('conversation-message-composer')),
+        'Hello again',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send message'));
+      await tester.pumpAndSettle();
+
+      expect(loaderCalls, greaterThanOrEqualTo(2));
+      // The stale cache is gone: no presence signal of any kind, and no
+      // elevated status word anywhere. Presence and the status line
+      // read from the single _peerState, so its reset to the empty
+      // floor is what removes both — the latest sent message can only
+      // read "Sent" again.
+      expect(find.text('Active now'), findsNothing);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsNothing,
+      );
+      expect(find.text('Read'), findsNothing);
+      expect(find.text('Delivered'), findsNothing);
+      // The failed projection never blocked the chat itself.
+      expect(find.text('Start your conversation'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('§4 settings on the Profile screen', () {
     Future<void> pumpProfile(
       WidgetTester tester, {

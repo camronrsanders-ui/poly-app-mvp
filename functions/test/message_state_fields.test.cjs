@@ -232,6 +232,32 @@ test('delivered requires a recipient-side confirmation at or past the message', 
   assert.equal(sentState({receipt: OLD_RECEIPT}), 'sent');
 });
 
+test('honesty tie: a same-millisecond marker for a DIFFERENT message does not cover the latest', () => {
+  // Two messages stamped in the same millisecond: a marker naming the
+  // other one is not evidence about this one, in either direction.
+  const tieReceipt = {
+    deliveredMessageId: 'm-other',
+    deliveredMessageCreatedAtMs: 200,
+    readMessageId: 'm-other',
+    readMessageCreatedAtMs: 200,
+  };
+  assert.equal(sentState({receipt: tieReceipt}), 'sent');
+});
+
+test('honesty tie: a same-millisecond marker naming the latest message covers it', () => {
+  // DELIVERED_RECEIPT and READ_RECEIPT both name m2 at 200 — exactly
+  // LATEST (m2 at 200) — so the id match claims despite the tie.
+  assert.equal(sentState({receipt: DELIVERED_RECEIPT}), 'delivered');
+  assert.equal(sentState({receipt: READ_RECEIPT}), 'read');
+});
+
+test('a marker timestamped strictly after the latest covers it, even with a different id', () => {
+  // The recipient confirmed a newer message (m3 at 300), so the latest
+  // (m2 at 200) necessarily reached them first.
+  const newerReceipt = applyReceiptAck(NO_RECEIPT, 'delivered', 'm3', 300);
+  assert.equal(sentState({receipt: newerReceipt}), 'delivered');
+});
+
 test('read matrix: both on → Read; either off → never Read (no one-way mirrors)', () => {
   assert.equal(sentState({receipt: READ_RECEIPT}), 'read');
   assert.equal(
