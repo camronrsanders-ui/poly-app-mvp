@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../services/connection_service.dart';
+import '../../services/messaging_service.dart';
+import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
 import '../../theme/app_theme.dart';
 import 'chat_screen.dart';
@@ -13,17 +15,54 @@ typedef OpenConversationAction = Future<void> Function({
   required String otherDisplayName,
 });
 
+typedef EnsureConversationAction = Future<String> Function(String otherUid);
+
+typedef PickerPhotoLoader = Future<List<VisibleProfilePhoto>> Function(
+    String ownerUid);
+
+/// The connections a member may start (or resume) a 1:1 chat with,
+/// from the same source of truth the conversation list and the
+/// profile Message action use: the trusted connections list itself
+/// (the `listMyConnections` view, which returns active matches only
+/// and already excludes blocks in either direction), minus anyone
+/// the member has blocked. Co-members who are not connections are
+/// never in this list, so they can never appear in the picker. The
+/// `active` check is defensive only — an ended connection's match
+/// is inactive, so the backend never returns one; it mirrors the
+/// backend's own active-only guard if a stale payload ever carries
+/// the flag.
+List<Map<String, dynamic>> messageableConnections(
+  List<Map<String, dynamic>> connections,
+  Set<String> blockedUids,
+) {
+  final seen = <String>{};
+  final eligible = <Map<String, dynamic>>[];
+  for (final profile in connections) {
+    final uid = profile['uid']?.toString().trim() ?? '';
+    if (uid.isEmpty || blockedUids.contains(uid) || !seen.add(uid)) {
+      continue;
+    }
+    if (profile['active'] == false) continue;
+    eligible.add(profile);
+  }
+  return eligible;
+}
+
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({
     super.key,
     this.loadConnections,
     this.loadBlockedUsers,
     this.openConversation,
+    this.ensureConversation,
+    this.loadVisiblePhotos,
   });
 
   final ConversationListLoader? loadConnections;
   final ConversationListLoader? loadBlockedUsers;
   final OpenConversationAction? openConversation;
+  final EnsureConversationAction? ensureConversation;
+  final PickerPhotoLoader? loadVisiblePhotos;
 
   @override
   State<MessagesScreen> createState() => _MessagesScreenState();
@@ -32,7 +71,9 @@ class MessagesScreen extends StatefulWidget {
 class _MessagesScreenState extends State<MessagesScreen> {
   late final ConnectionService _connections;
   late final SafetyService _safety;
+  ProfileMediaService? _media;
   late Future<List<Map<String, dynamic>>> _future;
+  bool _startingConversation = false;
 
   @override
   void initState() {
@@ -46,13 +87,29 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _future = _loadConversations();
   }
 
+  Future<List<Map<String, dynamic>>> _loadConnectionMaps() =>
+      widget.loadConnections != null
+          ? widget.loadConnections!()
+          : _connections.loadConnections();
+
+  Future<List<Map<String, dynamic>>> _loadBlockedMaps() =>
+      widget.loadBlockedUsers != null
+          ? widget.loadBlockedUsers!()
+          : _safety.listBlockedUsers();
+
+  Future<List<VisibleProfilePhoto>> _loadPickerPhotos(String ownerUid) {
+    final injected = widget.loadVisiblePhotos;
+    if (injected != null) {
+      return Future.sync(() => injected(ownerUid));
+    }
+    return Future.sync(
+      () => (_media ??= ProfileMediaService()).listVisiblePhotos(ownerUid),
+    );
+  }
+
   Future<List<Map<String, dynamic>>> _loadConversations() async {
-    final connectionFuture = widget.loadConnections != null
-        ? widget.loadConnections!()
-        : _connections.loadConnections();
-    final blockedFuture = widget.loadBlockedUsers != null
-        ? widget.loadBlockedUsers!()
-        : _safety.listBlockedUsers();
+    final connectionFuture = _loadConnectionMaps();
+    final blockedFuture = _loadBlockedMaps();
 
     final results = await Future.wait<List<Map<String, dynamic>>>([
       connectionFuture,
@@ -90,6 +147,95 @@ class _MessagesScreenState extends State<MessagesScreen> {
       _future = next;
     });
     await next;
+  }
+
+  /// Opens a conversation and reloads the list when it returns, so
+  /// a conversation started from the picker joins the list (and a
+  /// blocked or ended one leaves it) without a tab switch.
+  Future<void> _openConversation({
+    required String conversationId,
+    required String otherUid,
+    required String otherDisplayName,
+  }) async {
+    final injectedOpen = widget.openConversation;
+    if (injectedOpen != null) {
+      await injectedOpen(
+        conversationId: conversationId,
+        otherUid: otherUid,
+        otherDisplayName: otherDisplayName,
+      );
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(
+            conversationId: conversationId,
+            otherUid: otherUid,
+            otherDisplayName: otherDisplayName,
+          ),
+        ),
+      );
+    }
+
+    if (!mounted) return;
+    await _refresh();
+  }
+
+  /// Starts (or resumes) the 1:1 conversation with a person picked
+  /// in the new-message picker. A trusted existing conversation ID
+  /// is reused first — exactly one conversation per pair — and the
+  /// existing `createConversation` path (through
+  /// [MessagingService.ensureConversation]) runs only when the
+  /// connection has no conversation yet: the same order the profile
+  /// Message action uses.
+  Future<void> _startConversation(Map<String, dynamic> person) async {
+    if (_startingConversation) return;
+    final otherUid = person['uid']?.toString().trim() ?? '';
+    if (otherUid.isEmpty) return;
+    final rawName = person['displayName']?.toString().trim() ?? '';
+    final name = rawName.isEmpty ? 'Polycircle connection' : rawName;
+
+    setState(() => _startingConversation = true);
+    try {
+      var conversationId = person['conversationId']?.toString().trim() ?? '';
+      if (conversationId.isEmpty) {
+        final injectedEnsure = widget.ensureConversation;
+        conversationId = injectedEnsure != null
+            ? await injectedEnsure(otherUid)
+            : await MessagingService().ensureConversation(otherUid);
+      }
+      if (!mounted) return;
+      await _openConversation(
+        conversationId: conversationId,
+        otherUid: otherUid,
+        otherDisplayName: name,
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this conversation right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _startingConversation = false);
+    }
+  }
+
+  Future<void> _openNewMessagePicker() async {
+    final person = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _NewMessagePicker(
+        loadConnections: _loadConnectionMaps,
+        loadBlockedUsers: _loadBlockedMaps,
+        loadVisiblePhotos: _loadPickerPhotos,
+      ),
+    );
+    if (person == null || !mounted) return;
+    await _startConversation(person);
   }
 
   String _previewFor(Map<String, dynamic> profile) {
@@ -171,77 +317,90 @@ class _MessagesScreenState extends State<MessagesScreen> {
             child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-              children: const [
-                SizedBox(height: 132),
-                _ConversationStateView(
+              children: [
+                const SizedBox(height: 132),
+                const _ConversationStateView(
                   icon: Icons.forum_outlined,
                   title: 'No conversations yet',
                   message:
                       'When you connect with someone, start a chat from My Circle.',
                   inline: true,
                 ),
+                const SizedBox(height: AppSpacing.lg),
+                Center(
+                  child: _NewMessageAction(
+                    onPressed:
+                        _startingConversation ? null : _openNewMessagePicker,
+                  ),
+                ),
               ],
             ),
           );
         }
 
-        return RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView.separated(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.sm,
-              AppSpacing.sm,
-              AppSpacing.sm,
-              AppSpacing.xl,
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.sm,
+                AppSpacing.sm,
+                AppSpacing.sm,
+                0,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                child: _NewMessageAction(
+                  onPressed:
+                      _startingConversation ? null : _openNewMessagePicker,
+                ),
+              ),
             ),
-            itemCount: conversations.length,
-            separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.xs),
-            itemBuilder: (context, index) {
-              final profile = conversations[index];
-              final otherUid = profile['uid']?.toString() ?? '';
-              final conversationId =
-                  profile['conversationId']?.toString() ?? '';
-              if (otherUid.isEmpty || conversationId.isEmpty) {
-                return const SizedBox.shrink();
-              }
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _refresh,
+                child: ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.sm,
+                    AppSpacing.sm,
+                    AppSpacing.sm,
+                    AppSpacing.xl,
+                  ),
+                  itemCount: conversations.length,
+                  separatorBuilder: (_, __) =>
+                      const SizedBox(height: AppSpacing.xs),
+                  itemBuilder: (context, index) {
+                    final profile = conversations[index];
+                    final otherUid = profile['uid']?.toString() ?? '';
+                    final conversationId =
+                        profile['conversationId']?.toString() ?? '';
+                    if (otherUid.isEmpty || conversationId.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
 
-              final rawName = profile['displayName']?.toString().trim() ?? '';
-              final name = rawName.isEmpty ? 'Polycircle connection' : rawName;
-              final preview = _previewFor(profile);
-              final timestamp =
-                  _formatConversationTime(profile['lastMessageAtMs']);
+                    final rawName =
+                        profile['displayName']?.toString().trim() ?? '';
+                    final name =
+                        rawName.isEmpty ? 'Polycircle connection' : rawName;
+                    final preview = _previewFor(profile);
+                    final timestamp =
+                        _formatConversationTime(profile['lastMessageAtMs']);
 
-              return _ConversationRow(
-                name: name,
-                preview: preview,
-                timestamp: timestamp,
-                onTap: () async {
-                  final injectedOpen = widget.openConversation;
-                  if (injectedOpen != null) {
-                    await injectedOpen(
-                      conversationId: conversationId,
-                      otherUid: otherUid,
-                      otherDisplayName: name,
-                    );
-                  } else {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ChatScreen(
-                          conversationId: conversationId,
-                          otherUid: otherUid,
-                          otherDisplayName: name,
-                        ),
+                    return _ConversationRow(
+                      name: name,
+                      preview: preview,
+                      timestamp: timestamp,
+                      onTap: () => _openConversation(
+                        conversationId: conversationId,
+                        otherUid: otherUid,
+                        otherDisplayName: name,
                       ),
                     );
-                  }
-
-                  if (!mounted) return;
-                  await _refresh();
-                },
-              );
-            },
-          ),
+                  },
+                ),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -499,6 +658,312 @@ class _ConversationStateView extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpacing.xxl),
         child: content,
+      ),
+    );
+  }
+}
+
+/// The labelled compose entry for the Messages tab. The label is
+/// text, never icon-only, so a first-time member finds it without
+/// opening a profile first.
+class _NewMessageAction extends StatelessWidget {
+  const _NewMessageAction({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.icon(
+      onPressed: onPressed,
+      icon: const Icon(Icons.edit_rounded),
+      label: const Text('New message'),
+    );
+  }
+}
+
+class _PickerData {
+  const _PickerData({
+    required this.connectionCount,
+    required this.people,
+  });
+
+  /// Everyone the trusted connections list returned, before the
+  /// picker filters anyone out. This is what tells the two empty
+  /// states apart: no connections at all, versus connections that
+  /// are all blocked or ended.
+  final int connectionCount;
+  final List<Map<String, dynamic>> people;
+}
+
+/// The 1:1 new-message picker: the member's confirmed connections
+/// only, from the same loaders the conversation list uses. There
+/// is deliberately no other people source here — Circle co-members
+/// who are not connections cannot be picked.
+class _NewMessagePicker extends StatefulWidget {
+  const _NewMessagePicker({
+    required this.loadConnections,
+    required this.loadBlockedUsers,
+    required this.loadVisiblePhotos,
+  });
+
+  final ConversationListLoader loadConnections;
+  final ConversationListLoader loadBlockedUsers;
+  final PickerPhotoLoader loadVisiblePhotos;
+
+  @override
+  State<_NewMessagePicker> createState() => _NewMessagePickerState();
+}
+
+class _NewMessagePickerState extends State<_NewMessagePicker> {
+  late Future<_PickerData> _future;
+  final Map<String, Future<List<VisibleProfilePhoto>>> _photoFutures = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<_PickerData> _load() async {
+    final results = await Future.wait<List<Map<String, dynamic>>>([
+      widget.loadConnections(),
+      widget.loadBlockedUsers(),
+    ]);
+    final connections = results[0];
+    final blockedUids = results[1]
+        .map((item) => item['blockedUid']?.toString().trim() ?? '')
+        .where((uid) => uid.isNotEmpty)
+        .toSet();
+    return _PickerData(
+      connectionCount: connections.length,
+      people: messageableConnections(connections, blockedUids),
+    );
+  }
+
+  Future<void> _retry() async {
+    final next = _load();
+    setState(() {
+      _future = next;
+    });
+    await next;
+  }
+
+  Future<List<VisibleProfilePhoto>> _photosFor(String uid) {
+    if (uid.isEmpty) {
+      return Future.value(const <VisibleProfilePhoto>[]);
+    }
+    return _photoFutures.putIfAbsent(
+      uid,
+      () => Future.sync(() => widget.loadVisiblePhotos(uid)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = PolycircleColors.of(context);
+    final colors = theme.colorScheme;
+
+    return Material(
+      color: semantic.surface,
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.xl),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.72,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: AppSpacing.sm),
+              Align(
+                alignment: Alignment.center,
+                child: Container(
+                  width: 42,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: colors.outlineVariant,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  0,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'New message',
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: semantic.textPrimary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  0,
+                  AppSpacing.xl,
+                  AppSpacing.sm,
+                ),
+                child: Text(
+                  'Choose a connection to chat with.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: semantic.textSecondary,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: FutureBuilder<_PickerData>(
+                  future: _future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          semanticsLabel: 'Loading connections',
+                        ),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return _ConversationStateView(
+                        icon: Icons.cloud_off_outlined,
+                        title: 'Could not load your connections',
+                        message:
+                            'Your connections are still safe. Check your connection and try again.',
+                        action: FilledButton.tonalIcon(
+                          onPressed: _retry,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Try again'),
+                        ),
+                      );
+                    }
+
+                    final data = snapshot.data ??
+                        const _PickerData(connectionCount: 0, people: []);
+                    if (data.people.isEmpty) {
+                      if (data.connectionCount == 0) {
+                        return const _ConversationStateView(
+                          icon: Icons.people_outline_rounded,
+                          title: 'No connections yet',
+                          message:
+                              'Connect with someone first — find people in Discover or My Circle, then start a chat here.',
+                        );
+                      }
+                      return const _ConversationStateView(
+                        icon: Icons.people_outline_rounded,
+                        title: 'No one available to message',
+                        message:
+                            'Blocked or ended connections do not appear here.',
+                      );
+                    }
+
+                    return ListView.builder(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+                      itemCount: data.people.length,
+                      itemBuilder: (context, index) {
+                        final person = data.people[index];
+                        final uid = person['uid']?.toString() ?? '';
+                        final rawName =
+                            person['displayName']?.toString().trim() ?? '';
+                        final name =
+                            rawName.isEmpty ? 'Polycircle connection' : rawName;
+                        return ListTile(
+                          leading: _PickerAvatar(
+                            name: name,
+                            photoFuture: _photosFor(uid),
+                          ),
+                          title: Text(name),
+                          subtitle: const Text('Connected to you'),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: semantic.textMuted,
+                            semanticLabel: 'Message $name',
+                          ),
+                          onTap: () => Navigator.of(context).pop(person),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A picker's face for one connection, following the same
+/// photo-state pattern as My Circle: the visible photo when there
+/// is one, and the member's initial otherwise — including when the
+/// photo itself fails to load.
+class _PickerAvatar extends StatelessWidget {
+  const _PickerAvatar({
+    required this.name,
+    required this.photoFuture,
+  });
+
+  final String name;
+  final Future<List<VisibleProfilePhoto>> photoFuture;
+
+  Widget _fallback(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: colors.secondaryContainer,
+      child: Center(
+        child: Text(
+          name.characters.first.toUpperCase(),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                color: colors.onSecondaryContainer,
+                fontWeight: FontWeight.w800,
+              ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 48,
+      child: ClipOval(
+        child: FutureBuilder<List<VisibleProfilePhoto>>(
+          future: photoFuture,
+          builder: (context, snapshot) {
+            final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
+            if (photos.isNotEmpty) {
+              return Image.network(
+                photos.first.url.toString(),
+                width: double.infinity,
+                height: double.infinity,
+                fit: BoxFit.cover,
+                cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
+                    .ceil()
+                    .clamp(128, 512),
+                errorBuilder: (_, __, ___) => _fallback(context),
+              );
+            }
+            return _fallback(context);
+          },
+        ),
       ),
     );
   }
