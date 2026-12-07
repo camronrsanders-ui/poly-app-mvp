@@ -5,6 +5,7 @@ import {HttpsError, onCall} from 'firebase-functions/v2/https';
 import {onObjectFinalized} from 'firebase-functions/v2/storage';
 import sharp from 'sharp';
 import {assertActiveCompliantMember} from './account_compliance';
+import {resolveEmulatorPhotoHost} from './emulator_host';
 import {moderatorRejectionReasonToStore} from './profile_media_rejection';
 
 const db = getFirestore();
@@ -455,12 +456,7 @@ export const getProfilePhotoAccess = onCall(
         request.data?.emulatorHost ?? '127.0.0.1',
       ).trim();
 
-      const emulatorHost =
-        requestedHost === '127.0.0.1' ||
-        requestedHost === 'localhost' ||
-        requestedHost === '10.0.2.2'
-          ? requestedHost
-          : '127.0.0.1';
+      const emulatorHost = resolveEmulatorPhotoHost(requestedHost);
 
       const encodedBucket = encodeURIComponent(bucket.name);
       const encodedPath = encodeURIComponent(storagePath);
