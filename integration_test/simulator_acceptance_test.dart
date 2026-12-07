@@ -748,13 +748,32 @@ void main() {
       // top of the Profile screen.
       expect(navLabel('Learn'), findsNothing);
       await tester.tap(find.byTooltip('Learn'));
+      // C4-5: Learn opens on its constellation home; the first
+      // section card is the landing marker. The crisis heading this
+      // probe used before now lives one tap inside that section —
+      // walk it, so the journey still proves the book action reaches
+      // crisis help end to end.
       await waitForFinder(
         tester,
-        find.text(LearnContent.helpCardHeading),
+        find.text('Support & crisis help'),
         description: 'Learn page from the Profile book action',
         maxPumps: 160,
       );
+      await tester.tap(find.text('Support & crisis help'));
+      await waitForFinder(
+        tester,
+        find.text(LearnContent.helpCardHeading),
+        description: 'crisis help inside the Support section',
+        maxPumps: 160,
+      );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
+      await tester.pageBack();
+      await waitForFinder(
+        tester,
+        find.text('Support & crisis help'),
+        description: 'Learn home after the Support section',
+        maxPumps: 160,
+      );
       await tester.pageBack();
       await waitForFinder(
         tester,
