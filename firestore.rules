@@ -390,6 +390,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Group messaging (Circle conversations and free-form group chats)
+    // is trusted-backend-only: membership, block, and join-forward
+    // history checks are enforced by the group messaging callables,
+    // never by client access.
+    match /group_messages/{messageId} { allow read, write: if false; }
+    match /circle_conversations/{circleId} { allow read, write: if false; }
+    match /group_chats/{groupId} { allow read, write: if false; }
+    match /group_chat_invites/{inviteId} { allow read, write: if false; }
+
     // Opaque Discover paging state is trusted-backend-only. It can contain
     // ordered member UIDs but never private coordinates.
     match /_discover_sessions/{uid} { allow read, write: if false; }

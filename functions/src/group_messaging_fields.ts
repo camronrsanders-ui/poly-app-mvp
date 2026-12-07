@@ -1,0 +1,283 @@
+// Group messaging vocabulary, validation, and pure document logic.
+//
+// The callables in group_messaging.ts own all Firestore access; this
+// module owns the rules that must stay testable without a database: the
+// UGC text policy mirror, the blocked-pair rule, join-forward history
+// filtering, and the shapes returned to clients. Timestamps travel as
+// epoch millis here; the callable layer converts to/from Firestore
+// Timestamps at the boundary.
+
+export const GROUP_MESSAGE_MAX_LENGTH = 2000;
+export const GROUP_NAME_MAX_LENGTH = 80;
+export const GROUP_MESSAGES_MAX_PAGE = 100;
+export const GROUP_MESSAGE_PREVIEW_MAX_LENGTH = 140;
+
+// The severe-content patterns below mirror ugcTextAllowed in
+// firestore.rules exactly: the same five alternatives, applied to the
+// lower-cased text. The rules remain the enforcement of last resort for
+// client-written data; group messages are backend-only, so this mirror
+// is the enforcement for them. Keep the two in step.
+const severePatterns = [
+  /(i will|i am going to) +(kill|rape|hurt) +(you|u)/,
+  /kill +yourself/,
+  /(looking +for|seeking|want +to +meet|dm +me +if).{0,32}(minor|underage|child|kid)/,
+  /(sex|nudes?|naked|porn|explicit).{0,24}(with|from|of).{0,24}(minor|underage|child|kid)/,
+  /(minor|underage|child|kid).{0,24}(sex|nudes?|naked|porn|explicit)/,
+];
+
+export function groupTextAllowed(text: string): boolean {
+  const normalized = String(text ?? '').toLowerCase();
+  return !severePatterns.some((pattern) => pattern.test(normalized));
+}
+
+export function normalizeGroupMessageText(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text || text.length > GROUP_MESSAGE_MAX_LENGTH) {
+    throw new Error(
+      `Messages must be between 1 and ${GROUP_MESSAGE_MAX_LENGTH} characters.`,
+    );
+  }
+  if (!groupTextAllowed(text)) {
+    throw new Error('Message contains prohibited content.');
+  }
+  return text;
+}
+
+export function normalizeGroupName(raw: unknown): string {
+  const name = String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!name || name.length > GROUP_NAME_MAX_LENGTH) {
+    throw new Error(
+      `Group names must be between 1 and ${GROUP_NAME_MAX_LENGTH} characters.`,
+    );
+  }
+  if (!groupTextAllowed(name)) {
+    throw new Error('Group name contains prohibited content.');
+  }
+  return name;
+}
+
+// Converts a Firestore Timestamp, a Date, epoch millis, or a
+// {toMillis()} / {_seconds} shaped value into epoch millis. Returns 0
+// for anything unrecognized so missing timestamps fail closed (a
+// membership with no join time sees no history).
+export function timestampToMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value instanceof Date) return value.getTime();
+  if (value && typeof value === 'object') {
+    const candidate = value as {
+      toMillis?: unknown;
+      _seconds?: unknown;
+      seconds?: unknown;
+    };
+    if (typeof candidate.toMillis === 'function') {
+      const ms = (candidate.toMillis as () => unknown).call(value);
+      return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
+    }
+    const seconds =
+      typeof candidate._seconds === 'number'
+        ? candidate._seconds
+        : typeof candidate.seconds === 'number'
+          ? candidate.seconds
+          : null;
+    if (seconds !== null) return seconds * 1000;
+  }
+  return 0;
+}
+
+// A member's history window starts at their most recent join: a rejoin
+// (rejoinedAt) restarts the window, per the join-forward default.
+export function membershipJoinedAtMs(
+  membership: Record<string, unknown> | null | undefined,
+): number {
+  if (!membership) return 0;
+  const rejoined = timestampToMs(membership['rejoinedAt']);
+  if (rejoined > 0) return rejoined;
+  return timestampToMs(membership['joinedAt']);
+}
+
+export interface BlockPairDoc {
+  blockerUid?: unknown;
+  blockedUid?: unknown;
+}
+
+// The set of uids that have a blocks doc in either direction with the
+// viewer. Members in this set, and their messages, are invisible to the
+// viewer (mutual invisibility).
+export function blockedUidsForViewer(
+  viewerUid: string,
+  blockDocs: Iterable<BlockPairDoc | null | undefined>,
+): Set<string> {
+  const blocked = new Set<string>();
+  for (const doc of blockDocs) {
+    if (!doc) continue;
+    const blockerUid = String(doc.blockerUid ?? '');
+    const blockedUid = String(doc.blockedUid ?? '');
+    if (blockerUid === viewerUid && blockedUid) blocked.add(blockedUid);
+    if (blockedUid === viewerUid && blockerUid) blocked.add(blockerUid);
+  }
+  return blocked;
+}
+
+export function blockPairKey(a: string, b: string): string {
+  return [a, b].sort().join('_');
+}
+
+// The set of unordered pair keys that have a blocks doc in either
+// direction, built from raw blocks docs.
+export function blockPairSet(
+  blockDocs: Iterable<BlockPairDoc | null | undefined>,
+): Set<string> {
+  const pairs = new Set<string>();
+  for (const doc of blockDocs) {
+    if (!doc) continue;
+    const blockerUid = String(doc.blockerUid ?? '');
+    const blockedUid = String(doc.blockedUid ?? '');
+    if (blockerUid && blockedUid && blockerUid !== blockedUid) {
+      pairs.add(blockPairKey(blockerUid, blockedUid));
+    }
+  }
+  return pairs;
+}
+
+// All-pairs block check over a uid set: true when any pair in the set
+// has a block in either direction. Used at group create/invite/accept
+// time so blocked pairs never share a group.
+export function hasAnyBlockedPair(
+  uids: Iterable<string>,
+  blockedPairs: ReadonlySet<string>,
+): boolean {
+  const unique = [...new Set([...uids].filter((uid) => uid))];
+  for (let i = 0; i < unique.length; i++) {
+    for (let j = i + 1; j < unique.length; j++) {
+      if (blockedPairs.has(blockPairKey(unique[i], unique[j]))) return true;
+    }
+  }
+  return false;
+}
+
+export interface GroupMessageShape {
+  senderUid?: unknown;
+  createdAtMs?: unknown;
+}
+
+// Drops messages sent by members blocked with the viewer (either
+// direction), preserving order.
+export function filterBlockedMessages<T extends GroupMessageShape>(
+  messages: readonly T[],
+  blockedUids: ReadonlySet<string>,
+): T[] {
+  return messages.filter(
+    (message) => !blockedUids.has(String(message.senderUid ?? '')),
+  );
+}
+
+export interface GroupMemberShape {
+  uid?: unknown;
+}
+
+// Drops members blocked with the viewer (either direction), preserving
+// order. The viewer always sees themselves.
+export function filterBlockedMembers<T extends GroupMemberShape>(
+  members: readonly T[],
+  viewerUid: string,
+  blockedUids: ReadonlySet<string>,
+): T[] {
+  return members.filter((member) => {
+    const uid = String(member.uid ?? '');
+    return uid === viewerUid || !blockedUids.has(uid);
+  });
+}
+
+// Join-forward history: a member sees messages from their own join
+// forward, never earlier ones.
+export function filterMessagesFromJoinForward<T extends GroupMessageShape>(
+  messages: readonly T[],
+  joinedAtMs: number,
+): T[] {
+  return messages.filter(
+    (message) => Number(message.createdAtMs ?? 0) >= joinedAtMs,
+  );
+}
+
+export interface GroupMessageView {
+  messageId: string;
+  senderUid: string;
+  text: string;
+  createdAtMs: number;
+}
+
+export function toGroupMessageView(
+  messageId: string,
+  data: Record<string, unknown>,
+): GroupMessageView {
+  return {
+    messageId,
+    senderUid: String(data['senderUid'] ?? ''),
+    text: String(data['text'] ?? ''),
+    createdAtMs: timestampToMs(data['createdAt'] ?? data['createdAtMs']),
+  };
+}
+
+export interface GroupMemberView {
+  uid: string;
+  displayName?: string;
+  role: string;
+}
+
+export function toGroupMemberView(
+  uid: string,
+  profile: Record<string, unknown> | null | undefined,
+  role: unknown,
+): GroupMemberView {
+  const rawName =
+    typeof profile?.['displayName'] === 'string'
+      ? profile['displayName'].trim()
+      : '';
+  return {
+    uid,
+    ...(rawName ? {displayName: rawName.slice(0, 80)} : {}),
+    role: String(role ?? 'member') || 'member',
+  };
+}
+
+export interface CircleConversationListItem {
+  kind: 'circle';
+  conversationId: string;
+  circleId: string;
+  title: string;
+  memberCount: number;
+  lastMessageAtMs: number;
+  lastMessagePreview: string;
+}
+
+export function toCircleConversationListItem(input: {
+  circleId: string;
+  circleName: unknown;
+  memberCount: unknown;
+  lastMessageAtMs: unknown;
+  lastMessagePreview: unknown;
+}): CircleConversationListItem {
+  const preview = String(input.lastMessagePreview ?? '').trim();
+  return {
+    kind: 'circle',
+    conversationId: input.circleId,
+    circleId: input.circleId,
+    title: String(input.circleName ?? '').trim() || 'Circle',
+    memberCount:
+      typeof input.memberCount === 'number' && input.memberCount > 0
+        ? Math.floor(input.memberCount)
+        : 1,
+    lastMessageAtMs:
+      typeof input.lastMessageAtMs === 'number' ? input.lastMessageAtMs : 0,
+    lastMessagePreview: preview || 'No messages yet',
+  };
+}
+
+export function groupMessagePreview(text: string): string {
+  const trimmed = text.trim().replace(/\s+/g, ' ');
+  return trimmed.length > GROUP_MESSAGE_PREVIEW_MAX_LENGTH
+    ? trimmed.slice(0, GROUP_MESSAGE_PREVIEW_MAX_LENGTH)
+    : trimmed;
+}

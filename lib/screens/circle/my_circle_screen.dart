@@ -17,6 +17,7 @@ import '../../widgets/orbit_night_sky.dart';
 import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
+import '../messages/circle_conversation_screen.dart';
 import '../profile/profile_detail_screen.dart';
 import '../safety/safety_center_screen.dart';
 import 'relationship_manager_screen.dart';
@@ -57,6 +58,11 @@ typedef MyCircleCircleAction = Future<void> Function(
   String circleId,
 );
 
+typedef MyCircleConversationAction = Future<void> Function({
+  required String circleId,
+  required String circleName,
+});
+
 class MyCircleScreen extends StatefulWidget {
   const MyCircleScreen({
     super.key,
@@ -74,6 +80,7 @@ class MyCircleScreen extends StatefulWidget {
     this.leaveCircleAction,
     this.archiveCircleAction,
     this.unarchiveCircleAction,
+    this.openCircleConversationAction,
     this.onFindPeople,
     this.enableIdleOrbit = true,
   });
@@ -92,6 +99,7 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? leaveCircleAction;
   final MyCircleCircleAction? archiveCircleAction;
   final MyCircleCircleAction? unarchiveCircleAction;
+  final MyCircleConversationAction? openCircleConversationAction;
   final VoidCallback? onFindPeople;
 
   /// Enables the ambient drift and its pause control for this view.
@@ -1039,8 +1047,10 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     VoidCallback? invite;
     VoidCallback? leave;
     VoidCallback? archive;
+    VoidCallback? conversation;
 
     if (circle != null) {
+      conversation = () => _openCircleConversation(circle);
       if (circle.isOwner) {
         invite = () => _inviteToCircle(
               circle: circle,
@@ -1057,12 +1067,33 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       count: active.memberCount ?? active.people.length,
       onSafety: _openSafety,
       onManage: _openManager,
+      onOpenCircleConversation: conversation,
       onInviteToCircle: invite,
       onLeaveCircle: leave,
       onArchiveCircle: archive,
       onShowArchivedCircles: model.archivedCircles.isNotEmpty
           ? () => _openArchivedCircles(model)
           : null,
+    );
+  }
+
+  Future<void> _openCircleConversation(CircleSummary circle) async {
+    final injectedAction = widget.openCircleConversationAction;
+    if (injectedAction != null) {
+      await injectedAction(
+        circleId: circle.circleId,
+        circleName: circle.name,
+      );
+      return;
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CircleConversationScreen(
+          circleId: circle.circleId,
+          circleName: circle.name,
+        ),
+      ),
     );
   }
 
@@ -3061,6 +3092,7 @@ class _SpatialHeader extends StatelessWidget {
     required this.count,
     required this.onSafety,
     required this.onManage,
+    this.onOpenCircleConversation,
     this.onInviteToCircle,
     this.onLeaveCircle,
     this.onArchiveCircle,
@@ -3071,6 +3103,7 @@ class _SpatialHeader extends StatelessWidget {
   final int count;
   final VoidCallback onSafety;
   final VoidCallback onManage;
+  final VoidCallback? onOpenCircleConversation;
   final VoidCallback? onInviteToCircle;
   final VoidCallback? onLeaveCircle;
   final VoidCallback? onArchiveCircle;
@@ -3132,6 +3165,10 @@ class _SpatialHeader extends StatelessWidget {
           PopupMenuButton<String>(
             tooltip: 'Circle options',
             onSelected: (value) {
+              if (value == 'conversation') {
+                onOpenCircleConversation?.call();
+              }
+
               if (value == 'invite') {
                 onInviteToCircle?.call();
               }
@@ -3153,6 +3190,19 @@ class _SpatialHeader extends StatelessWidget {
               }
             },
             itemBuilder: (_) => [
+              if (onOpenCircleConversation != null)
+                const PopupMenuItem(
+                  value: 'conversation',
+                  child: Row(
+                    children: [
+                      Icon(Icons.forum_outlined),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('Circle conversation'),
+                      ),
+                    ],
+                  ),
+                ),
               if (onInviteToCircle != null)
                 const PopupMenuItem(
                   value: 'invite',
