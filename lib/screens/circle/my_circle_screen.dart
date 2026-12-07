@@ -132,6 +132,16 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   bool _rosterAllConnections = false;
   bool _worldTravelSwapped = false;
   bool _orbitPaused = false;
+
+  /// Set once the measured orbit stage has come up shorter than
+  /// the orbit's viability height in the plain layout: the
+  /// screen then takes the scroll layout (300px stage) at that
+  /// viewport height, so the orbit always gets a stage tall
+  /// enough for real, disjoint portraits. Reset when the
+  /// viewport height changes, so the plain layout is measured
+  /// again at the new size.
+  bool _shortStage = false;
+  double? _shortStageViewportHeight;
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -359,6 +369,27 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   void _toggleSceneMotion() {
     setState(() {
       _orbitPaused = !_orbitPaused;
+    });
+  }
+
+  /// Records a measured orbit-stage height from the plain
+  /// (non-scrolling) layout. Below the orbit's viability height
+  /// the composition cannot paint viable portraits, so the
+  /// screen switches to the scroll layout instead; the verdict
+  /// is latched per viewport height and re-measured when the
+  /// viewport changes size.
+  void _reportStageHeight(double height) {
+    if (_shortStage || height >= OrbitComposition.minViableHeight) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _shortStage) {
+        return;
+      }
+      setState(() {
+        _shortStage = true;
+        _shortStageViewportHeight = MediaQuery.sizeOf(context).height;
+      });
     });
   }
 
@@ -1583,15 +1614,35 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     // text, and the non-scrolling Column overflowed across the
     // panel there. When the viewport is short the page scrolls
     // and the orbit keeps a minimum stage height instead.
+    //
+    // The stage itself is measured too (see _reportStageHeight):
+    // tall chrome can leave the Expanded stage shorter than the
+    // orbit's viability height at any viewport height, and then
+    // the page scrolls the same way, so the orbit's 300px stage
+    // replaces a stage too short for viable portraits.
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
-    final shortViewport = MediaQuery.sizeOf(context).height < 500;
-    final scrollForLargeText = largeText || shortViewport;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final shortViewport = viewportHeight < 500;
+    if (_shortStage &&
+        _shortStageViewportHeight != null &&
+        viewportHeight != _shortStageViewportHeight) {
+      _shortStage = false;
+      _shortStageViewportHeight = null;
+    }
+    final scrollForLargeText = largeText || shortViewport || _shortStage;
     final orbitHeight =
         scrollForLargeText ? (largeText ? 330.0 : 300.0) : 430.0;
 
     Widget stage(Widget child) => scrollForLargeText
         ? SizedBox(height: orbitHeight, child: child)
-        : Expanded(child: child);
+        : Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _reportStageHeight(constraints.maxHeight);
+                return child;
+              },
+            ),
+          );
 
     Widget layout(Widget child) =>
         scrollForLargeText ? SingleChildScrollView(child: child) : child;

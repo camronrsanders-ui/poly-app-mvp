@@ -91,6 +91,12 @@ class SpatialOrbitVisuals {
 /// afterwards, so no solved value can silently break a budget
 /// the way a minimum-size or minimum-radius floor would in a
 /// box too small for the sparse portrait sizes.
+///
+/// When neither fit reaches a viable portrait size, the
+/// composition is the center alone (see [hasPlanets]): no pass
+/// may paint planets that violate the clearance budgets, so a
+/// box too small for the scene gets no planets, never a
+/// shrunken cluster around the center.
 class OrbitComposition {
   const OrbitComposition({
     required this.radius,
@@ -111,6 +117,12 @@ class OrbitComposition {
   final Offset center;
   final double centerDiameter;
   final double tilt;
+
+  /// Whether this composition paints any planets. A box too
+  /// small for a viable portrait size composes to the center
+  /// alone ([baseSize] and [radius] are zero), and the orbit
+  /// builds no nodes for it.
+  bool get hasPlanets => baseSize > 0;
 
   /// A deeper projected ellipse than the original .50 tilt: the
   /// front planet sits further below the center and neighbours
@@ -147,11 +159,23 @@ class OrbitComposition {
   /// matter more than a pill that cannot fit anyway.
   static const double _minUsableSize = 16;
 
-  /// The smallest size the degenerate fallback will paint. A
-  /// box too short for even the geometry budget collapses to
-  /// this size at a radius the full budget allows, so the scene
-  /// folds toward the center instead of spilling out of its box.
-  static const double _minSize = 4;
+  /// The smallest planet size that can carry a portrait at
+  /// all: below it a node shows neither a recognizable face
+  /// nor a legible initial. A box whose best full-clearance
+  /// fit is smaller than this paints no planets (see
+  /// [hasPlanets]) — never a shrunken cluster around the
+  /// center.
+  static const double _minViableSize = 12;
+
+  /// The smallest orbit-box height whose fit still reaches
+  /// [_minViableSize]: the no-reserve fit crosses 12px at a
+  /// height of about 135px for every roster count and phone
+  /// width (the vertical cap binds, not the width), and at
+  /// 140px the smallest fit is about 14px. Hosts that can
+  /// offer the orbit a taller stage (My Circle's scroll
+  /// layout) compare the measured stage height against this
+  /// and take the taller stage below it.
+  static const double minViableHeight = 140;
 
   /// The scale a node renders at for a unit orbit angle, mirroring
   /// the emphasis math in the node builder exactly (balanced depth
@@ -337,25 +361,21 @@ class OrbitComposition {
     var fitted = fit(_pillReserve);
     if (fitted.size < _minUsableSize) {
       final dropped = fit(0);
-      if (dropped.size > 0) {
+      if (dropped.size >= _minViableSize) {
         fitted = dropped;
       } else {
-        // Degenerate box: not even the geometry budget fits.
-        // Collapse to the smallest paintable planet at the
-        // largest radius the full budget (pill reserve
-        // included) allows, clamped at zero, so the scene folds
-        // toward the center instead of spilling into the row
-        // below it.
-        final halfSpan = _minSize * (frontScale + backScaleFocused) / 2;
-        final verticalRoom = height - _pillReserve - 2 * _margin - halfSpan;
-        final verticalCap = verticalRoom / (frontUnit + backUnit);
-        final halfFront = _minSize * frontScale / 2;
-        final horizontalRoom = width / 2 - _margin - halfFront;
-        final horizontalCap = horizontalRoom / maxUnitX;
-        var radius = math.min(width * .48, 176.0);
-        radius = math.min(radius, verticalCap);
-        radius = math.min(radius, horizontalCap);
-        fitted = _CompositionFit(_minSize, math.max(radius, 0.0));
+        // No fit in this box reaches a viable portrait size at
+        // full clearance. Compose to the center alone: painting
+        // sub-viable planets anyway would put them inside the
+        // center portrait's clearance — the overlap this budget
+        // exists to prevent — so the ring is simply not drawn.
+        return OrbitComposition(
+          radius: 0,
+          baseSize: 0,
+          center: Offset(width / 2, height / 2),
+          centerDiameter: compositionCenterDiameter,
+          tilt: compositionTilt,
+        );
       }
     }
     final size = fitted.size;
@@ -1366,17 +1386,18 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               );
             }
 
-            widget.controller?._replaceNormalizedPositions(
-              <String, Offset>{
-                for (final node in projected)
-                  widget.itemId(
-                    _items[node.index],
-                  ): Offset(
-                    width <= 0 ? .5 : node.position.dx / width,
-                    height <= 0 ? .43 : node.position.dy / height,
-                  ),
-              },
-            );
+            if (composition.hasPlanets)
+              widget.controller?._replaceNormalizedPositions(
+                <String, Offset>{
+                  for (final node in projected)
+                    widget.itemId(
+                      _items[node.index],
+                    ): Offset(
+                      width <= 0 ? .5 : node.position.dx / width,
+                      height <= 0 ? .43 : node.position.dy / height,
+                    ),
+                },
+              );
 
             final nodeById = <String, _ProjectedNode>{
               for (final node in projected)
@@ -1465,7 +1486,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                       ),
                     ),
 
-                    if (widget.topologyLinks.isNotEmpty)
+                    if (composition.hasPlanets &&
+                        widget.topologyLinks.isNotEmpty)
                       Positioned.fill(
                         child: IgnorePointer(
                           child: CustomPaint(
@@ -1484,27 +1506,29 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
                     // Rear half of the actual
                     // projected orbital plane.
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _ProjectedRingPainter(
-                          projector: projector,
-                          front: false,
-                          cinematic: widget.cinematic,
-                          primary: colors.primary,
-                          secondary: colors.secondary,
+                    if (composition.hasPlanets)
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _ProjectedRingPainter(
+                            projector: projector,
+                            front: false,
+                            cinematic: widget.cinematic,
+                            primary: colors.primary,
+                            secondary: colors.secondary,
+                          ),
                         ),
                       ),
-                    ),
 
                     // Members physically behind
                     // YOU are painted first.
-                    for (final node in backNodes)
-                      _buildNode(
-                        context: context,
-                        node: node,
-                        sceneCenter: center,
-                        composition: composition,
-                      ),
+                    if (composition.hasPlanets)
+                      for (final node in backNodes)
+                        _buildNode(
+                          context: context,
+                          node: node,
+                          sceneCenter: center,
+                          composition: composition,
+                        ),
 
                     // Members cross the depth boundary and move between
                     // keyed siblings. Keep the owner subtree mounted so its
@@ -1527,34 +1551,37 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
                     // Front orbital rail literally
                     // crosses in front of YOU.
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: _ProjectedRingPainter(
-                            projector: projector,
-                            front: true,
-                            cinematic: widget.cinematic,
-                            primary: colors.primary,
-                            secondary: colors.secondary,
+                    if (composition.hasPlanets)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _ProjectedRingPainter(
+                              projector: projector,
+                              front: true,
+                              cinematic: widget.cinematic,
+                              primary: colors.primary,
+                              secondary: colors.secondary,
+                            ),
                           ),
                         ),
                       ),
-                    ),
 
                     // Foreground members pass
                     // in front of the center.
-                    for (final node in frontNodes)
-                      _buildNode(
-                        context: context,
-                        node: node,
-                        sceneCenter: center,
-                        composition: composition,
-                      ),
+                    if (composition.hasPlanets)
+                      for (final node in frontNodes)
+                        _buildNode(
+                          context: context,
+                          node: node,
+                          sceneCenter: center,
+                          composition: composition,
+                        ),
 
                     // Relationship terminology belongs above
                     // the physical scene so avatars and the
                     // orbital rail cannot cover it.
-                    if (widget.topologyLinks.isNotEmpty)
+                    if (composition.hasPlanets &&
+                        widget.topologyLinks.isNotEmpty)
                       Positioned.fill(
                         child: IgnorePointer(
                           child: CustomPaint(
