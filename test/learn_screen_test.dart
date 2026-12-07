@@ -396,10 +396,8 @@ void main() {
   );
 
   testWidgets(
-    'Main shell keeps four tabs and opens Learn only from the Profile '
-        'book action',
     'Main shell keeps four tabs and every AppBar header carries the '
-        'labeled Learn entry',
+    'labeled Learn entry',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
