@@ -3715,16 +3715,21 @@ class _FocusedPersonGlass extends StatelessWidget {
 
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
     // In the side-by-side layout the details column shares the
-    // panel with the actions, so every line there is bounded: an
-    // unbounded basis or relationship style wraps to as many
+    // panel with the actions, so the wrapping lines there are
+    // bounded: an unbounded relationship style wraps to as many
     // lines as the narrowed column forces, and this panel — a
     // non-flex child of the screen's non-scrollable column —
     // grows until that column overflows (the Android live
     // acceptance failure at checkpoint 04, where the seeded
     // connection's panel carries the Message + View actions).
-    // The large-text layout stacks the actions below the
-    // details inside the screen's scroll view, so its lines
-    // stay unbounded there and keep wrapping in full.
+    // The basis line is the one exception: it is pinned uncut
+    // (a long Circle name renders it in full), and for a
+    // confirmed connection it is the short fixed 'Connected to
+    // you', so bounding the remaining lines and capping the
+    // actions width (below) is what bounds this panel. The
+    // large-text layout stacks the actions below the details
+    // inside the screen's scroll view, so its lines stay
+    // unbounded there and keep wrapping in full.
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3739,8 +3744,6 @@ class _FocusedPersonGlass extends StatelessWidget {
         ),
         Text(
           basis,
-          maxLines: largeText ? null : 2,
-          overflow: largeText ? null : TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: colors.onSurfaceVariant,
               ),

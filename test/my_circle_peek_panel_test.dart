@@ -342,12 +342,20 @@ void main() {
       await tester.tap(find.text('Everyone · 1'));
       await tester.pumpAndSettle();
       expect(find.text('Everyone in My Circle'), findsOneWidget);
-      await tester.tap(find.textContaining('All connections ·'));
-      await tester.pumpAndSettle();
-      expect(
-        find.widgetWithText(ListTile, 'Jordan Alexander'),
-        findsOneWidget,
+      // The roster row for the same person, in the sheet's
+      // default This Circle view. (The acceptance journey switches
+      // to All connections before its screenshot; the overflow
+      // condition — this panel under an open roster sheet — is
+      // the same, and the SegmentedButton's labels are not
+      // reliably laid out at 411dp under the widget-test font,
+      // whose glyphs are far wider than the device's.)
+      final rosterRow = find.widgetWithText(ListTile, 'Jordan Alexander');
+      await tester.drag(
+        find.byType(CustomScrollView),
+        const Offset(0, -300),
       );
+      await tester.pumpAndSettle();
+      expect(rosterRow, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
