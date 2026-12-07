@@ -380,6 +380,17 @@ void main() {
         description: 'seeded connection in This Circle roster',
         maxPumps: 160,
       );
+      // On the shorter Android emulator viewport the row's center sits
+      // below the sheet's hit area (CI attempt log: tap at the row
+      // center hit only the sheet background, so the sheet never
+      // popped). Center the row in its own scrollable before tapping,
+      // the same pattern the old journey used for clipped controls.
+      await Scrollable.ensureVisible(
+        tester.element(rosterJordan),
+        alignment: 0.5,
+        duration: Duration.zero,
+      );
+      await pumpBounded(tester);
       await tester.tap(rosterJordan);
       await pumpBounded(tester);
       final focusView = find.widgetWithText(FilledButton, 'View');
