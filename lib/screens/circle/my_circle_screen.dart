@@ -9,14 +9,17 @@ import 'package:flutter/services.dart';
 import '../../config/firebase_runtime.dart';
 import '../../services/connection_service.dart';
 import '../../services/circle_membership_service.dart';
+import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/celestial_portrait.dart';
 import '../../widgets/orbit_night_sky.dart';
+import '../../widgets/orbit_peek.dart';
 import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
+import '../messages/chat_screen.dart';
 import '../profile/profile_detail_screen.dart';
 import '../safety/safety_center_screen.dart';
 import 'relationship_manager_screen.dart';
@@ -57,6 +60,16 @@ typedef MyCircleCircleAction = Future<void> Function(
   String circleId,
 );
 
+typedef MyCircleEnsureConversation = Future<String> Function(
+  String otherUid,
+);
+
+typedef MyCircleOpenConversationAction = Future<void> Function({
+  required String conversationId,
+  required String otherUid,
+  required String otherDisplayName,
+});
+
 class MyCircleScreen extends StatefulWidget {
   const MyCircleScreen({
     super.key,
@@ -75,6 +88,8 @@ class MyCircleScreen extends StatefulWidget {
     this.archiveCircleAction,
     this.unarchiveCircleAction,
     this.onFindPeople,
+    this.ensureConversationAction,
+    this.openConversationAction,
     this.enableIdleOrbit = true,
   });
 
@@ -93,6 +108,8 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? archiveCircleAction;
   final MyCircleCircleAction? unarchiveCircleAction;
   final VoidCallback? onFindPeople;
+  final MyCircleEnsureConversation? ensureConversationAction;
+  final MyCircleOpenConversationAction? openConversationAction;
 
   /// Enables the ambient drift and its pause control for this view.
   final bool enableIdleOrbit;
@@ -107,6 +124,9 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   CircleMembershipService? _circleMembership;
   ProfileService? _profiles;
   ProfileMediaService? _media;
+  MessagingService? _messaging;
+
+  bool _messagingFocusedPerson = false;
 
   final _orbitController = PolycircleSpatialOrbitController();
 
@@ -1133,6 +1153,132 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     return result;
   }
 
+  /// Opens (or creates) the conversation with a confirmed
+  /// connection from the focus panel — the same
+  /// [MessagingService.ensureConversation] path the profile's
+  /// Message action uses (§1.7). The caller gates this on the
+  /// confirmed-connection signal from the topology set (the same
+  /// source as the basis lines); connection status is never
+  /// guessed from a conversationId, and a co-member who is not
+  /// connected never reaches this method.
+  Future<void> _messagePerson(
+    Map<String, dynamic> person, {
+    required Set<String> connectedUids,
+  }) async {
+    final uid = _uidOf(person);
+    if (uid.isEmpty ||
+        _messagingFocusedPerson ||
+        !connectedUids.contains(uid)) {
+      return;
+    }
+
+    setState(() {
+      _messagingFocusedPerson = true;
+    });
+
+    try {
+      final injectedEnsure = widget.ensureConversationAction;
+      final conversationId = injectedEnsure != null
+          ? await injectedEnsure(uid)
+          : await (_messaging ??= MessagingService()).ensureConversation(uid);
+
+      if (!mounted) return;
+
+      final displayName = _displayName(person, connectedUids);
+      final injectedOpen = widget.openConversationAction;
+      if (injectedOpen != null) {
+        await injectedOpen(
+          conversationId: conversationId,
+          otherUid: uid,
+          otherDisplayName: displayName,
+        );
+      } else {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: conversationId,
+              otherUid: uid,
+              otherDisplayName: displayName,
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this conversation right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _messagingFocusedPerson = false;
+        });
+      }
+    }
+  }
+
+  /// The hold-to-peek quick-look content for [person] (§1.6): a
+  /// strict subset of the focus panel — large three-state photo,
+  /// full name, the basis line, and their attributed relationship
+  /// style when present. No actions, nothing tappable; retry for a
+  /// failed photo lives in the focus panel and the profile, never
+  /// here. The orbit renders this non-interactive and excluded
+  /// from semantics.
+  Widget _peekContent(
+    Map<String, dynamic> person,
+    _CircleWorld world,
+    Set<String> connectedUids,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final name = _displayName(person, connectedUids);
+    final relationship = _relationshipStyle(person);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox.square(
+          dimension: 132,
+          child: ClipOval(
+            child: ThreeStatePersonPhoto(
+              photoFuture: _photosFor(_uidOf(person)),
+              displayName: name,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _basisLine(person, world, connectedUids),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+        if (relationship.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            relationship,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   List<_CircleWorld> _worlds(
     _UniverseModel model,
   ) {
@@ -1614,6 +1760,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             isConfirmedConnection:
                                 connectedUids.contains(_uidOf(person)),
                           ),
+                          peekContentBuilder: (context, person) => _peekContent(
+                            person,
+                            active,
+                            connectedUids,
+                          ),
                           height: orbitHeight,
                           centerBuilder: (_) => _OwnerWorld(
                             displayName:
@@ -1679,11 +1830,18 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 basis: _basisLine(selected, active, connectedUids),
                 relationship: _relationshipStyle(selected),
                 location: _location(selected),
+                isConfirmedConnection: connectedUids.contains(_uidOf(selected)),
                 onOpen: () => _openProfile(
                   selected,
                   isConfirmedConnection:
                       connectedUids.contains(_uidOf(selected)),
                 ),
+                onMessage: _messagingFocusedPerson
+                    ? null
+                    : () => _messagePerson(
+                          selected,
+                          connectedUids: connectedUids,
+                        ),
               ),
               const SizedBox(height: 10),
             ],
@@ -3527,7 +3685,9 @@ class _FocusedPersonGlass extends StatelessWidget {
     required this.basis,
     required this.relationship,
     required this.location,
+    required this.isConfirmedConnection,
     required this.onOpen,
+    required this.onMessage,
   });
 
   final Map<String, dynamic> person;
@@ -3535,7 +3695,15 @@ class _FocusedPersonGlass extends StatelessWidget {
   final String basis;
   final String relationship;
   final String location;
+
+  /// The caller-supplied confirmed-connection signal, derived
+  /// from the same topology set as the basis line (§1.7). Only a
+  /// confirmed connection gets the Message action; a co-member
+  /// who is not connected gets View and nothing else — no route
+  /// into chat from this panel.
+  final bool isConfirmedConnection;
   final VoidCallback onOpen;
+  final VoidCallback? onMessage;
 
   @override
   Widget build(BuildContext context) {
@@ -3594,6 +3762,25 @@ class _FocusedPersonGlass extends StatelessWidget {
       ),
       label: const Text('View'),
     );
+    // Message sits beside View for confirmed connections only
+    // (§1.7); it is absent — not disabled — for everyone else.
+    final actions = isConfirmedConnection
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: onMessage,
+                icon: const Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 17,
+                ),
+                label: const Text('Message'),
+              ),
+              const SizedBox(width: 8),
+              view,
+            ],
+          )
+        : view;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(15, 0, 15, 6),
@@ -3629,10 +3816,10 @@ class _FocusedPersonGlass extends StatelessWidget {
             child: largeText
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [details, const SizedBox(height: 8), view],
+                    children: [details, const SizedBox(height: 8), actions],
                   )
                 : Row(
-                    children: [Expanded(child: details), view],
+                    children: [Expanded(child: details), actions],
                   ),
           ),
         ),

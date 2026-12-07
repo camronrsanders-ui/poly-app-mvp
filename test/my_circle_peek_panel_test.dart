@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:polycircle/screens/circle/my_circle_screen.dart';
+import 'package:polycircle/services/circle_membership_service.dart';
+import 'package:polycircle/services/profile_media_service.dart';
+
+Map<String, dynamic> connection(
+  String uid,
+  String name,
+) =>
+    <String, dynamic>{
+      'uid': uid,
+      'displayName': name,
+      'age': 30,
+      'city': 'Somerville',
+      'region': 'MA',
+      'relationshipStructure': 'Polyamorous',
+      'relationshipStatus': 'Connected',
+      'headline': 'Community-minded',
+    };
+
+CircleSummary sharedCircle({
+  required String name,
+  required List<Map<String, dynamic>> members,
+}) {
+  return CircleSummary(
+    circleId: 'circle-1',
+    name: name,
+    ownerUid: 'jordan',
+    role: 'member',
+    memberCount: members.length + 1,
+    members: members,
+  );
+}
+
+Future<void> pumpCircle(
+  WidgetTester tester, {
+  required CircleConnectionsLoader loadConnections,
+  MyCircleSnapshotLoader? loadSnapshot,
+  MyCircleProfileOpenAction? openProfileAction,
+  MyCircleEnsureConversation? ensureConversationAction,
+  MyCircleOpenConversationAction? openConversationAction,
+  bool reduceMotion = false,
+}) async {
+  tester.view.physicalSize = const Size(1100, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData.light(),
+      darkTheme: ThemeData.dark(),
+      themeMode: ThemeMode.light,
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            disableAnimations: reduceMotion,
+            accessibleNavigation: reduceMotion,
+          ),
+          child: child!,
+        );
+      },
+      home: Scaffold(
+        body: MyCircleScreen(
+          uidProvider: () => 'owner-1',
+          enableIdleOrbit: false,
+          loadConnections: loadConnections,
+          loadProfile: (uid) async => <String, dynamic>{
+            'displayName': 'Cam',
+          },
+          loadSnapshot: loadSnapshot ??
+              () async => const CircleMembershipSnapshot(
+                    circles: [],
+                    invites: [],
+                    archivedCircles: [],
+                  ),
+          loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
+          openProfileAction: openProfileAction,
+          ensureConversationAction: ensureConversationAction,
+          openConversationAction: openConversationAction,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> openWorld(WidgetTester tester, String worldName) async {
+  await tester.tap(find.text(worldName));
+  await tester.pump(const Duration(milliseconds: 700));
+  await tester.pumpAndSettle();
+}
+
+Finder peekOverlay() => find.byKey(const ValueKey('orbit-peek-overlay'));
+
+void main() {
+  testWidgets(
+    'focus panel: a confirmed connection gets Message beside View, and '
+    'Message opens the conversation via ensureConversation',
+    (tester) async {
+      final ensured = <String>[];
+      final opened = <({String conversationId, String otherUid})>[];
+      await pumpCircle(
+        tester,
+        loadConnections: () async => [
+          connection('avery', 'Avery'),
+          connection('reese', 'Reese'),
+        ],
+        ensureConversationAction: (uid) async {
+          ensured.add(uid);
+          return 'conv-1';
+        },
+        openConversationAction: ({
+          required conversationId,
+          required otherUid,
+          required otherDisplayName,
+        }) async {
+          opened.add((
+            conversationId: conversationId,
+            otherUid: otherUid,
+          ));
+        },
+      );
+
+      // Avery is focused first: both actions are present.
+      expect(find.text('Avery, 30'), findsOneWidget);
+      expect(find.text('Connected to you'), findsOneWidget);
+      expect(find.text('View'), findsOneWidget);
+      expect(find.text('Message'), findsOneWidget);
+
+      await tester.tap(find.text('Message'));
+      await tester.pumpAndSettle();
+      expect(ensured, ['avery']);
+      expect(opened, [(conversationId: 'conv-1', otherUid: 'avery')]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus panel: a co-member who is not connected gets View only, '
+    'and the peek shows the not-connected basis with no chat route',
+    (tester) async {
+      final ensured = <String>[];
+      final openedProfiles = <String>[];
+      await pumpCircle(
+        tester,
+        loadConnections: () async => [connection('avery', 'Avery')],
+        loadSnapshot: () async => CircleMembershipSnapshot(
+          circles: [
+            sharedCircle(
+              name: 'Garden',
+              members: [
+                <String, dynamic>{
+                  'uid': 'jordan',
+                  'displayName': 'Jordan',
+                },
+              ],
+            ),
+          ],
+          invites: const [],
+          archivedCircles: const [],
+        ),
+        openProfileAction: (person) async {
+          openedProfiles.add(person['uid']?.toString() ?? '');
+          return null;
+        },
+        ensureConversationAction: (uid) async {
+          ensured.add(uid);
+          return 'conv-should-not-happen';
+        },
+      );
+
+      await openWorld(tester, 'Garden');
+
+      // Jordan is the only person in Garden and is focused.
+      expect(find.text('Jordan'), findsWidgets);
+      expect(
+        find.text('In Garden with you · Not connected to you'),
+        findsOneWidget,
+      );
+      expect(find.text('View'), findsOneWidget);
+      expect(find.text('Message'), findsNothing);
+
+      // Hold-to-peek on Jordan's planet: name + not-connected
+      // basis, and no chat affordance anywhere in the glance.
+      final planet = find.bySemanticsLabel(
+        'Jordan, in Garden with you, not connected to you',
+      );
+      expect(planet, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(planet));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(peekOverlay(), findsOneWidget);
+      expect(
+        find.descendant(
+          of: peekOverlay(),
+          matching: find.text('Jordan'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: peekOverlay(),
+          matching: find.text('In Garden with you · Not connected to you'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: peekOverlay(),
+          matching: find.text('Message'),
+        ),
+        findsNothing,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(peekOverlay(), findsNothing);
+      expect(ensured, isEmpty);
+      expect(openedProfiles, isEmpty);
+
+      // The roster offers Jordan no chat route either.
+      await tester.tap(find.text('Everyone · 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Jordan'), findsWidgets);
+      expect(find.text('Message'), findsNothing);
+      expect(ensured, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'peek on a connection shows name, basis, and their attributed '
+    'style — and fires no action on release',
+    (tester) async {
+      final ensured = <String>[];
+      final openedProfiles = <String>[];
+      await pumpCircle(
+        tester,
+        loadConnections: () async => [
+          connection('avery', 'Avery'),
+          connection('reese', 'Reese'),
+        ],
+        openProfileAction: (person) async {
+          openedProfiles.add(person['uid']?.toString() ?? '');
+          return null;
+        },
+        ensureConversationAction: (uid) async {
+          ensured.add(uid);
+          return 'conv-should-not-happen';
+        },
+      );
+
+      // Reese is not focused; her planet still peeks.
+      final planet = find.bySemanticsLabel('Reese, connected to you');
+      expect(planet, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(planet));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(peekOverlay(), findsOneWidget);
+      expect(
+        find.descendant(of: peekOverlay(), matching: find.text('Reese')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: peekOverlay(),
+          matching: find.text('Connected to you'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: peekOverlay(),
+          matching:
+              find.text('Their relationship style: Polyamorous • Connected'),
+        ),
+        findsOneWidget,
+      );
+      // Focus is unchanged: the panel still shows Avery.
+      expect(find.text('Avery, 30'), findsOneWidget);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(peekOverlay(), findsNothing);
+      expect(find.text('Avery, 30'), findsOneWidget);
+      expect(ensured, isEmpty);
+      expect(openedProfiles, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
