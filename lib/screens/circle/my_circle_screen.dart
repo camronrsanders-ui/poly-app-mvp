@@ -373,21 +373,25 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         allConnections: model.connections,
         invites: model.invites,
         connections: model.connections,
-        focusedUid: _uidOf(
-          _selectedIn(world),
-        ),
+        // A shared world with no other members has no focused
+        // person to select: _selectedIn falls back to
+        // world.people.first, which throws on an empty roster.
+        // Pass an absent focused UID so the sheet opens on its
+        // designed empty state instead.
+        focusedUid: world.people.isEmpty
+            ? ''
+            : _uidOf(
+                _selectedIn(world),
+              ),
         initialAllConnections: _rosterAllConnections,
         onViewChanged: (all) => _rosterAllConnections = all,
         nameBuilder: (person) => _displayName(person, connectedUids),
         basisBuilder: (person) => _basisLine(person, world, connectedUids),
         avatarBuilder: _personPhoto,
-        onRespondInvite: (invite, accept) async {
-          await _respondToCircleInvitation(
-            invite: invite,
-            accept: accept,
-          );
-          return true;
-        },
+        onRespondInvite: (invite, accept) => _respondToCircleInvitation(
+          invite: invite,
+          accept: accept,
+        ),
         onManage: _openManager,
         onOpenProfile: (person) => _openProfile(
           person,
@@ -653,12 +657,17 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     }
   }
 
-  Future<void> _respondToCircleInvitation({
+  /// Responds to a Circle invitation. Returns true only when the
+  /// response actually landed; a caught failure shows the snackbar
+  /// and returns false so callers holding a local copy of the
+  /// invitation (the roster sheet) keep the row — and its retry —
+  /// instead of diverging from the pinned notice.
+  Future<bool> _respondToCircleInvitation({
     required CircleInviteSummary invite,
     required bool accept,
   }) async {
     if (_respondingCircleInviteId != null) {
-      return;
+      return false;
     }
 
     setState(() {
@@ -681,7 +690,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         );
       }
 
-      if (!mounted) return;
+      if (!mounted) return true;
 
       HapticFeedback.mediumImpact();
 
@@ -706,6 +715,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           ),
         ),
       );
+
+      return true;
     } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint(
@@ -716,7 +727,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         );
       }
 
-      if (!mounted) return;
+      if (!mounted) return false;
 
       setState(() {
         _respondingCircleInviteId = null;
@@ -729,6 +740,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           ),
         ),
       );
+
+      return false;
     }
   }
 
@@ -1086,7 +1099,12 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     );
   }
 
-  Future<void> _openProfile(
+  /// Opens a profile and returns how it closed ('blocked',
+  /// 'ended', or null). A relationship-ending result reloads this
+  /// surface; callers presenting snapshot UI on top of it (the
+  /// roster sheet) use the returned value to drop the person from
+  /// their own copy immediately.
+  Future<String?> _openProfile(
     Map<String, dynamic> person, {
     bool isConfirmedConnection = false,
   }) async {
@@ -1106,11 +1124,13 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       );
     }
 
-    if (!mounted) return;
+    if (!mounted) return result;
 
     if (result == 'blocked' || result == 'ended') {
       _reload();
     }
+
+    return result;
   }
 
   List<_CircleWorld> _worlds(
@@ -3717,7 +3737,7 @@ class _WorldPeopleSheet extends StatefulWidget {
   final Future<bool> Function(CircleInviteSummary invite, bool accept)
       onRespondInvite;
   final VoidCallback onManage;
-  final ValueChanged<Map<String, dynamic>> onOpenProfile;
+  final Future<String?> Function(Map<String, dynamic>) onOpenProfile;
   final VoidCallback? onInvitePeople;
 
   @override
@@ -4099,9 +4119,22 @@ class _WorldPeopleSheetState extends State<_WorldPeopleSheet> {
                                 visualDensity: VisualDensity.compact,
                               )
                             : null,
-                        onTap: () {
+                        onTap: () async {
                           if (_allConnections) {
-                            widget.onOpenProfile(person);
+                            final navigator = Navigator.of(context);
+                            final result = await widget.onOpenProfile(person);
+                            if (!mounted) return;
+                            if (result == 'blocked' || result == 'ended') {
+                              // The relationship just ended. This
+                              // sheet renders snapshot lists, so the
+                              // person would otherwise linger here as
+                              // "Connected to you" with live Message /
+                              // End actions. Dismiss the sheet onto
+                              // the My Circle surface, which
+                              // _openProfile has already reloaded
+                              // without them.
+                              navigator.pop();
+                            }
                           } else {
                             Navigator.of(context).pop(person);
                           }

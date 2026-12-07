@@ -44,7 +44,7 @@ test('recipient can accept or decline', () => {
 test('accepted Circle becomes active only after backend response', () => {
   const responseMethod =
     screen.match(
-      /Future<void> _respondToCircleInvitation\([\s\S]*?Future<bool> _confirmCircleAction/,
+      /Future<bool> _respondToCircleInvitation\([\s\S]*?Future<bool> _confirmCircleAction/,
     )?.[0] ?? '';
 
   assert.ok(

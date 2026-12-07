@@ -39,6 +39,7 @@ Future<void> pumpCircle(
   required List<Map<String, dynamic>> connections,
   CircleMembershipSnapshot? snap,
   MyCircleRespondAction? respondToInviteAction,
+  MyCircleProfileOpenAction? openProfileAction,
 }) async {
   tester.view.physicalSize = const Size(1100, 1800);
   tester.view.devicePixelRatio = 1;
@@ -55,6 +56,7 @@ Future<void> pumpCircle(
           loadSnapshot: () async => snap ?? snapshot(),
           loadVisiblePhotos: (_) async => const <VisibleProfilePhoto>[],
           respondToInviteAction: respondToInviteAction,
+          openProfileAction: openProfileAction,
           onFindPeople: () {},
         ),
       ),
@@ -345,6 +347,133 @@ void main() {
       await tester.tap(find.text('See all'));
       await tester.pumpAndSettle();
       expect(find.text("You're invited to join Crew 4"), findsOneWidget);
+    });
+  });
+
+  group('Codex review regressions', () {
+    testWidgets('empty shared world: Everyone · 0 opens the roster empty state',
+        (tester) async {
+      await pumpCircle(
+        tester,
+        connections: [person('jordan', 'Jordan')],
+        snap: snapshot(circles: const [
+          CircleSummary(
+            circleId: 'circle-1',
+            name: 'Friends',
+            ownerUid: 'owner-1',
+            role: 'owner',
+            memberCount: 1,
+            members: [],
+          ),
+        ]),
+      );
+      await tester.tap(find.text('Friends'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Everyone · 0'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final sheet = find.byType(DraggableScrollableSheet);
+      expect(find.text('Everyone in Friends'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.text('Friends is just you right now.'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.text('All connections · 1'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.text('Invite people'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'failed invitation response keeps the roster row and the notice',
+        (tester) async {
+      const invite = CircleInviteSummary(
+        inviteId: 'invite-1',
+        circleId: 'circle-9',
+        circleName: 'Boston Crew',
+        inviterUid: 'alex',
+      );
+      await pumpCircle(
+        tester,
+        connections: [person('alex', 'Alex')],
+        snap: snapshot(invites: const [invite]),
+        respondToInviteAction: ({
+          required String inviteId,
+          required bool accept,
+        }) async =>
+            throw StateError('backend unavailable'),
+      );
+      await tester.tap(find.text('Everyone · 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Invitations'), findsOneWidget);
+      await tester.tap(find.text('Accept').last);
+      await tester.pumpAndSettle();
+      // The roster row stays (with its retry) and the pinned notice
+      // still shows the invitation: the two homes do not diverge.
+      expect(find.text('Invitations'), findsOneWidget);
+      expect(
+        find.text("You're invited to join Boston Crew"),
+        findsNWidgets(2),
+      );
+      expect(
+        find.text('Could not update that Circle invitation.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'ending a connection from the roster dismisses the sheet onto '
+        'the reloaded surface', (tester) async {
+      final connections = [person('jordan', 'Jordan')];
+      await pumpCircle(
+        tester,
+        connections: connections,
+        openProfileAction: (person) async {
+          connections.removeWhere((item) => item['uid'] == 'jordan');
+          return 'ended';
+        },
+      );
+      await tester.tap(find.text('Everyone · 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All connections · 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Jordan'));
+      await tester.pumpAndSettle();
+      // Sheet dismissed; the reloaded surface no longer carries
+      // Jordan as a connection at all.
+      expect(find.text('Everyone in My Circle'), findsNothing);
+      expect(find.text('Your universe is waiting'), findsOneWidget);
+    });
+
+    testWidgets('blocking a connection from the roster dismisses the sheet',
+        (tester) async {
+      await pumpCircle(
+        tester,
+        connections: [person('jordan', 'Jordan')],
+        openProfileAction: (person) async => 'blocked',
+      );
+      await tester.tap(find.text('Everyone · 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All connections · 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Jordan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Everyone in My Circle'), findsNothing);
+      expect(find.widgetWithText(ListTile, 'Jordan'), findsNothing);
     });
   });
 
