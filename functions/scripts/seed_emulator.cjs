@@ -74,7 +74,11 @@ const allowedDiscoverFixtureCounts = new Set([2, 5, 10, 15, 45]);
 const allowedDiscoverFixtureRadii = new Set([5, 10, 20, 30, 50, 100]);
 
 function readDiscoverFixtureCount() {
-  const raw = process.env.POLYCIRCLE_DISCOVER_FIXTURE_COUNT ?? '2';
+  // Default 15: the founder's local rig starts with the full demo cast
+  // (Alex, Riley, and the 13 cast members below) so Discover and My Circle
+  // look like a living app on first open. CI pins 2 explicitly for the
+  // acceptance journeys, so the default only shapes local visual testing.
+  const raw = process.env.POLYCIRCLE_DISCOVER_FIXTURE_COUNT ?? '15';
   const count = Number(raw);
   if (!Number.isInteger(count) || !allowedDiscoverFixtureCounts.has(count)) {
     throw new Error(
@@ -107,7 +111,7 @@ const discoverPortraitDirectory = path.join(
 // No real member or founder coordinates belong in fixture data.
 const localDiscoverOrigin = {latitude: 12.3456, longitude: -45.6789};
 const discoverFixtureDistancesMiles = [
-  2, 7, 15, 28, 60, 3, 9, 18, 35, 75, 4, 12, 24, 45, 90,
+  2, 7, 15, 3, 18, 9, 4, 12, 6, 19, 11, 5, 14, 8, 17,
   1, 6, 14, 27, 58, 3.5, 8, 19, 38, 78, 4.5, 11, 23, 48, 92,
   2.5, 7.5, 16, 30, 62, 4, 10, 21, 42, 82, 5, 13, 26, 50, 95,
 ];
@@ -220,20 +224,40 @@ const people = [
 // These people exist only inside the guarded emulator seed. They are never
 // referenced by production code and allow realistic Orbit density checks
 // without weakening profile, discovery, or protected-media behavior.
+// The demo cast: the first 13 Discover stress slots are fully written
+// people — real names, ages, bios, and a real portrait photograph each
+// (see fixtures/discover_portraits/README.md for photo sources). They are
+// fictional local fixtures, seeded only inside the guarded emulator, and
+// they carry the app's representation standard into the local rig: Black,
+// Latino, Asian, and white members in genuine proportion, never tokens.
+// Slots 14+ remain lightweight stress profiles for density testing.
+const discoverCastDetails = [
+  {displayName: 'Marcus', age: 34, city: 'Boston', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Gay', relationshipStructure: 'Polyamorous', relationshipStatus: 'Partnered', partnered: true, headline: 'Good food, honest talk, room for everybody', bio: 'Kitchen-table person. I host Sunday dinners that run long, mentor two engineering students, and believe a polycule runs on clear words and full plates.', interests: ['Cooking', 'Live music', 'Community'], intentionTags: ['Dating', 'Friendship'], lookingForNote: 'People who say what they mean and feed their friends.', portraitFile: 'cast-01.jpg'},
+  {displayName: 'Deja', age: 29, city: 'Somerville', region: 'MA', genderIdentity: 'Woman', pronouns: 'she/her', orientation: 'Bisexual', relationshipStructure: 'Solo poly', relationshipStatus: 'Dating', partnered: false, headline: 'Plant mom, brunch enthusiast, direct communicator', bio: 'Dance teacher by weeknight, community-garden devotee by weekend. I date on my own terms and I am upfront about all of them.', interests: ['Dance', 'Gardens', 'Film'], intentionTags: ['Dating', 'Friendship'], lookingForNote: 'Kind, curious people who text back and mean it.', portraitFile: 'cast-02.jpg'},
+  {displayName: 'Terrence', age: 38, city: 'Cambridge', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Queer', relationshipStructure: 'Non-hierarchical poly', relationshipStatus: 'Partnered', partnered: true, headline: 'Vinyl, chess, and conversations that go somewhere', bio: 'Librarian, record collector, decent chess player. Two long-term partners, a lot of love, and a standing Friday game night.', interests: ['Jazz', 'Books', 'Cooking'], intentionTags: ['Friendship', 'Dating'], lookingForNote: 'Unhurried connection with people who read the group chat.', portraitFile: 'cast-03.jpg'},
+  {displayName: 'Amara', age: 31, city: 'Jamaica Plain', region: 'MA', genderIdentity: 'Woman', pronouns: 'she/her', orientation: 'Pansexual', relationshipStructure: 'Polyamorous', relationshipStatus: 'Open to connections', partnered: false, headline: 'Golden-hour photographer chasing light and good people', bio: 'I shoot portraits around the city at dusk and collect people the way I collect light — carefully, and for keeps. New to poly, learning out loud.', interests: ['Photography', 'Travel', 'Poetry'], intentionTags: ['Dating', 'Community'], lookingForNote: 'Patient, warm people who like being seen clearly.', portraitFile: 'cast-04.jpg'},
+  {displayName: 'Kwame', age: 33, city: 'Boston', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Gay', relationshipStructure: 'Open relationship', relationshipStatus: 'Partnered', partnered: true, headline: 'Runner, strategist, softie at game night', bio: 'Marathon training at dawn, board-game strategy by night. Partnered eight years; we are open, honest, and very calendar-driven.', interests: ['Running', 'Games', 'Architecture'], intentionTags: ['Friendship', 'Dating'], lookingForNote: 'Friends first — and people who respect a shared calendar.', portraitFile: 'cast-05.jpg'},
+  {displayName: 'Diego', age: 32, city: 'Somerville', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Gay', relationshipStructure: 'Polyamorous', relationshipStatus: 'Dating', partnered: true, headline: 'Smiles first, salsa second, communication always', bio: 'Born in San Juan, raised on Boston winters. I teach beginner salsa on Thursdays and believe most problems shrink after a good meal and a straight answer.', interests: ['Dance', 'Cooking', 'Live music'], intentionTags: ['Dating', 'Community'], lookingForNote: 'Joyful people who are honest about their capacity.', portraitFile: 'cast-06.jpg'},
+  {displayName: 'Lucía', age: 30, city: 'Cambridge', region: 'MA', genderIdentity: 'Woman', pronouns: 'she/her', orientation: 'Bisexual', relationshipStructure: 'Relationship anarchy', relationshipStatus: 'Open to connections', partnered: false, headline: 'Big laugh, bigger heart, clear about what she wants', bio: 'Stand-up open mics, abuela-approved empanadas, and relationships that get to define themselves. I will always tell you where you stand with me.', interests: ['Comedy', 'Food', 'Travel'], intentionTags: ['Dating', 'Friendship'], lookingForNote: 'People who laugh easily and label nothing before its time.', portraitFile: 'cast-07.jpg'},
+  {displayName: 'Rafael', age: 36, city: 'Boston', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Queer', relationshipStructure: 'Solo poly', relationshipStatus: 'Dating', partnered: false, headline: "If I'm laughing, I'm interested", bio: 'Theater kid grown into a set designer. Solo poly, close to my people, and happiest building something — a show, a meal, a connection — with my hands.', interests: ['Theater', 'Comedy', 'Hiking'], intentionTags: ['Dating', 'Friendship'], lookingForNote: 'Playful, self-aware people with their own full lives.', portraitFile: 'cast-08.jpg'},
+  {displayName: 'Carmen', age: 35, city: 'Jamaica Plain', region: 'MA', genderIdentity: 'Woman', pronouns: 'she/her', orientation: 'Bisexual', relationshipStructure: 'Open relationship', relationshipStatus: 'Partnered', partnered: true, headline: 'Warm, grounded, and always planning the next gathering', bio: 'Social worker, mutual-aid volunteer, and the friend who remembers everyone\u2019s milestones. Partnered a decade; our door and our table are open.', interests: ['Volunteering', 'Cooking', 'Music'], intentionTags: ['Community', 'Friendship'], lookingForNote: 'Community-minded people who show up for each other.', portraitFile: 'cast-09.jpg'},
+  {displayName: 'Mateo', age: 28, city: 'Medford', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Bisexual', relationshipStructure: 'Exploring', relationshipStatus: 'Open to connections', partnered: false, headline: "Quiet at first, all-in once the conversation's real", bio: 'Film projectionist and bouldering regular. New to non-monogamy and reading everything — ask me what I have learned so far.', interests: ['Film', 'Coffee', 'Climbing'], intentionTags: ['Friendship', 'Dating'], lookingForNote: 'Patient people who enjoy a slow start.', portraitFile: 'cast-10.jpg'},
+  {displayName: 'Mei', age: 30, city: 'Cambridge', region: 'MA', genderIdentity: 'Nonbinary', pronouns: 'they/them', orientation: 'Queer', relationshipStructure: 'Solo poly', relationshipStatus: 'Dating', partnered: false, headline: 'Ceramics, night markets, and unhurried connection', bio: 'Potter and night-market wanderer. I keep my own studio, my own schedule, and my word. Looking for people who find independence attractive.', interests: ['Ceramics', 'Podcasts', 'Nature'], intentionTags: ['Dating', 'Friendship'], lookingForNote: 'Gentle, direct people who savor the slow build.', portraitFile: 'cast-11.jpg'},
+  {displayName: 'Kenji', age: 27, city: 'Somerville', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Gay', relationshipStructure: 'Polyamorous', relationshipStatus: 'Open to connections', partnered: true, headline: 'Design nerd, noodle enthusiast, earnest texter', bio: 'Product designer who judges ramen shops professionally (unpaid, unasked). One partner, a metamour I adore, and room for the right person.', interests: ['Design', 'Food', 'Gaming'], intentionTags: ['Dating', 'Community'], lookingForNote: 'Thoughtful people who communicate early and often.', portraitFile: 'cast-12.jpg'},
+  {displayName: 'Owen', age: 34, city: 'Boston', region: 'MA', genderIdentity: 'Man', pronouns: 'he/him', orientation: 'Bisexual', relationshipStructure: 'Open relationship', relationshipStatus: 'Partnered', partnered: true, headline: 'Spreadsheet brain, campfire heart', bio: 'Architect who plans group trips like military campaigns and then naps through half of them. Partnered, open, and big on follow-through.', interests: ['Architecture', 'Coffee', 'Jazz'], intentionTags: ['Friendship', 'Dating'], lookingForNote: 'Dependable, playful people who keep their promises.', portraitFile: 'cast-13.jpg'},
+];
+
+// Portrait files for the people who predate the cast list. Kept out of the
+// person objects on purpose: seedPerson writes person objects into the
+// production profile schema, and fixture bookkeeping must never leak into
+// a profile document.
+const fixturePortraitFiles = {
+  'local-alex': 'cast-alex.jpg',
+  'local-riley': 'cast-riley.jpg',
+  'local-jordan': 'cast-jordan.jpg',
+};
+
 const discoverStressDetails = [
-  ['Morgan', 34, 'Boston', 'MA', 'they/them', 'Solo poly', 'Museum afternoons and honest conversation', ['Art', 'Cycling', 'Community']],
-  ['Jules', 29, 'Brookline', 'MA', 'she/they', 'Non-hierarchical poly', 'Soft mornings, bold food, clear intentions', ['Cooking', 'Books', 'Gardens']],
-  ['Avery', 32, 'Cambridge', 'MA', 'he/they', 'Relationship anarchy', 'Curious people make the best stories', ['Film', 'Travel', 'Design']],
-  ['Quinn', 28, 'Somerville', 'MA', 'they/them', 'Exploring', 'Here for friendship, laughter, and possibility', ['Comedy', 'Coffee', 'Hiking']],
-  ['Sage', 36, 'Jamaica Plain', 'MA', 'she/her', 'Polyamorous', 'Building community one dinner at a time', ['Food', 'Music', 'Volunteering']],
-  ['Rowan', 30, 'Medford', 'MA', 'he/him', 'Open relationship', 'Live music and emotionally fluent humans', ['Concerts', 'Photography', 'Running']],
-  ['Devon', 27, 'Boston', 'MA', 'they/he', 'Solo poly', 'Making room for meaningful surprises', ['Theater', 'Games', 'Travel']],
-  ['Skyler', 33, 'Quincy', 'MA', 'she/they', 'Polyamorous', 'Slow connection, big curiosity', ['Ceramics', 'Nature', 'Podcasts']],
-  ['Ellis', 31, 'Cambridge', 'MA', 'they/them', 'Relationship anarchy', 'Kindness, candor, and a little adventure', ['Climbing', 'Books', 'Cooking']],
-  ['Parker', 35, 'Boston', 'MA', 'he/him', 'Non-hierarchical poly', 'City walks and conversations that wander', ['Architecture', 'Coffee', 'Jazz']],
-  ['Drew', 26, 'Somerville', 'MA', 'she/her', 'Exploring', 'Community first, chemistry welcome', ['Dance', 'Movies', 'Food']],
-  ['Taylor', 38, 'Newton', 'MA', 'they/she', 'Open relationship', 'Grounded, playful, and always learning', ['Gardening', 'Travel', 'Live music']],
-  ['Reese', 29, 'Malden', 'MA', 'he/they', 'Polyamorous', 'Looking for warmth, wit, and intention', ['Gaming', 'Art', 'Community']],
   ['Remy', 34, 'Watertown', 'MA', 'they/them', 'Solo poly', 'Making space for care and good questions', ['Poetry', 'Hiking', 'Food']],
   ['Noa', 30, 'Arlington', 'MA', 'she/her', 'Polyamorous', 'A little wonder goes a long way', ['Science', 'Dance', 'Travel']],
   ['Mika', 37, 'Boston', 'MA', 'he/him', 'Open relationship', 'Thoughtful plans and spontaneous detours', ['Music', 'Running', 'Cooking']],
@@ -266,30 +290,45 @@ const discoverStressDetails = [
   ['Rory', 33, 'Watertown', 'MA', 'they/he', 'Open relationship', 'Good questions and unhurried connection', ['Hiking', 'Photography', 'Coffee']],
 ];
 
-const discoverStressPeople = discoverStressDetails.map((details, index) => {
-  const [displayName, age, city, region, pronouns, relationshipStructure, headline, interests] = details;
+const discoverCastPeople = discoverCastDetails.map((details, index) => {
   const ordinal = String(index + 1).padStart(2, '0');
+  const {portraitFile, ...person} = details;
+  fixturePortraitFiles[`local-discover-${ordinal}`] = portraitFile;
   return {
     uid: `local-discover-${ordinal}`,
     email: `discover-${ordinal}@local.polycircle.test`,
-    displayName,
-    age,
-    city,
-    region,
-    headline,
-    bio: 'Emulator-only Orbit stress profile for local visual testing.',
-    genderIdentity: 'Self-described',
-    pronouns,
-    orientation: 'Queer',
-    relationshipStructure,
-    relationshipStatus: 'Open to connections',
-    partnered: index % 3 !== 0,
     openToConnections: true,
-    intentionTags: index % 2 === 0 ? ['Friendship', 'Dating'] : ['Community', 'Dating'],
-    interests,
-    lookingForNote: 'Intentional connection with room for people to be themselves.',
+    ...person,
   };
 });
+
+const discoverStressPeople = [
+  ...discoverCastPeople,
+  ...discoverStressDetails.map((details, index) => {
+    const [displayName, age, city, region, pronouns, relationshipStructure, headline, interests] = details;
+    const ordinal = String(index + discoverCastPeople.length + 1).padStart(2, '0');
+    return {
+      uid: `local-discover-${ordinal}`,
+      email: `discover-${ordinal}@local.polycircle.test`,
+      displayName,
+      age,
+      city,
+      region,
+      headline,
+      bio: 'Emulator-only Orbit stress profile for local visual testing.',
+      genderIdentity: 'Self-described',
+      pronouns,
+      orientation: 'Queer',
+      relationshipStructure,
+      relationshipStatus: 'Open to connections',
+      partnered: index % 3 !== 0,
+      openToConnections: true,
+      intentionTags: index % 2 === 0 ? ['Friendship', 'Dating'] : ['Community', 'Dating'],
+      interests,
+      lookingForNote: 'Intentional connection with room for people to be themselves.',
+    };
+  }),
+];
 
 const baselineDiscoverPeople = people.filter(
   (person) => person.uid === 'local-alex' || person.uid === 'local-riley',
@@ -444,9 +483,27 @@ async function seedDiscoverLocations() {
   await batch.commit();
 }
 
+// Every profile-photo consumer (listMyProfilePhotos,
+// getProfilePhotoAccess, and the moderation review path) resolves photos
+// through the Admin SDK's DEFAULT bucket: FIREBASE_CONFIG's storageBucket
+// where configured, otherwise "<projectId>.appspot.com". Seeded photo
+// objects must land in that same bucket or the callables cannot see them
+// — an object in any other bucket is a photo that silently never renders.
+function resolveProfileMediaBucket() {
+  let configuredBucket = '';
+  try {
+    configuredBucket = process.env.FIREBASE_CONFIG
+      ? String(JSON.parse(process.env.FIREBASE_CONFIG).storageBucket ?? '')
+      : '';
+  } catch (_) {
+    // A malformed config must never make the fixture bucket less strict.
+  }
+  return storage.bucket(configuredBucket || `${projectId}.appspot.com`);
+}
+
 async function seedDiscoverPhotos() {
   const selectedUids = new Set(selectedDiscoverPeople.map((person) => person.uid));
-  const bucket = storage.bucket(`${projectId}.firebasestorage.app`);
+  const bucket = resolveProfileMediaBucket();
   const now = Timestamp.now();
 
   for (let index = 0; index < allDiscoverPeople.length; index += 1) {
@@ -463,9 +520,10 @@ async function seedDiscoverPhotos() {
       continue;
     }
 
-    const portraitOrdinal = String((index % 15) + 1).padStart(2, '0');
+    const portraitFileName = fixturePortraitFiles[person.uid]
+      ?? `profile-${String((index % 15) + 1).padStart(2, '0')}.jpg`;
     const bytes = await readFile(
-      path.join(discoverPortraitDirectory, `profile-${portraitOrdinal}.jpg`),
+      path.join(discoverPortraitDirectory, portraitFileName),
     );
     await saveDiscoverFixturePhoto(file, bytes, {
       contentType: 'image/jpeg',
@@ -476,6 +534,15 @@ async function seedDiscoverPhotos() {
         emulatorFixture: 'true',
       },
     });
+    // Fail loudly, like the moderation fixtures do: a Discover photo the
+    // callable cannot see would render as a silent initial on every card.
+    const [objectExists] = await file.exists();
+    if (!objectExists) {
+      throw new Error(
+        `Discover fixture ${photoId} did not land in bucket ${bucket.name} `
+        + `at ${storagePath}; refusing to seed an invisible portrait.`,
+      );
+    }
     await mediaRef.set({
       photoId,
       ownerUid: person.uid,
@@ -488,6 +555,44 @@ async function seedDiscoverPhotos() {
       emulatorFixture: true,
     });
   }
+
+  // Jordan is the seeded existing connection, not a Discover candidate,
+  // so the loop above never gives him a photo — yet his face is the one
+  // the founder sees most: the conversation, the connection list, and the
+  // Circle orbit. Seed his portrait through the same path.
+  const jordanPhotoId = 'local-jordan-photo-01';
+  const jordanPath = `users/local-jordan/profile/${jordanPhotoId}.jpg`;
+  const jordanFile = bucket.file(jordanPath);
+  const jordanBytes = await readFile(
+    path.join(discoverPortraitDirectory, fixturePortraitFiles['local-jordan']),
+  );
+  await saveDiscoverFixturePhoto(jordanFile, jordanBytes, {
+    contentType: 'image/jpeg',
+    metadata: {
+      ownerUid: 'local-jordan',
+      photoId: jordanPhotoId,
+      processed: 'true',
+      emulatorFixture: 'true',
+    },
+  });
+  const [jordanExists] = await jordanFile.exists();
+  if (!jordanExists) {
+    throw new Error(
+      `Jordan fixture ${jordanPhotoId} did not land in bucket ${bucket.name} `
+      + `at ${jordanPath}; refusing to seed an invisible portrait.`,
+    );
+  }
+  await db.collection('profile_media').doc(jordanPhotoId).set({
+    photoId: jordanPhotoId,
+    ownerUid: 'local-jordan',
+    status: 'active',
+    contentType: 'image/jpeg',
+    storagePath: jordanPath,
+    createdAt: now,
+    processedAt: now,
+    reviewedAt: now,
+    emulatorFixture: true,
+  });
 }
 
 async function seedModerationFixtures() {
@@ -503,24 +608,13 @@ async function seedModerationFixtures() {
   // profile_media_moderation.ts resolves photos through the Admin SDK's
   // DEFAULT bucket (getStorage().bucket()), which initializeApp()
   // derives from FIREBASE_CONFIG's storageBucket — in every environment
-  // configured for this repo that is "<projectId>.appspot.com".
-  // seedDiscoverPhotos writes to "<projectId>.firebasestorage.app", a
-  // different bucket in the Storage emulator; objects written there are
-  // invisible to the review path, its preview download 404s, and the
-  // rejected list call leaves the moderator queue empty. Mirror the
-  // functions-side resolution here: FIREBASE_CONFIG first, then the
+  // configured for this repo that is "<projectId>.appspot.com". An object
+  // written to any other bucket is invisible to the review path: its
+  // preview download 404s and the rejected list call leaves the
+  // moderator queue empty. resolveProfileMediaBucket mirrors the
+  // functions-side resolution: FIREBASE_CONFIG first, then the
   // conventional default bucket name for the project.
-  let configuredBucket = '';
-  try {
-    configuredBucket = process.env.FIREBASE_CONFIG
-      ? String(JSON.parse(process.env.FIREBASE_CONFIG).storageBucket ?? '')
-      : '';
-  } catch (_) {
-    // A malformed config must never make the fixture bucket less strict.
-  }
-  const bucket = storage.bucket(
-    configuredBucket || `${projectId}.appspot.com`,
-  );
+  const bucket = resolveProfileMediaBucket();
   const now = Date.now();
   const fixtures = [
     {
@@ -693,6 +787,78 @@ async function seedRelationshipCards() {
   });
 }
 
+const castCircleId = 'local-cast-circle';
+const castCircleMemberUids = [
+  'local-jordan',
+  'local-discover-01',
+  'local-discover-02',
+  'local-discover-06',
+  'local-discover-07',
+];
+
+async function resetCastCircleState() {
+  const memberships = await db.collection('circle_memberships')
+    .where('circleId', '==', castCircleId)
+    .get();
+  const batch = db.batch();
+  for (const doc of memberships.docs) batch.delete(doc.ref);
+  batch.delete(db.collection('circles').doc(castCircleId));
+  await batch.commit();
+}
+
+async function seedCastCircle() {
+  // A living Circle for the local rig: Cam owns it; Jordan (his existing
+  // connection) and four cast members are in it, so My Circle renders a
+  // populated orbit with faces instead of an empty state. Memberships
+  // mirror the exact documents createCircle and the invite-accept path
+  // write — same fields, same statuses — so every Circle read path treats
+  // the fixture as real. Members who are not selected Discover fixtures
+  // in a smaller run are skipped rather than seeded as ghosts.
+  const seededUids = new Set(seededPeople.map((person) => person.uid));
+  const memberUids = castCircleMemberUids.filter((uid) => seededUids.has(uid));
+  const now = FieldValue.serverTimestamp();
+
+  await db.collection('circles').doc(castCircleId).set({
+    circleId: castCircleId,
+    ownerUid: 'local-cam',
+    name: 'Chosen Family',
+    status: 'active',
+    visibility: 'private',
+    memberCount: memberUids.length + 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('circle_memberships')
+    .doc(`${castCircleId}_local-cam`)
+    .set({
+      circleId: castCircleId,
+      uid: 'local-cam',
+      role: 'owner',
+      status: 'active',
+      joinedAt: now,
+      acceptedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+  for (const uid of memberUids) {
+    await db.collection('circle_memberships')
+      .doc(`${castCircleId}_${uid}`)
+      .set({
+        circleId: castCircleId,
+        uid,
+        role: 'member',
+        status: 'active',
+        invitedByUid: 'local-cam',
+        joinedAt: now,
+        acceptedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+  }
+}
+
 async function resetDiscoverFixtureState() {
   const ownerUid = 'local-cam';
   const selectedUids = new Set(selectedDiscoverPeople.map((person) => person.uid));
@@ -770,6 +936,7 @@ async function resetDiscoverFixtureState() {
 
 async function main() {
   await resetDiscoverFixtureState();
+  await resetCastCircleState();
   for (const person of seededPeople) await seedPerson(person);
   await seedDiscoverLocations();
   await seedDiscoverPhotos();
@@ -777,6 +944,7 @@ async function main() {
   await seedIncomingInterest();
   await seedExistingConnection();
   await seedRelationshipCards();
+  await seedCastCircle();
 
   console.log(`Seeded Polycircle Firebase emulators only for project ${projectId}.`);
   console.log('Member login: cam@local.polycircle.test');
@@ -793,6 +961,10 @@ async function main() {
     `Discover protected portrait fixtures: ${discoverFixtureCount} fictional emulator-only photos.`,
   );
   console.log('Existing connection: Jordan.');
+  console.log(
+    'Cast Circle: "Chosen Family" — Cam (owner), Jordan, Marcus, Deja, '
+    + 'Diego, Lucía (fewer in smaller fixture runs).',
+  );
   console.log(
     'Moderation queue fixtures: Jordan (approve), Alex (reject), '
     + 'Riley (invalid path), Jordan (already rejected).',
