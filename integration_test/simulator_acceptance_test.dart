@@ -760,19 +760,22 @@ void main() {
         maxPumps: 160,
       );
       await tester.tap(find.text('Support & crisis help'));
-      await waitForFinder(
+      await waitForForegroundRouteSettled(
         tester,
         find.text(LearnContent.helpCardHeading),
         description: 'crisis help inside the Support section',
-        maxPumps: 160,
       );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
       await tester.pageBack();
-      await waitForFinder(
+      // Settle the Learn home as the foreground route before the
+      // second pageBack: on iOS the popped section route's Back
+      // button lingers in the tree next to the home's, and
+      // pageBack() demands exactly one — the PR #70 lesson this
+      // file already documents at the S3 segment below.
+      await waitForForegroundRouteSettled(
         tester,
         find.text('Support & crisis help'),
         description: 'Learn home after the Support section',
-        maxPumps: 160,
       );
       await tester.pageBack();
       await waitForFinder(
