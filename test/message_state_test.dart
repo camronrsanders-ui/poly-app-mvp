@@ -247,8 +247,7 @@ void main() {
   });
 
   group('§4 peer state refreshes while the chat sits open', () {
-    testWidgets(
-        'the foreground timer re-reads the projection on the interval',
+    testWidgets('the foreground timer re-reads the projection on the interval',
         (tester) async {
       var loaderCalls = 0;
       Future<ConversationPeerState> loader(String conversationId) async {
@@ -442,11 +441,11 @@ void main() {
                 );
               },
               saveMessagingSettings: (
-                  {presenceSharing, readReceiptsEnabled}) async =>
+                      {presenceSharing, readReceiptsEnabled}) async =>
                   const MessagingSettings(
-                    presenceSharing: 'connections',
-                    readReceiptsEnabled: true,
-                  ),
+                presenceSharing: 'connections',
+                readReceiptsEnabled: true,
+              ),
             ),
           ),
         ),
