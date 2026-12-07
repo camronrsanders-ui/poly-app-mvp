@@ -2,8 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const connections = fs.readFileSync(
-  'lib/screens/connections/connections_screen.dart',
+// Cycle 4 C4-1: the Connections tab is removed and its capabilities
+// are homed in My Circle (the merged people surface) and on the
+// person's profile (Ruling 1). This contract file keeps its name
+// for history; its assertions now pin the merged surface. The full
+// migration proof is docs/cycle-4/c4-1-capability-inventory.md.
+
+const myCircle = fs.readFileSync(
+  'lib/screens/circle/my_circle_screen.dart',
+  'utf8',
+);
+
+const profile = fs.readFileSync(
+  'lib/screens/profile/profile_detail_screen.dart',
+  'utf8',
+);
+
+const messages = fs.readFileSync(
+  'lib/screens/messages/messages_screen.dart',
   'utf8',
 );
 
@@ -12,54 +28,45 @@ const shell = fs.readFileSync(
   'utf8',
 );
 
-test('Connections owns a unique meaningful-moments experience', () => {
-  assert.match(connections, /Nurture what matters\./);
-  assert.match(connections, /SPOTLIGHT/);
-  assert.match(connections, /Celebrate/);
-  assert.match(connections, /Keep in touch/);
-  assert.match(connections, /Moments keep connections strong\./);
-  assert.match(connections, /Build your circle with intention/);
+test('Merged My Circle surface owns the people experience', () => {
+  assert.equal(
+    fs.existsSync('lib/screens/connections/connections_screen.dart'),
+    false,
+    'The Connections screen must stay removed.',
+  );
+  assert.match(myCircle, /All connections/);
+  assert.match(myCircle, /This Circle/);
+  assert.match(myCircle, /Manage relationships/);
+  assert.match(myCircle, /You're invited to join/);
+  assert.match(myCircle, /No one matches in/);
 });
 
-test('Connections preserves trusted connection actions', () => {
-  assert.match(connections, /final connections = ConnectionService\(\);/);
-  assert.match(
-    connections,
-    /_loadConnections = connections\.loadConnections;/,
-  );
-  assert.match(
-    connections,
-    /_endConnection = connections\.endConnection;/,
-  );
-  assert.match(connections, /final profileMedia = ProfileMediaService\(\);/);
-  assert.match(
-    connections,
-    /_loadVisiblePhotos = profileMedia\.listVisiblePhotos;/,
-  );
-  assert.match(connections, /_loadConnections\(\)/);
-  assert.match(connections, /await _endConnection\(otherUid\)/);
-  assert.match(connections, /_loadVisiblePhotos\(uid\)/);
-  assert.match(connections, /ensureConversation\(otherUid\)/);
-  assert.match(connections, /showConnectAction: false/);
+test('Profile preserves trusted connection actions (Ruling 1)', () => {
+  assert.match(profile, /isConfirmedConnection/);
+  assert.match(profile, /ensureConversation/);
+  assert.match(profile, /endConnection/);
+  assert.match(myCircle, /isConfirmedConnection: isConfirmedConnection/);
+  assert.match(myCircle, /showConnectAction: false/);
 });
 
-test('Connections avoids invented message content and uses trusted recency data', () => {
-  assert.match(connections, /lastMessageAtMs/);
-  assert.match(connections, /Your conversation is open/);
-  assert.match(connections, /You chose each other/);
-  assert.doesNotMatch(connections, /deep talked about purpose/);
+test('Merged surface carries no out-of-conversation check-in entry and no invented message content', () => {
+  assert.doesNotMatch(myCircle, /'Check in'/);
+  assert.doesNotMatch(profile, /'Check in'/);
+  assert.match(messages, /start a chat from My Circle/);
+  assert.doesNotMatch(messages, /Connections tab/);
 });
 
-test('Connections and Circle own their headers without regressing Discover shell styling', () => {
+test('Four-tab shell owns its headers without regressing Discover styling', () => {
   assert.match(shell, /final discoverSelected = _index == 0;/);
   assert.match(
     shell,
-    /final ownsItsHeader = discoverSelected \|\| _index == 1 \|\| _index == 2;/,
+    /final ownsItsHeader = discoverSelected \|\| _index == 1;/,
   );
   assert.match(
     shell,
-    /ConnectionsScreen\(onFindPeople: \(\) => _selectTab\(0\)\)/,
+    /MyCircleScreen\(onFindPeople: \(\) => _selectTab\(0\)\)/,
   );
+  assert.doesNotMatch(shell, /ConnectionsScreen/);
   assert.match(shell, /_MainNavigation\(/);
   assert.match(shell, /immersive: discoverSelected/);
   assert.match(shell, /discover-dark-navigation/);

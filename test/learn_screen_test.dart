@@ -150,7 +150,7 @@ void main() {
   );
 
   testWidgets(
-    'Main shell keeps five tabs and opens Learn only from the Profile '
+    'Main shell keeps four tabs and opens Learn only from the Profile '
     'book action',
     (tester) async {
       await tester.pumpWidget(
@@ -164,8 +164,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The bottom bar stays at five destinations: Learn is not a tab.
-      expect(find.byType(NavigationDestination), findsNWidgets(5));
+      // The bottom bar stays at four destinations: Learn is not a tab.
+      expect(find.byType(NavigationDestination), findsNWidgets(4));
       expect(
         find.descendant(
           of: find.byType(NavigationBar),
@@ -178,7 +178,7 @@ void main() {
       // Learn entry point — and it opens Learn as a full-screen route.
       await tester.tap(find.text('Profile').last);
       await tester.pumpAndSettle();
-      expect(find.text('Shell page 4'), findsOneWidget);
+      expect(find.text('Shell page 3'), findsOneWidget);
       expect(find.byTooltip('Learn'), findsOneWidget);
       expect(
         find.descendant(
@@ -198,13 +198,13 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Shell page 4'), findsOneWidget);
+      expect(find.text('Shell page 3'), findsOneWidget);
 
       // No other tab header carries a Learn action: the book on
       // Profile is the single entry point.
       await tester.tap(find.text('Messages').last);
       await tester.pumpAndSettle();
-      expect(find.text('Shell page 3'), findsOneWidget);
+      expect(find.text('Shell page 2'), findsOneWidget);
       expect(find.byTooltip('Learn'), findsNothing);
       expect(find.byTooltip('Get help & learn'), findsNothing);
       expect(find.byIcon(Icons.favorite_outline), findsNothing);

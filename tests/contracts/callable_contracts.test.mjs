@@ -27,7 +27,7 @@ const messagingService = read('lib/services/messaging_service.dart');
 const safetyService = read('lib/services/safety_service.dart');
 const profileMediaService = read('lib/services/profile_media_service.dart');
 const accountService = read('lib/services/account_service.dart');
-const connectionsScreen = read('lib/screens/connections/connections_screen.dart');
+const connectionsScreen = read('lib/screens/profile/profile_detail_screen.dart');
 
 const callableContracts = [
   {name: 'getDiscoverCandidates', client: discoveryService, backend: index},
@@ -282,7 +282,7 @@ test('Discovery and connection profile views do not expose private preference fi
   }
 });
 
-test('Connections screen does not bypass trusted profile views with direct Firestore profile reads', () => {
+test('Profile screen (the merged surface connection-action home) does not bypass trusted profile views with direct Firestore profile reads', () => {
   assert.doesNotMatch(connectionsScreen, /cloud_firestore/);
   assert.doesNotMatch(connectionsScreen, /collection\(['"]profiles['"]\)/);
 });

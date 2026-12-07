@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../services/circle_view_service.dart';
 import '../../services/connection_service.dart';
+import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
 import '../../widgets/why_our_worlds_cross.dart';
+import '../messages/chat_screen.dart';
 
 typedef ProfileReportAction = Future<void> Function({
   required String reportedUid,
@@ -21,14 +23,28 @@ typedef ProfileCircleLoader = Future<List<Map<String, dynamic>>> Function(
 typedef ProfileVisiblePhotosLoader = Future<List<VisibleProfilePhoto>> Function(
     String ownerUid);
 
+typedef ProfileEnsureConversation = Future<String> Function(String otherUid);
+
+typedef ProfileEndConnectionAction = Future<void> Function(String otherUid);
+
+typedef ProfileOpenConversationAction = Future<void> Function({
+  required String conversationId,
+  required String otherUid,
+  required String otherDisplayName,
+});
+
 class ProfileDetailScreen extends StatefulWidget {
   const ProfileDetailScreen({
     super.key,
     required this.profile,
     this.showConnectAction = true,
+    this.isConfirmedConnection = false,
   })  : _reportUser = null,
         _loadCircle = null,
         _loadVisiblePhotos = null,
+        _ensureConversation = null,
+        _endConnectionAction = null,
+        _openConversation = null,
         _showWorldCrossing = true;
 
   @visibleForTesting
@@ -36,19 +52,38 @@ class ProfileDetailScreen extends StatefulWidget {
     super.key,
     required this.profile,
     this.showConnectAction = false,
+    this.isConfirmedConnection = false,
     required ProfileReportAction reportUser,
     required ProfileCircleLoader loadCircle,
     required ProfileVisiblePhotosLoader loadVisiblePhotos,
+    ProfileEnsureConversation? ensureConversation,
+    ProfileEndConnectionAction? endConnection,
+    ProfileOpenConversationAction? openConversation,
   })  : _reportUser = reportUser,
         _loadCircle = loadCircle,
         _loadVisiblePhotos = loadVisiblePhotos,
+        _ensureConversation = ensureConversation,
+        _endConnectionAction = endConnection,
+        _openConversation = openConversation,
         _showWorldCrossing = false;
 
   final Map<String, dynamic> profile;
   final bool showConnectAction;
+
+  /// True only when the caller knows — from the connections list
+  /// itself, the same source of truth the roster and the orbit
+  /// topology use — that this person is a confirmed connection of
+  /// the viewer. Never derived from the profile map's own fields:
+  /// a co-member's member record and a connection record without a
+  /// conversation are indistinguishable that way. Only a confirmed
+  /// connection sees the Message and End connection actions.
+  final bool isConfirmedConnection;
   final ProfileReportAction? _reportUser;
   final ProfileCircleLoader? _loadCircle;
   final ProfileVisiblePhotosLoader? _loadVisiblePhotos;
+  final ProfileEnsureConversation? _ensureConversation;
+  final ProfileEndConnectionAction? _endConnectionAction;
+  final ProfileOpenConversationAction? _openConversation;
   final bool _showWorldCrossing;
 
   @override
@@ -143,6 +178,106 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not send interest right now.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  /// Opens this connection's conversation, reusing a trusted
+  /// existing conversation ID before asking for one to be created —
+  /// the same path the Connections card used before the merge.
+  Future<void> _message() async {
+    if (_uid.isEmpty || _acting || !widget.isConfirmedConnection) return;
+    setState(() => _acting = true);
+    try {
+      var conversationId =
+          widget.profile['conversationId']?.toString().trim() ?? '';
+      if (conversationId.isEmpty) {
+        final injectedEnsure = widget._ensureConversation;
+        conversationId = injectedEnsure != null
+            ? await injectedEnsure(_uid)
+            : await MessagingService().ensureConversation(_uid);
+      }
+      if (!mounted) return;
+      final displayName =
+          _text('displayName').isEmpty ? 'Connection' : _text('displayName');
+      final injectedOpen = widget._openConversation;
+      if (injectedOpen != null) {
+        await injectedOpen(
+          conversationId: conversationId,
+          otherUid: _uid,
+          otherDisplayName: displayName,
+        );
+      } else {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: conversationId,
+              otherUid: _uid,
+              otherDisplayName: displayName,
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this conversation right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  /// Ends this connection with the same confirm-dialog semantics
+  /// the Connections card menu used before the merge.
+  Future<void> _endConnection() async {
+    if (_uid.isEmpty || _acting || !widget.isConfirmedConnection) return;
+    final name =
+        _text('displayName').isEmpty ? 'this connection' : _text('displayName');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End connection?'),
+        content: Text(
+          'Ending your connection with $name will close the conversation and '
+          'revoke any Private Vault access in both directions. This cannot be '
+          'undone automatically.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('End connection'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _acting = true);
+    try {
+      final injectedEnd = widget._endConnectionAction;
+      if (injectedEnd != null) {
+        await injectedEnd(_uid);
+      } else {
+        await _connections.endConnection(_uid);
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop('ended');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not end this connection right now.'),
+          ),
         );
       }
     } finally {
@@ -465,6 +600,28 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
           if (location.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(location, textAlign: TextAlign.center),
+          ],
+          if (widget.isConfirmedConnection) ...[
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _acting ? null : _message,
+                    icon: const Icon(Icons.chat_bubble_outline_rounded),
+                    label: const Text('Message'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _acting ? null : _endConnection,
+                    icon: const Icon(Icons.link_off_rounded),
+                    label: const Text('End connection'),
+                  ),
+                ),
+              ],
+            ),
           ],
           const SizedBox(height: 18),
           _profilePhotos(),

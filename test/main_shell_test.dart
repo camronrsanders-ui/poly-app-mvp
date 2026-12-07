@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
-import 'package:polycircle/screens/connections/connections_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
 import 'package:polycircle/screens/messages/messages_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
@@ -127,7 +126,7 @@ Future<void> selectTab(
 }
 
 void main() {
-  testWidgets('Messages and Connections load fresh rows on entry and reselect',
+  testWidgets('Messages and My Circle load fresh rows on entry and reselect',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1400);
     tester.view.devicePixelRatio = 1;
@@ -142,7 +141,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: MainShell(pageBuilder: (index, onFindPeople) {
         return switch (index) {
-          1 => ConnectionsScreen.test(
+          1 => MyCircleScreen(
+              enableIdleOrbit: false,
+              uidProvider: () => 'shell-owner',
               onFindPeople: onFindPeople,
               loadConnections: () async {
                 connectionsLoads++;
@@ -150,10 +151,12 @@ void main() {
                   {'uid': 'connection', 'displayName': connectionsName}
                 ];
               },
-              endConnection: (_) async {},
+              loadProfile: (_) async => {'displayName': 'Owner'},
+              loadSnapshot: () async =>
+                  const CircleMembershipSnapshot(circles: [], invites: []),
               loadVisiblePhotos: (_) async => [],
             ),
-          3 => MessagesScreen(
+          2 => MessagesScreen(
               loadConnections: () async {
                 messagesLoads++;
                 return [
@@ -176,7 +179,7 @@ void main() {
     await tester.pumpAndSettle();
     await selectTab(tester, 'Messages');
     expect(find.text('Original chat member'), findsOneWidget);
-    await selectTab(tester, 'Connect');
+    await selectTab(tester, 'My Circle');
     expect(find.text('Original connection'), findsWidgets);
 
     messagesName = 'Refreshed chat member';
@@ -193,7 +196,7 @@ void main() {
     expect(blockedLoads, 3);
 
     connectionsName = 'Refreshed connection';
-    await selectTab(tester, 'Connect');
+    await selectTab(tester, 'My Circle');
     expect(find.text('Original connection'), findsNothing);
     expect(find.text('Refreshed connection'), findsWidgets);
     expect(connectionsLoads, 2);
@@ -219,7 +222,7 @@ void main() {
   );
 
   testWidgets(
-    'Navigation reaches all five primary destinations',
+    'Navigation reaches all four primary destinations',
     (tester) async {
       final builds = <int, int>{};
 
@@ -228,18 +231,15 @@ void main() {
         buildCounts: builds,
       );
 
-      await selectTab(tester, 'Connect');
+      await selectTab(tester, 'My Circle');
       expect(find.text('Test page 1'), findsOneWidget);
 
-      await selectTab(tester, 'Circle');
-      expect(find.text('Test page 2'), findsOneWidget);
-
       await selectTab(tester, 'Messages');
-      expect(find.text('Test page 3'), findsOneWidget);
+      expect(find.text('Test page 2'), findsOneWidget);
       expect(find.byTooltip('Safety center'), findsOneWidget);
 
       await selectTab(tester, 'Profile');
-      expect(find.text('Test page 4'), findsOneWidget);
+      expect(find.text('Test page 3'), findsOneWidget);
       expect(find.byTooltip('Safety center'), findsOneWidget);
     },
   );
@@ -255,10 +255,9 @@ void main() {
       );
 
       const tabs = <String, int>{
-        'Connect': 1,
-        'Circle': 2,
-        'Messages': 3,
-        'Profile': 4,
+        'My Circle': 1,
+        'Messages': 2,
+        'Profile': 3,
       };
 
       for (final entry in tabs.entries) {
@@ -285,7 +284,7 @@ void main() {
   );
 
   testWidgets(
-    'Connections Find people returns to refreshed Discover',
+    'My Circle Find people returns to refreshed Discover',
     (tester) async {
       final builds = <int, int>{};
 
@@ -294,7 +293,7 @@ void main() {
         buildCounts: builds,
       );
 
-      await selectTab(tester, 'Connect');
+      await selectTab(tester, 'My Circle');
       expect(find.text('Test page 1'), findsOneWidget);
 
       await tester.tap(find.text('Find people'));
@@ -328,10 +327,10 @@ void main() {
 
       // The reported journey: a "Find people" tap must be a real retry, not
       // a reveal of the latched failure. The stub renders its Find people
-      // button on the Connections page; the real shell hands Connections
-      // and My Circle the identical () => _selectTab(0) callback, so this
-      // exercises the same path the My Circle button uses.
-      await selectTab(tester, 'Connect');
+      // button on the My Circle page; the real shell hands My Circle
+      // the () => _selectTab(0) callback, so this exercises the same
+      // path the My Circle button uses.
+      await selectTab(tester, 'My Circle');
       await tester.tap(find.text('Find people'));
       await tester.pumpAndSettle();
 
@@ -340,7 +339,7 @@ void main() {
       expect(find.text('Discover could not load profiles'), findsNothing);
 
       // Direct tab entry retries too: leave and come back via the nav bar.
-      await selectTab(tester, 'Circle');
+      await selectTab(tester, 'My Circle');
       await selectTab(tester, 'Discover');
 
       expect(attempts.count, 3);
@@ -365,7 +364,7 @@ void main() {
           ),
           home: MainShell(
             pageBuilder: (index, onFindPeople) {
-              if (index != 2) return const Text('Discover route');
+              if (index != 1) return const Text('Discover route');
               return MyCircleScreen(
                 uidProvider: () => 'fictional-new-member',
                 loadConnections: () async => [],
@@ -382,7 +381,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await selectTab(tester, 'Circle');
+      await selectTab(tester, 'My Circle');
       expect(find.text('Your universe is waiting'), findsOneWidget);
 
       final findPeople = find.widgetWithText(FilledButton, 'Find people');
@@ -420,7 +419,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(safetyCalls, 1);
-      expect(find.text('Test page 3'), findsOneWidget);
+      expect(find.text('Test page 2'), findsOneWidget);
     },
   );
   testWidgets(
@@ -434,7 +433,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Discover feedback'), findsOneWidget);
 
-      await selectTab(tester, 'Connect');
+      await selectTab(tester, 'My Circle');
 
       expect(find.text('Test page 1'), findsOneWidget);
       expect(find.text('Discover feedback'), findsNothing);
@@ -443,7 +442,7 @@ void main() {
   );
 
   testWidgets(
-    'compact navigation does not wrap Connections on 320px phones',
+    'compact navigation does not wrap My Circle on 320px phones',
     (tester) async {
       tester.view.physicalSize = const Size(320, 640);
       tester.view.devicePixelRatio = 1;
@@ -452,9 +451,9 @@ void main() {
 
       await pumpShell(tester, buildCounts: <int, int>{});
 
-      expect(find.text('Connect'), findsOneWidget);
+      expect(find.text('My Circle'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await selectTab(tester, 'Connect');
+      await selectTab(tester, 'My Circle');
       expect(find.text('Test page 1'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

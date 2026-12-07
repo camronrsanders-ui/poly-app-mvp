@@ -22,7 +22,7 @@ test('incoming invitations are part of the universe model', () => {
 test('recipient can accept or decline', () => {
   assert.match(
     screen,
-    /class _IncomingCircleInvitesSheet/,
+    /class _CircleInvitationNotice/,
   );
 
   assert.match(
@@ -44,7 +44,7 @@ test('recipient can accept or decline', () => {
 test('accepted Circle becomes active only after backend response', () => {
   const responseMethod =
     screen.match(
-      /Future<void> _respondToCircleInvitation\([\s\S]*?Future<void> _openCircleInvitations/,
+      /Future<bool> _respondToCircleInvitation\([\s\S]*?Future<bool> _confirmCircleAction/,
     )?.[0] ?? '';
 
   assert.ok(
