@@ -1391,7 +1391,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               );
             }
 
-            if (composition.hasPlanets)
+            if (composition.hasPlanets) {
               widget.controller?._replaceNormalizedPositions(
                 <String, Offset>{
                   for (final node in projected)
@@ -1403,6 +1403,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                     ),
                 },
               );
+            }
 
             final nodeById = <String, _ProjectedNode>{
               for (final node in projected)
