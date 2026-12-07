@@ -45,14 +45,16 @@ class ConnectionService {
         .toList(growable: false);
   }
 
-  Future<void> endConnection(String otherUid) async {
+  Future<void> endConnection(String otherUid, {String? farewellNote}) async {
     final currentUid = _auth.currentUser?.uid;
     if (currentUid == null) throw StateError('No signed-in user.');
     if (currentUid == otherUid) throw ArgumentError('Invalid connection.');
 
     final callable = _functions.httpsCallable('endConnection');
-    final result =
-        await callable.call<Map<String, dynamic>>({'otherUid': otherUid});
+    final result = await callable.call<Map<String, dynamic>>({
+      'otherUid': otherUid,
+      if (farewellNote != null) 'farewellNote': farewellNote,
+    });
     if (result.data['ended'] != true) {
       throw StateError('Connection was not ended.');
     }

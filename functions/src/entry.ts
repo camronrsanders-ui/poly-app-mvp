@@ -26,3 +26,11 @@ export {
   getConversationPeerState,
   ackConversationReceipt,
 } from './message_state';
+export {
+  listMyPastConnections,
+  returnPassedProfile,
+  dismissPassedProfile,
+  requestReconnect,
+  respondToReconnect,
+  dismissEndedConnection,
+} from './past_connections';
