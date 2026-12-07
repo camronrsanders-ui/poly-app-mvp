@@ -121,6 +121,76 @@ test('severe patterns are refused with the same refusal copy', () => {
   refused('kill yourself');
 });
 
+// --- QA bypass regressions (PR #115): every string below was verified
+// to PASS the original filter and must be refused now. ---
+
+test('QA bypass: asterisk-censored profanity is refused', () => {
+  refused('f*ck you');
+  refused('f*ck off');
+  refused('f*ck');
+  refused('f**k');
+  refused('mother f*cker');
+});
+
+test('QA bypass: exclamation-mark leet (! for i) is refused', () => {
+  refused('sh!t');
+  refused('d!ck');
+  refused('d!ckhead');
+  refused('b!tch');
+  refused('b!tch please');
+  refused('p!ss off');
+  refused('sh!tty');
+});
+
+test('QA bypass: standalone "u" expands to "you" for abuse phrases', () => {
+  refused('screw u');
+  refused('hate u');
+  refused('i hate u');
+});
+
+test('QA bypass: unicode and confusable evasions are refused', () => {
+  refused('fück');
+  refused('fυck'); // Greek upsilon for u
+  refused('ｆｕｃｋ'); // fullwidth
+  refused('you suсk'); // Cyrillic с for c
+});
+
+test('QA bypass: leet-encoded severe and abuse text is refused', () => {
+  refused('I will k1ll you');
+  refused('1 will kill you');
+  refused('you are worth1ess'); // 1 stands for l here, not i
+});
+
+test('canonical evasions stay refused', () => {
+  refused('you suck');
+  refused('YOU SUCK');
+  refused('y0u suck');
+  refused('you 5uck');
+  refused('you-suck');
+  refused('y o u s u c k');
+  refused('f.u.c.k');
+  refused('5h1t');
+  refused('$crew you');
+  refused('a$$hole');
+  refused('@sshole');
+  refused("you're pathetic");
+});
+
+test('benign notes stay allowed, punctuation and all', () => {
+  for (const note of [
+    'Wishing you well',
+    'We wanted different things',
+    'Take care',
+    'Thanks for everything!',
+    'You were kind — thank you.',
+    '*hugs* Take care',
+    'Thank u, take care',
+    'We had a classy run, thank you',
+  ]) {
+    assert.equal(normalizeFarewellNote(note), note);
+  }
+});
+
 test('a fresh overlay has no request state', () => {
   const doc = freshDoc();
   assert.equal(requestStateFor(doc, ALICE, NOW), 'none');

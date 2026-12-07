@@ -159,21 +159,103 @@ const LEETSPEAK_FOLD: Record<string, string> = {
   '7': 't',
   '@': 'a',
   '$': 's',
+  '!': 'i',
+  '+': 't',
 };
 
-// Lowercase, fold common leetspeak substitutions, collapse whitespace.
-// Used for every matching pass so "F*CK", "5hit" and "  YOU   SUCK "
-// normalize onto the vocabulary.
-function normalizeForMatching(value: string): string {
+// Visual confusables (Greek / Cyrillic homoglyphs and a few Latin
+// lookalikes) folded onto the Latin letters they imitate, so a note
+// cannot hide a listed word behind a lookalike script. Keys are the
+// lowercase forms; input is lowercased before folding.
+const CONFUSABLE_FOLD: Record<string, string> = {
+  // Greek
+  'α': 'a',
+  'β': 'b',
+  'ε': 'e',
+  'η': 'n',
+  'ι': 'i',
+  'κ': 'k',
+  'μ': 'u',
+  'ν': 'v',
+  'ο': 'o',
+  'ρ': 'p',
+  'σ': 'o',
+  'ς': 'o',
+  'τ': 't',
+  'υ': 'u',
+  'χ': 'x',
+  'ω': 'w',
+  // Cyrillic
+  'а': 'a',
+  'в': 'b',
+  'с': 'c',
+  'е': 'e',
+  'һ': 'h',
+  'і': 'i',
+  'ј': 'j',
+  'к': 'k',
+  'м': 'm',
+  'н': 'h',
+  'о': 'o',
+  'р': 'p',
+  'ѕ': 's',
+  'т': 't',
+  'у': 'y',
+  'х': 'x',
+  // Latin lookalikes NFKD does not decompose
+  'ø': 'o',
+  'æ': 'ae',
+  'ß': 'ss',
+};
+
+// Unicode-normalize (NFKD splits fullwidth forms and accented letters
+// into base + combining marks), strip the combining marks, lowercase,
+// fold leetspeak and confusables, collapse whitespace. Used for every
+// matching pass so "fück", "ｆｕｃｋ", "you suсk", "5hit" and
+// "  YOU   SUCK " normalize onto the vocabulary. ("F*CK" is handled by
+// the wildcard pass below: '*' is a censored-letter placeholder, not a
+// foldable character.)
+function normalizeWithFold(
+  value: string,
+  leetFold: Record<string, string>,
+): string {
+  const decomposed = value
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase();
   let folded = '';
-  for (const char of value.toLowerCase()) {
-    folded += LEETSPEAK_FOLD[char] ?? char;
+  for (const char of decomposed) {
+    folded += CONFUSABLE_FOLD[char] ?? leetFold[char] ?? char;
   }
   return folded.replace(/\s+/g, ' ').trim();
 }
 
+function normalizeForMatching(value: string): string {
+  return normalizeWithFold(value, LEETSPEAK_FOLD);
+}
+
+// '1' is ambiguous leet: it stands for 'i' in "k1ll" but for 'l' in
+// "worth1ess". The alternate fold resolves it the other way; matching
+// runs against both variants and a refusal on either wins.
+const LEETSPEAK_FOLD_ALT: Record<string, string> = {
+  ...LEETSPEAK_FOLD,
+  '1': 'l',
+};
+
+function normalizeForMatchingAlt(value: string): string {
+  return normalizeWithFold(value, LEETSPEAK_FOLD_ALT);
+}
+
 function tokensOf(normalized: string): string[] {
   return normalized.split(/[^a-z]+/).filter((token) => token.length > 0);
+}
+
+// A vocabulary word as a pattern over text that may censor single
+// letters with '*': each vocabulary letter matches itself or a '*'.
+function wildcardPattern(vocab: string): RegExp {
+  return new RegExp(
+    [...vocab].map((char) => `(?:${char}|\\*)`).join(''),
+  );
 }
 
 function farewellNoteContainsRefusedLanguage(normalized: string): boolean {
@@ -183,19 +265,34 @@ function farewellNoteContainsRefusedLanguage(normalized: string): boolean {
     if (PROFANITY_WORD_SET.has(token)) return true;
   }
   // Abuse phrases on the spaced text (apostrophes removed so "youre"
-  // and "you're" are the same surface).
+  // and "you're" are the same surface). A standalone "u" expands to
+  // "you" for phrase matching, so "screw u" and "i hate u" land on the
+  // listed phrases; the expansion is phrase-only and never changes the
+  // stored note or the wordlist pass.
   const spaced = normalized.replace(/['’]/g, '');
+  const spacedExpanded = spaced.replace(/\bu\b/g, 'you');
   for (const phrase of FAREWELL_NOTE_ABUSE_PHRASES) {
-    if (spaced.includes(phrase.replace(/['’]/g, ''))) return true;
+    const plainPhrase = phrase.replace(/['’]/g, '');
+    if (spaced.includes(plainPhrase) || spacedExpanded.includes(plainPhrase)) {
+      return true;
+    }
   }
   // Abuse phrases on the letters-only squashed text: punctuation or
   // spaces between letters ("you-suck", "f u c k  y o u") cannot hide
   // a phrase. Phrases are multi-word, so ordinary words cannot squash
-  // into one by accident.
+  // into one by accident. The expanded variant applies the same "u"
+  // expansion token by token ("screw u" squashes to "screwyou").
   const squashed = tokens.join('');
+  const squashedExpanded = tokens
+    .map((token) => (token === 'u' ? 'you' : token))
+    .join('');
   for (const phrase of FAREWELL_NOTE_ABUSE_PHRASES) {
     const squashedPhrase = tokensOf(phrase.replace(/['’]/g, '')).join('');
-    if (squashedPhrase.length >= 5 && squashed.includes(squashedPhrase)) {
+    if (
+      squashedPhrase.length >= 5 &&
+      (squashed.includes(squashedPhrase) ||
+        squashedExpanded.includes(squashedPhrase))
+    ) {
       return true;
     }
   }
@@ -203,6 +300,45 @@ function farewellNoteContainsRefusedLanguage(normalized: string): boolean {
   // listed word or phrase; ordinary prose never tokenizes this way.
   if (tokens.length > 1 && tokens.every((token) => token.length === 1)) {
     if (PROFANITY_WORD_SET.has(squashed)) return true;
+  }
+  // Censored-letter wildcard pass: '*' stands in for a single letter
+  // ("f*ck", "f**k", "mother f*cker"), which the token passes above
+  // cannot see because '*' splits tokens. Only runs when the note
+  // actually contains a '*', so ordinary punctuation in benign notes
+  // gains no new false-positive surface. Each whitespace word's core
+  // (letters and '*' only, standalone "u" expanded) is checked against
+  // the wordlist, and the joined cores are checked against the
+  // wordlist and the squashed abuse phrases with '*' as a wildcard.
+  if (normalized.includes('*')) {
+    const cores = normalized
+      .split(' ')
+      .map((word) => word.replace(/[^a-z*]/g, ''))
+      .filter((core) => core.length > 0)
+      .map((core) => (core === 'u' ? 'you' : core));
+    for (const core of cores) {
+      if (core.includes('*')) {
+        for (const word of FAREWELL_NOTE_PROFANITY_WORDS) {
+          if (core.length === word.length && wildcardPattern(word).test(core)) {
+            return true;
+          }
+        }
+      }
+    }
+    const squashedStarred = cores.join('');
+    if (squashedStarred.includes('*')) {
+      for (const word of FAREWELL_NOTE_PROFANITY_WORDS) {
+        if (wildcardPattern(word).test(squashedStarred)) return true;
+      }
+      for (const phrase of FAREWELL_NOTE_ABUSE_PHRASES) {
+        const squashedPhrase = tokensOf(phrase.replace(/['’]/g, '')).join('');
+        if (
+          squashedPhrase.length >= 5 &&
+          wildcardPattern(squashedPhrase).test(squashedStarred)
+        ) {
+          return true;
+        }
+      }
+    }
   }
   return false;
 }
@@ -220,10 +356,22 @@ export function normalizeFarewellNote(raw: unknown): string {
       `Farewell note is too long (max ${FAREWELL_NOTE_MAX_LENGTH} characters).`,
     );
   }
-  if (severePatterns.some((pattern) => pattern.test(normalized))) {
+  const foldedVariants = [
+    normalizeForMatching(normalized),
+    normalizeForMatchingAlt(normalized),
+  ];
+  // Severe patterns run against BOTH the raw text and the folded text:
+  // leet-encoded threats ("I will k1ll you", "1 will kill you") only
+  // land on the patterns after folding.
+  if (
+    severePatterns.some((pattern) => pattern.test(normalized)) ||
+    foldedVariants.some((folded) =>
+      severePatterns.some((pattern) => pattern.test(folded)),
+    )
+  ) {
     throw new FarewellNoteRefusedError();
   }
-  if (farewellNoteContainsRefusedLanguage(normalizeForMatching(normalized))) {
+  if (foldedVariants.some((folded) => farewellNoteContainsRefusedLanguage(folded))) {
     throw new FarewellNoteRefusedError();
   }
   return normalized;

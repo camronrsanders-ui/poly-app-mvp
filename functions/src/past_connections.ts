@@ -486,24 +486,31 @@ export const requestReconnect = onCall(
     const nowMs = Date.now();
     const pair = pairId(uid, otherUid);
 
-    // The 5-pending-outgoing cap spans all of the caller's pairs, so it
-    // is counted before the per-pair transaction.
-    const outgoingSnapshot = await db
+    // The 5-pending-outgoing cap spans all of the caller's pairs. It is
+    // counted once here as a fast fail, and RE-counted inside the
+    // per-pair transaction below (all reads before the write): two
+    // concurrent calls for different pairs both read the transactional
+    // snapshot, so the second to commit sees the first's pending
+    // request on its transaction retry and is refused at the cap
+    // instead of both passing an outside count of 4.
+    const outgoingQuery = db
       .collection('ended_connections')
       .where('participantUids', 'array-contains', uid)
-      .limit(200)
-      .get();
+      .limit(200);
+    const capError = () =>
+      new HttpsError(
+        'failed-precondition',
+        'You already have 5 reconnection requests waiting. ' +
+          'Wait for an answer or for one to expire before sending another.',
+      );
+    const outgoingSnapshot = await outgoingQuery.get();
     const outgoingCount = countPendingOutgoing(
       outgoingSnapshot.docs.map((doc) => overlayFromData(doc.data())),
       uid,
       nowMs,
     );
     if (outgoingCount >= MAX_PENDING_OUTGOING_REQUESTS) {
-      throw new HttpsError(
-        'failed-precondition',
-        'You already have 5 reconnection requests waiting. ' +
-          'Wait for an answer or for one to expire before sending another.',
-      );
+      throw capError();
     }
 
     const matchRef = db.collection('matches').doc(pair);
@@ -513,6 +520,15 @@ export const requestReconnect = onCall(
     const historyRef = db.collection('pair_block_history').doc(pair);
 
     await db.runTransaction(async (tx) => {
+      const outgoingTxSnapshot = await tx.get(outgoingQuery);
+      const outgoingTxCount = countPendingOutgoing(
+        outgoingTxSnapshot.docs.map((doc) => overlayFromData(doc.data())),
+        uid,
+        nowMs,
+      );
+      if (outgoingTxCount >= MAX_PENDING_OUTGOING_REQUESTS) {
+        throw capError();
+      }
       const [match, overlaySnap, blockForward, blockReverse, history] =
         await Promise.all([
           tx.get(matchRef),
