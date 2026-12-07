@@ -54,15 +54,21 @@ test('Orbit stress fixtures are emulator-only and limited to reviewed densities'
   assert.match(seed, /seedDiscoverPhotos/);
   assert.match(seed, /collection\('profile_media'\)/);
   assert.match(seed, /status: 'active'/);
-  // Seeded photos must land in the bucket the profile-photo callables
-  // resolve (the Admin SDK default bucket: FIREBASE_CONFIG's
-  // storageBucket, else "<projectId>.appspot.com"). A previous revision
-  // pinned "<projectId>.firebasestorage.app" here; on the founder's
-  // 2026-12-05 device test every seeded portrait silently failed to
-  // render because the callables never look in that bucket.
-  assert.match(seed, /resolveProfileMediaBucket/);
-  assert.match(seed, /storageBucket/);
-  assert.doesNotMatch(seed, /firebasestorage\.app/);
+  // Seeded photos must land in every bucket the profile-photo callables
+  // could resolve. The callables read the Admin SDK's DEFAULT bucket,
+  // whose name comes from the FIREBASE_CONFIG the CLI injects into the
+  // Functions runtime — for this project that is the registered
+  // "<projectId>.firebasestorage.app" (see the staging
+  // GoogleService-Info.plist), NOT the "<projectId>.appspot.com"
+  // fallback. A previous revision of this contract pinned the seed to
+  // the .appspot.com spelling alone, on the inference that the callables
+  // never look elsewhere; on the founder's 2026-12-07 device test every
+  // seeded portrait still silently failed to render, because the
+  // runtime's bucket was the other spelling. The seed now writes each
+  // fixture object under every candidate name via the shared
+  // profile_media_buckets.cjs derivation.
+  assert.match(seed, /resolveProfileMediaBuckets/);
+  assert.match(seed, /profile_media_buckets\.cjs/);
   assert.doesNotMatch(read('lib/services/discovery_service.dart'), /local-discover-/);
 });
 

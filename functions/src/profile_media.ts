@@ -6,6 +6,7 @@ import {onObjectFinalized} from 'firebase-functions/v2/storage';
 import sharp from 'sharp';
 import {assertActiveCompliantMember} from './account_compliance';
 import {resolveEmulatorPhotoHost} from './emulator_host';
+import {photoTrace} from './photo_trace';
 import {moderatorRejectionReasonToStore} from './profile_media_rejection';
 
 const db = getFirestore();
@@ -346,6 +347,12 @@ export const processProfilePhoto = onObjectFinalized(
         updatedAt: FieldValue.serverTimestamp(),
         processedSizeBytes: output.length,
       }, {merge: true});
+      photoTrace('process.complete', {
+        photoId,
+        ownerUid: uid,
+        bucket: bucket.name,
+        storagePath: destinationPath,
+      });
       await source.delete({ignoreNotFound: true});
     } catch (error) {
       await source.delete({ignoreNotFound: true});
@@ -427,12 +434,18 @@ export const getProfilePhotoAccess = onCall(
     const ref = db.collection('profile_media').doc(photoId);
     const photo = await ref.get();
     if (!photo.exists || photo.get('status') !== 'active') {
+      photoTrace('access.unavailable', {
+        photoId,
+        exists: photo.exists,
+        status: photo.exists ? String(photo.get('status') ?? '') : null,
+      });
       throw new HttpsError('not-found', 'Profile photo is unavailable.');
     }
     const ownerUid = String(photo.get('ownerUid') ?? '');
     const storagePath = String(photo.get('storagePath') ?? '');
     requireProcessedPath(ownerUid, photoId, storagePath);
     if (!(await canViewOwnerProfile(requesterUid, ownerUid))) {
+      photoTrace('access.denied', {requesterUid, ownerUid, photoId});
       throw new HttpsError('permission-denied', 'Profile photo is unavailable.');
     }
 
@@ -465,6 +478,13 @@ export const getProfilePhotoAccess = onCall(
       const url =
         `http://${emulatorHost}:9199/v0/b/${encodedBucket}/o/` +
         `${encodedPath}?alt=media&token=${encodedToken}`;
+
+      photoTrace('access.mint', {
+        photoId,
+        ownerUid,
+        bucket: bucket.name,
+        urlHost: emulatorHost,
+      });
 
       return {
         url,
