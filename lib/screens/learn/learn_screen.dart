@@ -141,10 +141,8 @@ AppBar _skyAppBar(BuildContext context, String title) {
     title: Text(title),
     foregroundColor: Colors.white,
     iconTheme: const IconThemeData(color: Colors.white),
-    titleTextStyle: Theme.of(context)
-        .textTheme
-        .titleLarge
-        ?.copyWith(color: Colors.white),
+    titleTextStyle:
+        Theme.of(context).textTheme.titleLarge?.copyWith(color: Colors.white),
     flexibleSpace: const OrbitNightSky(),
   );
 }
@@ -207,8 +205,7 @@ class SupportSectionScreen extends StatefulWidget {
   const SupportSectionScreen({super.key});
 
   @override
-  State<SupportSectionScreen> createState() =>
-      _SupportSectionScreenState();
+  State<SupportSectionScreen> createState() => _SupportSectionScreenState();
 }
 
 class _SupportSectionScreenState extends State<SupportSectionScreen>
@@ -422,8 +419,7 @@ class GlossarySectionScreen extends StatefulWidget {
   const GlossarySectionScreen({super.key});
 
   @override
-  State<GlossarySectionScreen> createState() =>
-      _GlossarySectionScreenState();
+  State<GlossarySectionScreen> createState() => _GlossarySectionScreenState();
 }
 
 class _GlossarySectionScreenState extends State<GlossarySectionScreen> {

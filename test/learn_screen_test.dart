@@ -93,8 +93,7 @@ void main() {
         findsOneWidget,
       );
 
-      expect(find.text('6 crisis lines · 11 support entries'),
-          findsOneWidget);
+      expect(find.text('6 crisis lines · 11 support entries'), findsOneWidget);
       expect(find.text('8 books'), findsOneWidget);
       expect(find.text('33 terms'), findsOneWidget);
       expect(find.text('7 paths · 28 short reads'), findsOneWidget);
@@ -191,8 +190,7 @@ void main() {
       expect(crisisTop < supportTop, isTrue);
 
       // 988's row carries its own separate Call and Text buttons.
-      final nextCrisisTop =
-          tester.getTopLeft(find.text('Crisis Text Line')).dy;
+      final nextCrisisTop = tester.getTopLeft(find.text('Crisis Text Line')).dy;
       expect(
         actionLabelsBetween(tester, crisisTop, nextCrisisTop),
         containsAll(['Call', 'Text']),
@@ -200,8 +198,7 @@ void main() {
 
       // Call BlackLine (the last crisis row) also carries separate
       // Call and Text buttons, above the support groups.
-      final blackLineTop =
-          tester.getTopLeft(find.text('Call BlackLine')).dy;
+      final blackLineTop = tester.getTopLeft(find.text('Call BlackLine')).dy;
       expect(
         actionLabelsBetween(tester, blackLineTop, supportTop),
         containsAll(['Call', 'Text']),
