@@ -5,6 +5,7 @@ import {HttpsError, onCall} from 'firebase-functions/v2/https';
 import {assertActiveCompliantMember} from './account_compliance';
 import {canViewOwnerProfile} from './profile_access';
 import {resolveEmulatorPhotoHost} from './emulator_host';
+import {photoTrace} from './photo_trace';
 import {rejectionReasonCodeForDisplay} from './profile_media_rejection';
 
 const db = getFirestore();
@@ -71,6 +72,7 @@ export const listMyProfilePhotos = onCall(
     const viewingAnotherProfile = ownerUid !== uid;
 
     if (viewingAnotherProfile && !(await canViewOwnerProfile(db, uid, ownerUid))) {
+      photoTrace('list.denied', {viewerUid: uid, ownerUid});
       throw new HttpsError('permission-denied', 'Profile photos are unavailable.');
     }
 
@@ -94,10 +96,25 @@ export const listMyProfilePhotos = onCall(
       const activeDocs = snapshot.docs;
 
       const bucket = getStorage().bucket();
+      photoTrace('list.query', {
+        viewerUid: uid,
+        ownerUid,
+        bucket: bucket.name,
+        found: activeDocs.length,
+      });
       const photos = (await Promise.all(activeDocs.map(async (doc) => {
         const expectedPath = `users/${ownerUid}/profile/${doc.id}.jpg`;
         const storagePath = String(doc.get('storagePath') ?? '');
-        if (storagePath !== expectedPath) return null;
+        if (storagePath !== expectedPath) {
+          photoTrace('list.drop', {
+            ownerUid,
+            photoId: doc.id,
+            reason: 'storage_path_mismatch',
+            expectedPath,
+            actualPath: storagePath,
+          });
+          return null;
+        }
         try {
           const file = bucket.file(storagePath);
 
@@ -126,6 +143,13 @@ export const listMyProfilePhotos = onCall(
               `http://${emulatorHost}:9199/v0/b/${encodedBucket}/o/`
               + `${encodedPath}?alt=media&token=${encodedToken}`;
 
+            photoTrace('list.mint', {
+              ownerUid,
+              photoId: doc.id,
+              bucket: bucket.name,
+              urlHost: emulatorHost,
+            });
+
             return {
               photoId: doc.id,
               url,
@@ -145,12 +169,26 @@ export const listMyProfilePhotos = onCall(
             expiresInSeconds: 120,
             createdAtMs: timestampMillis(doc.get('createdAt')),
           };
-        } catch (_) {
+        } catch (error) {
           // Never expose a raw path or fail the entire profile because one
           // approved object is temporarily unavailable.
+          photoTrace('list.drop', {
+            ownerUid,
+            photoId: doc.id,
+            reason: 'storage_error',
+            bucket: bucket.name,
+            error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+          });
           return null;
         }
       }))).filter((photo): photo is NonNullable<typeof photo> => photo !== null);
+
+      photoTrace('list.result', {
+        viewerUid: uid,
+        ownerUid,
+        bucket: bucket.name,
+        returned: photos.length,
+      });
 
       return {photos};
     }
