@@ -38,6 +38,7 @@ class DiscoverScreen extends StatefulWidget {
   final Future<bool> Function(String uid)? likeUser;
   final Future<void> Function(String uid)? passUser;
   final ValueChanged<Map<String, dynamic>>? onViewProfile;
+
   /// Overrides the header Learn entry's action in tests. Production
   /// leaves this null: the entry pushes the Learn screen itself.
   final VoidCallback? openLearnAction;

@@ -202,8 +202,7 @@ void main() {
       );
       expect(learnButton.foregroundColor, const Color(0xFFF8F1FF));
 
-      final safetyEntry =
-          find.byKey(const ValueKey('safety-entry-button'));
+      final safetyEntry = find.byKey(const ValueKey('safety-entry-button'));
       expect(safetyEntry, findsOneWidget);
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
       expect(
@@ -224,8 +223,8 @@ void main() {
         learnButton.foregroundColor!,
         safetyButton.foregroundColor!,
       ]) {
-        final ratio = (fg.computeLuminance() + 0.05) /
-            (band.computeLuminance() + 0.05);
+        final ratio =
+            (fg.computeLuminance() + 0.05) / (band.computeLuminance() + 0.05);
         expect(ratio, greaterThan(4.5));
       }
 
@@ -257,8 +256,7 @@ void main() {
           home: Scaffold(
             body: DiscoverScreen(
               discovery: _FakeDiscoverRepository(),
-              locationProvider:
-                  _FakeLocationProvider(_readyLocation()),
+              locationProvider: _FakeLocationProvider(_readyLocation()),
               locationSession: DiscoverLocationSession(),
               likeUser: (_) async => false,
               passUser: (_) async {},

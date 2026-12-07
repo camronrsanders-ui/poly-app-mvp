@@ -4284,13 +4284,11 @@ class _EmptyUniverse extends StatelessWidget {
                   // (the scene theme's onSurface) on the night sky.
                   LearnEntryButton(
                     onPressed: onLearn,
-                    foregroundColor:
-                        Theme.of(context).colorScheme.onSurface,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
                   ),
                   SafetyEntryButton(
                     onPressed: onSafety,
-                    foregroundColor:
-                        Theme.of(context).colorScheme.onSurface,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
                   ),
                 ],
               ),

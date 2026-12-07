@@ -447,8 +447,7 @@ void main() {
       // "Safety"), and both entries are high-contrast near-white
       // (the dark scene theme's onSurface, 0xFFF8F1FF) on the night
       // sky — founder refinement, 2026-12-07.
-      final safetyEntry =
-          find.byKey(const ValueKey('safety-entry-button'));
+      final safetyEntry = find.byKey(const ValueKey('safety-entry-button'));
       expect(safetyEntry, findsOneWidget);
       expect(
         find.descendant(of: safetyEntry, matching: find.text('Safety')),
@@ -456,12 +455,14 @@ void main() {
       );
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
       expect(
-        tester.widget<LearnEntryButton>(find.byType(LearnEntryButton))
+        tester
+            .widget<LearnEntryButton>(find.byType(LearnEntryButton))
             .foregroundColor,
         const Color(0xFFF8F1FF),
       );
       expect(
-        tester.widget<SafetyEntryButton>(find.byType(SafetyEntryButton))
+        tester
+            .widget<SafetyEntryButton>(find.byType(SafetyEntryButton))
             .foregroundColor,
         const Color(0xFFF8F1FF),
       );

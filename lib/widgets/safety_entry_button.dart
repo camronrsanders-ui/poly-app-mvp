@@ -36,9 +36,7 @@ class SafetyEntryButton extends StatelessWidget {
         style: TextButton.styleFrom(
           foregroundColor: foregroundColor,
           backgroundColor: backgroundColor,
-          side: borderColor == null
-              ? null
-              : BorderSide(color: borderColor!),
+          side: borderColor == null ? null : BorderSide(color: borderColor!),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           minimumSize: const Size(0, 44),
         ),

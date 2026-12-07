@@ -265,8 +265,8 @@ void main() {
           learnButton.foregroundColor!,
           safetyButton.foregroundColor!,
         ]) {
-          final ratio = (fg.computeLuminance() + 0.05) /
-              (band.computeLuminance() + 0.05);
+          final ratio =
+              (fg.computeLuminance() + 0.05) / (band.computeLuminance() + 0.05);
           expect(ratio, greaterThan(4.5));
         }
 
