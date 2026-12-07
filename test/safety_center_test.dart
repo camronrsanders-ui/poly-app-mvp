@@ -85,7 +85,16 @@ void main() {
       await tester.tap(find.text('Get help & learn'));
       await tester.pumpAndSettle();
       expect(find.text('Learn'), findsOneWidget);
+
+      // Learn now opens on its constellation home (Cycle 4 §2): the
+      // crisis content lives in the first section, one tap in — the
+      // depth the spec sets inside Learn — while this Center's own
+      // first screen (asserted above) still leads with crisis help.
+      expect(find.text('Support & crisis help'), findsOneWidget);
+      await tester.tap(find.text('Support & crisis help'));
+      await tester.pumpAndSettle();
       expect(find.text('You deserve support.'), findsOneWidget);
+      expect(find.text('988 Suicide & Crisis Lifeline'), findsOneWidget);
     },
   );
 
