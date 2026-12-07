@@ -1408,8 +1408,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 ],
               );
             },
-            errorBuilder: (_, __, ___) =>
-                _personPhotoFailed(Theme.of(context)),
+            errorBuilder: (_, __, ___) => _personPhotoFailed(Theme.of(context)),
           );
         }
 
@@ -3768,8 +3767,7 @@ class _OrbitFocusControls extends StatelessWidget {
               tooltip: sceneMotionPaused
                   ? 'Resume scene motion'
                   : 'Pause scene motion',
-              onPressed:
-                  sceneMotionControlEnabled ? onToggleSceneMotion : null,
+              onPressed: sceneMotionControlEnabled ? onToggleSceneMotion : null,
               icon: Icon(
                 sceneMotionPaused
                     ? Icons.play_arrow_rounded

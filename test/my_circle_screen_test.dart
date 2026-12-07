@@ -1964,6 +1964,14 @@ void main() {
       (tester) async {
         for (final size in [const Size(375, 812), const Size(375, 667)]) {
           for (final count in [1, 5]) {
+            // Each configuration needs a fresh screen: the
+            // harness re-pumps the same widget type in the same
+            // slot, so the mounted screen's State survives and
+            // keeps the FIRST configuration's roster (its loaders
+            // are read once, in initState) — without the unmount
+            // the count-5 configurations would still be showing
+            // 'Everyone · 1' from the count-1 configuration.
+            await tester.pumpWidget(const SizedBox());
             await pumpCircle(
               tester,
               size: size,
@@ -1976,8 +1984,7 @@ void main() {
               of: find.text('Person 0'),
               matching: find.byWidgetPredicate(
                 (widget) =>
-                    widget is Container &&
-                    widget.constraints?.maxWidth == 112,
+                    widget is Container && widget.constraints?.maxWidth == 112,
               ),
             );
             expect(pill, findsOneWidget, reason: '$size count $count');

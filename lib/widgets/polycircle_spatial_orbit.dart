@@ -82,6 +82,15 @@ class SpatialOrbitVisuals {
 ///   planet plus its name pill below, and the widest projected
 ///   point sideways — must fit inside the orbit box, so the name
 ///   pill never has to spill out of the box to be seen.
+///
+/// The budgets are solved jointly, never sequentially: every
+/// clearance need and every box cap is linear in the planet size
+/// and the ring radius, so crossing each need with each cap
+/// gives a closed-form upper bound on the size, and the radius
+/// is then the smallest cap at that size. No clamp is applied
+/// afterwards, so no solved value can silently break a budget
+/// the way a minimum-size or minimum-radius floor would in a
+/// box too small for the sparse portrait sizes.
 class OrbitComposition {
   const OrbitComposition({
     required this.radius,
@@ -130,6 +139,19 @@ class OrbitComposition {
   /// Room reserved below the front portrait for the focused
   /// person's name pill: the 7px gap plus the pill itself.
   static const double _pillReserve = 40;
+
+  /// The smallest planet size that still reads as a portrait.
+  /// When the full budget (pill reserve included) cannot reach
+  /// it, the fit is retried without the reserve before any size
+  /// below this is accepted: in a box that short, clear planets
+  /// matter more than a pill that cannot fit anyway.
+  static const double _minUsableSize = 16;
+
+  /// The smallest size the degenerate fallback will paint. A
+  /// box too short for even the geometry budget collapses to
+  /// this size at a radius the full budget allows, so the scene
+  /// folds toward the center instead of spilling out of its box.
+  static const double _minSize = 4;
 
   /// The scale a node renders at for a unit orbit angle, mirroring
   /// the emphasis math in the node builder exactly (balanced depth
@@ -208,57 +230,23 @@ class OrbitComposition {
       if (x > maxUnitX) maxUnitX = x;
     }
 
-    // The ring may grow past the old radius when the box allows
-    // it — spacing between planets is bought with radius — but
-    // the widest projected point plus a planet radius, and the
-    // full vertical span plus the pill, must stay in the box.
-    var radius = math.min(width * .48, 176.0);
-    radius = math.min(
-      radius,
-      (width / 2 - _margin - base * frontScale / 2) / maxUnitX,
-    );
-    radius = math.min(
-      radius,
-      (height -
-              2 * _margin -
-              base * backScaleFocused / 2 -
-              base * frontScale / 2 -
-              _pillReserve) /
-          (frontUnit + backUnit),
-    );
-    radius = radius.clamp(24.0, 176.0).toDouble();
-
-    var allowed = base;
-
-    // The focused front planet must clear the center planet —
-    // and so must the focused planet at the BACK of the ring,
-    // where perspective pulls it closest to the center. (A planet
-    // passing behind YOU still may not touch YOU.)
-    allowed = math.min(
-      allowed,
-      (frontUnit * radius - _centerPortraitRadius - _gap) * 2 / frontScale,
-    );
-    allowed = math.min(
-      allowed,
-      (backUnit * radius - _centerPortraitRadius - _gap) *
-          2 /
-          backScaleFocused,
-    );
-
-    // Every pair must clear at every rotation phase. At most one
-    // planet of a pair is the focused one, so the larger scale of
-    // each pair takes the focused boost and the smaller does not.
+    // Every planet pair at every rotation phase, recorded as
+    // (projected distance per unit radius, combined painted
+    // scale). At most one planet of a pair is the focused one,
+    // so the larger scale of each pair takes the focused boost
+    // and the smaller does not.
+    final pairDistances = <double>[];
+    final pairScales = <double>[];
     if (count >= 2) {
       final focusedBoost = cinematic ? 1.06 : 1.12;
-      var pairAllowed = double.infinity;
-      const phaseSteps = 180;
+      const phaseSteps = 360;
       for (var step = 0; step < phaseSteps; step++) {
         final phase = step * 2 * math.pi / phaseSteps;
         final offsets = <Offset>[];
         final scales = <double>[];
         for (var index = 0; index < count; index++) {
           final theta = phase + index * 2 * math.pi / count;
-          offsets.add(_unitOffset(theta) * radius);
+          offsets.add(_unitOffset(theta));
           scales.add(
             _scaleAt(
               count: count,
@@ -270,29 +258,121 @@ class OrbitComposition {
         }
         for (var i = 0; i < count; i++) {
           for (var j = i + 1; j < count; j++) {
-            final distance = (offsets[i] - offsets[j]).distance;
             final larger = math.max(scales[i], scales[j]);
             final smaller = math.min(scales[i], scales[j]);
-            final candidate =
-                (distance - _gap) * 2 / (larger * focusedBoost + smaller);
-            if (candidate < pairAllowed) pairAllowed = candidate;
+            pairDistances.add((offsets[i] - offsets[j]).distance);
+            pairScales.add(larger * focusedBoost + smaller);
           }
         }
       }
-      allowed = math.min(allowed, pairAllowed);
     }
 
-    final size = allowed.clamp(16.0, base).toDouble();
+    // Solves the budgets jointly for one pill reserve. Every
+    // radius cap has the form R <= (E - size * F) / D and every
+    // clearance need the form R >= (A + size * B) / G:
+    // * caps: the vertical span (back headroom + front planet +
+    //   reserve) inside the height, the widest projected point
+    //   plus a planet radius inside the width, and the design
+    //   cap min(width * .48, 176) — spacing between planets is
+    //   bought with radius, so the ring may grow past the old
+    //   160 cap when the box allows it;
+    // * needs: the focused planet clearing the center portrait
+    //   at the front pass and at the BACK pass, where
+    //   perspective pulls it closest to the center (a planet
+    //   passing behind YOU still may not touch YOU), and every
+    //   pair clearing each other at every phase.
+    // Crossing each need with each cap bounds the size in
+    // closed form; the fit size is the smallest bound (never
+    // above the sparse base size), and the fit radius is the
+    // smallest cap at that size, so every need still holds.
+    _CompositionFit fit(double reserve) {
+      final capSlopes = <double>[frontUnit + backUnit, maxUnitX, 1];
+      final capIntercepts = <double>[
+        height - reserve - 2 * _margin,
+        width / 2 - _margin,
+        math.min(width * .48, 176.0),
+      ];
+      final capCoefficients = <double>[
+        (frontScale + backScaleFocused) / 2,
+        frontScale / 2,
+        0,
+      ];
+      final needIntercepts = <double>[
+        _centerPortraitRadius + _gap,
+        _centerPortraitRadius + _gap,
+      ];
+      final needCoefficients = <double>[
+        frontScale / 2,
+        backScaleFocused / 2,
+      ];
+      final needSlopes = <double>[frontUnit, backUnit];
+      for (var i = 0; i < pairDistances.length; i++) {
+        needIntercepts.add(_gap);
+        needCoefficients.add(pairScales[i] / 2);
+        needSlopes.add(pairDistances[i]);
+      }
+      var size = base;
+      for (var n = 0; n < needSlopes.length; n++) {
+        if (needSlopes[n] <= 0) continue;
+        for (var c = 0; c < capSlopes.length; c++) {
+          final left = needCoefficients[n] * capSlopes[c];
+          final right = capCoefficients[c] * needSlopes[n];
+          final denominator = left + right;
+          if (denominator <= 0) continue;
+          final headroom = capIntercepts[c] * needSlopes[n];
+          final consumed = needIntercepts[n] * capSlopes[c];
+          final bound = (headroom - consumed) / denominator;
+          if (bound < size) size = bound;
+        }
+      }
+      var radius = double.infinity;
+      for (var c = 0; c < capSlopes.length; c++) {
+        final used = size * capCoefficients[c];
+        final cap = (capIntercepts[c] - used) / capSlopes[c];
+        if (cap < radius) radius = cap;
+      }
+      return _CompositionFit(size, radius);
+    }
+
+    var fitted = fit(_pillReserve);
+    if (fitted.size < _minUsableSize) {
+      final dropped = fit(0);
+      if (dropped.size > 0) {
+        fitted = dropped;
+      } else {
+        // Degenerate box: not even the geometry budget fits.
+        // Collapse to the smallest paintable planet at the
+        // largest radius the full budget (pill reserve
+        // included) allows, clamped at zero, so the scene folds
+        // toward the center instead of spilling into the row
+        // below it.
+        final halfSpan = _minSize * (frontScale + backScaleFocused) / 2;
+        final verticalRoom = height - _pillReserve - 2 * _margin - halfSpan;
+        final verticalCap = verticalRoom / (frontUnit + backUnit);
+        final halfFront = _minSize * frontScale / 2;
+        final horizontalRoom = width / 2 - _margin - halfFront;
+        final horizontalCap = horizontalRoom / maxUnitX;
+        var radius = math.min(width * .48, 176.0);
+        radius = math.min(radius, verticalCap);
+        radius = math.min(radius, horizontalCap);
+        fitted = _CompositionFit(_minSize, math.max(radius, 0.0));
+      }
+    }
+    final size = fitted.size;
+    final radius = fitted.radius;
 
     // Center the ring in the vertical space that remains after
     // the back planets' headroom and the front planet + pill.
-    // The focused planet may be the one at the back (drift keeps
-    // the same person focused around the whole ring), so the
-    // headroom uses the focused back scale, not the plain one.
-    final topNeed =
-        backUnit * radius + size * backScaleFocused / 2 + _margin;
-    final bottomNeed =
-        frontUnit * radius + size * frontScale / 2 + _pillReserve + _margin;
+    // The placement always reserves the pill, even when a short
+    // box forced the fit above to drop it, so the scene sits as
+    // high as the box allows. The focused planet may be the one
+    // at the back (drift keeps the same person focused around
+    // the whole ring), so the headroom uses the focused back
+    // scale, not the plain one.
+    final backSpan = backUnit * radius + size * backScaleFocused / 2;
+    final topNeed = backSpan + _margin;
+    final frontSpan = frontUnit * radius + size * frontScale / 2;
+    final bottomNeed = frontSpan + _pillReserve + _margin;
     final centerY = (topNeed + (height - bottomNeed)) / 2;
 
     return OrbitComposition(
@@ -303,6 +383,15 @@ class OrbitComposition {
       tilt: compositionTilt,
     );
   }
+}
+
+/// One solved (planet size, ring radius) pair from
+/// [OrbitComposition.compute]'s budget crossing.
+class _CompositionFit {
+  const _CompositionFit(this.size, this.radius);
+
+  final double size;
+  final double radius;
 }
 
 /// Pure focus and release motion, shared by taps and drag settles.
