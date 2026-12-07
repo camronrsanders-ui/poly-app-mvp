@@ -767,18 +767,18 @@ void main() {
       );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
       await tester.pageBack();
-      // Settle the Learn home as the foreground route, then tap ITS
-      // Back button: on iOS the popped section route's Back tooltip
-      // can still be in the tree in the same frame (ticker
-      // inactive), and pageBack() demands exactly one — the PR #70
-      // lesson this file already documents at the S3 segment below.
-      await waitForForegroundRouteSettled(
-        tester,
-        find.text('Support & crisis help'),
-        description: 'Learn home after the Support section',
-      );
-      await tester.tap(find.byTooltip('Back').last);
-      await pumpBounded(tester);
+      // Wait until the popped section route has fully left the
+      // tree — exactly one Back button remains — before leaving
+      // Learn: on iOS the section route's Back tooltip (ticker
+      // inactive) outlives the route-settle check by a few frames,
+      // and pageBack() demands exactly one (the PR #70 lesson this
+      // file documents at the S3 segment below).
+      for (var attempt = 0; attempt < 100; attempt += 1) {
+        if (find.byTooltip('Back').evaluate().length == 1) break;
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byTooltip('Back'), findsOneWidget);
+      await tester.pageBack();
       await waitForFinder(
         tester,
         find.text('View my profile'),
