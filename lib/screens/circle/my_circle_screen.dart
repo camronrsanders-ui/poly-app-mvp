@@ -356,6 +356,12 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     _orbitController.focusItem(_uidOf(next));
   }
 
+  void _toggleSceneMotion() {
+    setState(() {
+      _orbitPaused = !_orbitPaused;
+    });
+  }
+
   Future<void> _openWorldPeople(
     _CircleWorld world,
     Set<String> connectedUids,
@@ -1362,6 +1368,15 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     return FutureBuilder<List<VisibleProfilePhoto>>(
       future: _photosFor(uid),
       builder: (context, snapshot) {
+        // A failed listing is a failed photo, not a person with no
+        // photo: it gets the distinct failed tile below, never the
+        // person's initial. Waiting and genuinely-empty listings
+        // keep the initial tile — as the loading visual in the
+        // first case and as the terminal state in the second.
+        if (snapshot.hasError) {
+          return _personPhotoFailed(Theme.of(context));
+        }
+
         final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
 
         if (photos.isNotEmpty) {
@@ -1375,13 +1390,52 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
                 .ceil()
                 .clamp(128, 512),
+            // The initial stays underneath until the first frame
+            // arrives, then the photo crossfades over it: no hard
+            // pop on load, and once a frame exists the fallback
+            // never comes back during rotation or depth crossings.
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              final loaded = wasSynchronouslyLoaded || frame != null;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  _personFallback(person, Theme.of(context)),
+                  AnimatedOpacity(
+                    opacity: loaded ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: child,
+                  ),
+                ],
+              );
+            },
             errorBuilder: (_, __, ___) =>
-                _personFallback(person, Theme.of(context)),
+                _personPhotoFailed(Theme.of(context)),
           );
         }
 
         return _personFallback(person, Theme.of(context));
       },
+    );
+  }
+
+  /// The distinct failed-photo tile (spec §6.1): an icon on the
+  /// error container, deliberately unlike the initial tile, and
+  /// with no retry control on the planet itself.
+  Widget _personPhotoFailed(
+    ThemeData theme,
+  ) {
+    final colors = theme.colorScheme;
+
+    return ColoredBox(
+      key: const ValueKey<String>('person-photo-load-failed'),
+      color: colors.errorContainer,
+      child: Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: colors.onErrorContainer,
+          semanticLabel: 'Photo could not be loaded',
+        ),
+      ),
     );
   }
 
@@ -1523,8 +1577,18 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     // Give text and controls their natural height at accessibility sizes.
     // Use a bounded orbital stage so the scroll view never owns the layout
     // of the nodes or the world-switch flight.
-    final scrollForLargeText = MediaQuery.textScalerOf(context).scale(16) > 22;
-    final orbitHeight = scrollForLargeText ? 330.0 : 430.0;
+    //
+    // Scrolling is by measured need, not text scale alone: a short
+    // viewport (landscape phones, split screen) cannot fit the
+    // fixed chrome plus the focused-person panel even at default
+    // text, and the non-scrolling Column overflowed across the
+    // panel there. When the viewport is short the page scrolls
+    // and the orbit keeps a minimum stage height instead.
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    final shortViewport = MediaQuery.sizeOf(context).height < 500;
+    final scrollForLargeText = largeText || shortViewport;
+    final orbitHeight =
+        scrollForLargeText ? (largeText ? 330.0 : 300.0) : 430.0;
 
     Widget stage(Widget child) => scrollForLargeText
         ? SizedBox(height: orbitHeight, child: child)
@@ -1641,26 +1705,6 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                           ),
                         ),
                       ),
-                    if (widget.enableIdleOrbit &&
-                        !_reduceMotion &&
-                        _pendingWorldId == null)
-                      Positioned(
-                        top: 8,
-                        right: 14,
-                        child: IconButton.filledTonal(
-                          tooltip: _orbitPaused
-                              ? 'Resume scene motion'
-                              : 'Pause scene motion',
-                          onPressed: () => setState(() {
-                            _orbitPaused = !_orbitPaused;
-                          }),
-                          icon: Icon(
-                            _orbitPaused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -1672,6 +1716,15 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 onNext: () => _stepFocus(active, 1),
                 onShowEveryone: () =>
                     _openWorldPeople(active, connectedUids, model),
+                // The scene-motion pause lives in this strip, in
+                // flow at its trailing end — never floating over
+                // the scene. During world travel it stays visible
+                // but disabled, so the strip does not shift.
+                onToggleSceneMotion: widget.enableIdleOrbit && !_reduceMotion
+                    ? _toggleSceneMotion
+                    : null,
+                sceneMotionPaused: _orbitPaused,
+                sceneMotionControlEnabled: _pendingWorldId == null,
               ),
               _FocusedPersonGlass(
                 person: selected,
@@ -3443,9 +3496,9 @@ class _OwnerWorld extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        const SizedBox.square(dimension: 110),
+        const SizedBox.square(dimension: 88),
         CelestialPortrait(
-          diameter: 91,
+          diameter: 76,
           isOwner: true,
           child: FutureBuilder<List<VisibleProfilePhoto>>(
             future: photoFuture,
@@ -3652,6 +3705,9 @@ class _OrbitFocusControls extends StatelessWidget {
     required this.onPrevious,
     required this.onNext,
     required this.onShowEveryone,
+    this.onToggleSceneMotion,
+    this.sceneMotionPaused = false,
+    this.sceneMotionControlEnabled = true,
   });
 
   final int totalCount;
@@ -3661,35 +3717,66 @@ class _OrbitFocusControls extends StatelessWidget {
   final VoidCallback onNext;
   final VoidCallback onShowEveryone;
 
+  /// The scene-motion pause, when the scene offers one at all.
+  /// Null removes the control entirely (idle orbit off, or
+  /// reduced motion); a non-null callback with
+  /// [sceneMotionControlEnabled] false renders it visible but
+  /// disabled, so the strip never shifts during world travel.
+  final VoidCallback? onToggleSceneMotion;
+  final bool sceneMotionPaused;
+  final bool sceneMotionControlEnabled;
+
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Row(
       children: [
-        IconButton(
-          tooltip: 'Previous person',
-          onPressed: canStep ? onPrevious : null,
-          icon: const Icon(
-            Icons.arrow_back_ios_new_rounded,
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Previous person',
+                onPressed: canStep ? onPrevious : null,
+                icon: const Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: canOpenRoster ? onShowEveryone : null,
+                icon: const Icon(
+                  Icons.people_alt_rounded,
+                ),
+                label: Text(
+                  'Everyone · $totalCount',
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next person',
+                onPressed: canStep ? onNext : null,
+                icon: const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                ),
+              ),
+            ],
           ),
         ),
-        TextButton.icon(
-          onPressed: canOpenRoster ? onShowEveryone : null,
-          icon: const Icon(
-            Icons.people_alt_rounded,
+        if (onToggleSceneMotion != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: IconButton.filledTonal(
+              tooltip: sceneMotionPaused
+                  ? 'Resume scene motion'
+                  : 'Pause scene motion',
+              onPressed:
+                  sceneMotionControlEnabled ? onToggleSceneMotion : null,
+              icon: Icon(
+                sceneMotionPaused
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+              ),
+            ),
           ),
-          label: Text(
-            'Everyone · $totalCount',
-          ),
-        ),
-        IconButton(
-          tooltip: 'Next person',
-          onPressed: canStep ? onNext : null,
-          icon: const Icon(
-            Icons.arrow_forward_ios_rounded,
-          ),
-        ),
       ],
     );
   }

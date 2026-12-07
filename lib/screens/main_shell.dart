@@ -232,7 +232,7 @@ class _MainShellState extends State<MainShell> {
       ),
       bottomNavigationBar: _MainNavigation(
         selectedIndex: _index,
-        immersive: discoverSelected,
+        immersive: discoverSelected || _index == 1,
         invitationCount: _invitationCount,
         onDestinationSelected: _selectTab,
       ),
@@ -304,7 +304,13 @@ class _MainNavigation extends StatelessWidget {
     final baseTheme = Theme.of(context);
 
     return DecoratedBox(
-      key: const ValueKey('discover-dark-navigation'),
+      // Discover keeps its established key; My Circle wears the
+      // same dark treatment under its own key.
+      key: ValueKey(
+        selectedIndex == 1
+            ? 'circle-dark-navigation'
+            : 'discover-dark-navigation',
+      ),
       decoration: const BoxDecoration(
         color: Color(0xFF0A0712),
         border: Border(

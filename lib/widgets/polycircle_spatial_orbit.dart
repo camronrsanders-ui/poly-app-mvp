@@ -67,6 +67,244 @@ class SpatialOrbitVisuals {
   }
 }
 
+/// The composition budget for one orbit layout, derived from the
+/// worst case over the whole rotation cycle — never from the
+/// positions of a single frame — so planet sizes and the ring
+/// radius are fixed for a given box and roster count and never
+/// pulse or drift as the scene turns.
+///
+/// Three budgets bind, each with a small clearance gap:
+/// * the focused front planet must clear the center planet;
+/// * every pair of planets must clear each other at every phase
+///   (the binding pair is usually two neighbours at the back of
+///   the ring in a dense world);
+/// * the whole scene — back planets' headroom above, the front
+///   planet plus its name pill below, and the widest projected
+///   point sideways — must fit inside the orbit box, so the name
+///   pill never has to spill out of the box to be seen.
+class OrbitComposition {
+  const OrbitComposition({
+    required this.radius,
+    required this.baseSize,
+    required this.center,
+    required this.centerDiameter,
+    required this.tilt,
+  });
+
+  final double radius;
+
+  /// Effective node base diameter after the budget; never larger
+  /// than [SpatialOrbitVisuals.baseNodeSize] for the roster count,
+  /// so sparse worlds keep their portrait treatment whenever the
+  /// budget allows it.
+  final double baseSize;
+
+  final Offset center;
+  final double centerDiameter;
+  final double tilt;
+
+  /// A deeper projected ellipse than the original .50 tilt: the
+  /// front planet sits further below the center and neighbours
+  /// at the back of the ring sit further apart.
+  static const double compositionTilt = .8;
+
+  /// Vertical stretch applied to the projected ellipse on top of
+  /// the tilt. The back of the ring is perspective-shrunk toward
+  /// the center (a planet directly behind YOU projected only
+  /// .29 radii above the center at the old tilt), so tilt alone
+  /// cannot clear the center at the back; stretching the
+  /// projected Y separates the back pass as well as the front.
+  static const double compositionVerticalStretch = 1.4;
+
+  /// Half the center portrait's diameter (76). The composition
+  /// box around it is 88, but the painted planet is the portrait.
+  static const double _centerPortraitRadius = 38;
+
+  /// The center planet's box. Smaller than the original 104 so
+  /// the front planet has room to pass in front of it.
+  static const double compositionCenterDiameter = 88;
+
+  static const double _gap = 3;
+  static const double _margin = 2;
+
+  /// Room reserved below the front portrait for the focused
+  /// person's name pill: the 7px gap plus the pill itself.
+  static const double _pillReserve = 40;
+
+  /// The scale a node renders at for a unit orbit angle, mirroring
+  /// the emphasis math in the node builder exactly (balanced depth
+  /// for pairs, cinematic damping, and the focused boost), so the
+  /// budget is computed against the sizes actually painted.
+  static double _scaleAt({
+    required int count,
+    required bool cinematic,
+    required double theta,
+    required bool focused,
+  }) {
+    final worldZ = math.sin(theta);
+    final cameraZ = worldZ * math.cos(compositionTilt);
+    final perspective = 3 / (3 - cameraZ);
+    final rawDepth01 = ((cameraZ / math.cos(compositionTilt)) + 1) / 2;
+    final depth01 = SpatialOrbitVisuals.balancedDepth01(
+      renderedCount: count,
+      depth01: rawDepth01.clamp(0.0, 1.0).toDouble(),
+    );
+    final rawScale = perspective * (.78 + depth01 * .20);
+    final visualScale = (cinematic ? .86 + (rawScale - .86) * .39 : rawScale)
+        .clamp(.53, 1.30)
+        .toDouble();
+    if (!focused) return visualScale;
+    return visualScale * (cinematic ? 1.06 : 1.12);
+  }
+
+  /// Projected offset from the scene center for a unit radius.
+  static Offset _unitOffset(double theta) {
+    final worldX = math.cos(theta);
+    final worldZ = math.sin(theta);
+    final denominator = 3 - worldZ * math.cos(compositionTilt);
+    return Offset(
+      2.37 * worldX / denominator,
+      2.37 *
+          worldZ *
+          math.sin(compositionTilt) *
+          compositionVerticalStretch /
+          denominator,
+    );
+  }
+
+  static OrbitComposition compute({
+    required int count,
+    required double width,
+    required double height,
+    bool cinematic = true,
+  }) {
+    final fallback = OrbitComposition(
+      radius: 0,
+      baseSize: 0,
+      center: Offset(width / 2, height * .43),
+      centerDiameter: compositionCenterDiameter,
+      tilt: compositionTilt,
+    );
+    if (count <= 0 || width <= 0 || height <= 0) return fallback;
+
+    final base = SpatialOrbitVisuals.baseNodeSize(count);
+    final frontScale = _scaleAt(
+      count: count,
+      cinematic: cinematic,
+      theta: math.pi / 2,
+      focused: true,
+    );
+    final backScaleFocused = _scaleAt(
+      count: count,
+      cinematic: cinematic,
+      theta: -math.pi / 2,
+      focused: true,
+    );
+    final frontUnit = _unitOffset(math.pi / 2).dy;
+    final backUnit = -_unitOffset(-math.pi / 2).dy;
+    var maxUnitX = 0.0;
+    for (var step = 0; step < 360; step++) {
+      final x = _unitOffset(step * math.pi / 180).dx.abs();
+      if (x > maxUnitX) maxUnitX = x;
+    }
+
+    // The ring may grow past the old radius when the box allows
+    // it — spacing between planets is bought with radius — but
+    // the widest projected point plus a planet radius, and the
+    // full vertical span plus the pill, must stay in the box.
+    var radius = math.min(width * .48, 176.0);
+    radius = math.min(
+      radius,
+      (width / 2 - _margin - base * frontScale / 2) / maxUnitX,
+    );
+    radius = math.min(
+      radius,
+      (height -
+              2 * _margin -
+              base * backScaleFocused / 2 -
+              base * frontScale / 2 -
+              _pillReserve) /
+          (frontUnit + backUnit),
+    );
+    radius = radius.clamp(24.0, 176.0).toDouble();
+
+    var allowed = base;
+
+    // The focused front planet must clear the center planet —
+    // and so must the focused planet at the BACK of the ring,
+    // where perspective pulls it closest to the center. (A planet
+    // passing behind YOU still may not touch YOU.)
+    allowed = math.min(
+      allowed,
+      (frontUnit * radius - _centerPortraitRadius - _gap) * 2 / frontScale,
+    );
+    allowed = math.min(
+      allowed,
+      (backUnit * radius - _centerPortraitRadius - _gap) *
+          2 /
+          backScaleFocused,
+    );
+
+    // Every pair must clear at every rotation phase. At most one
+    // planet of a pair is the focused one, so the larger scale of
+    // each pair takes the focused boost and the smaller does not.
+    if (count >= 2) {
+      final focusedBoost = cinematic ? 1.06 : 1.12;
+      var pairAllowed = double.infinity;
+      const phaseSteps = 180;
+      for (var step = 0; step < phaseSteps; step++) {
+        final phase = step * 2 * math.pi / phaseSteps;
+        final offsets = <Offset>[];
+        final scales = <double>[];
+        for (var index = 0; index < count; index++) {
+          final theta = phase + index * 2 * math.pi / count;
+          offsets.add(_unitOffset(theta) * radius);
+          scales.add(
+            _scaleAt(
+              count: count,
+              cinematic: cinematic,
+              theta: theta,
+              focused: false,
+            ),
+          );
+        }
+        for (var i = 0; i < count; i++) {
+          for (var j = i + 1; j < count; j++) {
+            final distance = (offsets[i] - offsets[j]).distance;
+            final larger = math.max(scales[i], scales[j]);
+            final smaller = math.min(scales[i], scales[j]);
+            final candidate =
+                (distance - _gap) * 2 / (larger * focusedBoost + smaller);
+            if (candidate < pairAllowed) pairAllowed = candidate;
+          }
+        }
+      }
+      allowed = math.min(allowed, pairAllowed);
+    }
+
+    final size = allowed.clamp(16.0, base).toDouble();
+
+    // Center the ring in the vertical space that remains after
+    // the back planets' headroom and the front planet + pill.
+    // The focused planet may be the one at the back (drift keeps
+    // the same person focused around the whole ring), so the
+    // headroom uses the focused back scale, not the plain one.
+    final topNeed =
+        backUnit * radius + size * backScaleFocused / 2 + _margin;
+    final bottomNeed =
+        frontUnit * radius + size * frontScale / 2 + _pillReserve + _margin;
+    final centerY = (topNeed + (height - bottomNeed)) / 2;
+
+    return OrbitComposition(
+      radius: radius,
+      baseSize: size,
+      center: Offset(width / 2, centerY),
+      centerDiameter: compositionCenterDiameter,
+      tilt: compositionTilt,
+    );
+  }
+}
+
 /// Pure focus and release motion, shared by taps and drag settles.
 class OrbitFocusMotion {
   const OrbitFocusMotion._();
@@ -322,6 +560,32 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   int _windowStart = 0;
 
   bool _dragging = false;
+
+  /// The composition budget is a function of the box, the roster
+  /// count, and the cinematic mode only — never of the rotation —
+  /// so it is computed once per distinct layout and reused across
+  /// every animation frame of that layout.
+  String? _compositionKey;
+  OrbitComposition? _compositionCache;
+
+  OrbitComposition _compositionFor({
+    required int count,
+    required double width,
+    required double height,
+  }) {
+    final key = '$count|${width.toStringAsFixed(1)}|'
+        '${height.toStringAsFixed(1)}|${widget.cinematic}';
+    if (_compositionKey != key || _compositionCache == null) {
+      _compositionKey = key;
+      _compositionCache = OrbitComposition.compute(
+        count: count,
+        width: width,
+        height: height,
+        cinematic: widget.cinematic,
+      );
+    }
+    return _compositionCache!;
+  }
 
   /// Same reduced-motion standard as Discover's orbit: the platform
   /// accessibility signals decide, read the Flutter-idiomatic way.
@@ -978,21 +1242,21 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
             final height = constraints.maxHeight;
 
-            final center = Offset(
-              width / 2,
-              height * .43,
+            final composition = _compositionFor(
+              count: _items.length,
+              width: width,
+              height: height,
             );
 
-            final radius = math.min(
-              width * .435,
-              160.0,
-            );
+            final center = composition.center;
+
+            final radius = composition.radius;
 
             final cameraDistance = radius * 3.0;
 
             final focalLength = cameraDistance * .79;
 
-            const tilt = .50;
+            final tilt = composition.tilt;
 
             final projector = _OrbitProjector(
               center: center,
@@ -1150,6 +1414,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                         context: context,
                         node: node,
                         sceneCenter: center,
+                        composition: composition,
                       ),
 
                     // Members cross the depth boundary and move between
@@ -1157,11 +1422,11 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                     // completed photo Future cannot fall back to waiting.
                     Positioned(
                       key: const ValueKey(_OrbitLayer.owner),
-                      left: center.dx - 52,
-                      top: center.dy - 52,
+                      left: center.dx - composition.centerDiameter / 2,
+                      top: center.dy - composition.centerDiameter / 2,
                       child: SizedBox(
-                        width: 104,
-                        height: 104,
+                        width: composition.centerDiameter,
+                        height: composition.centerDiameter,
                         child: widget.centerBuilder?.call(
                               context,
                             ) ??
@@ -1194,6 +1459,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                         context: context,
                         node: node,
                         sceneCenter: center,
+                        composition: composition,
                       ),
 
                     // Relationship terminology belongs above
@@ -1235,6 +1501,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     required BuildContext context,
     required _ProjectedNode node,
     required Offset sceneCenter,
+    required OrbitComposition composition,
   }) {
     final colors = Theme.of(context).colorScheme;
 
@@ -1290,9 +1557,9 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
             )
             .toDouble();
 
-    final baseSize = SpatialOrbitVisuals.baseNodeSize(
-      _items.length,
-    );
+    // The layout-time budget, not the sparse-population ideal:
+    // the ideal is the ceiling the budget starts from.
+    final baseSize = composition.baseSize;
 
     final displayedSize = baseSize * finalScale;
 
@@ -1495,7 +1762,11 @@ class _OrbitProjector {
 
     final screenX = center.dx + focalLength * worldX / denominator;
 
-    final screenY = center.dy + focalLength * tiltedY / denominator;
+    final screenY = center.dy +
+        focalLength *
+            tiltedY *
+            OrbitComposition.compositionVerticalStretch /
+            denominator;
 
     final maximumDepth = radius * math.cos(tilt);
 
@@ -1548,8 +1819,8 @@ class _SpatialCenter extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         Container(
-          width: 104,
-          height: 104,
+          width: 88,
+          height: 88,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: RadialGradient(
@@ -1566,8 +1837,8 @@ class _SpatialCenter extends StatelessWidget {
           ),
         ),
         Container(
-          width: 88,
-          height: 88,
+          width: 74,
+          height: 74,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: RadialGradient(
