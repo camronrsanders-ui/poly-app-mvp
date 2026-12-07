@@ -715,8 +715,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           value: _readReceiptsEnabled,
           onChanged: _messagingSettingsLoaded
-              ? (value) =>
-                  _updateMessagingSettings(readReceiptsEnabled: value)
+              ? (value) => _updateMessagingSettings(readReceiptsEnabled: value)
               : null,
         ),
         const SizedBox(height: 28),

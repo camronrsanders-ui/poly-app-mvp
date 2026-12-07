@@ -139,8 +139,7 @@ void main() {
   });
 
   group('§4.2 Sent/Delivered honesty', () {
-    test('with no delivery verification the word is Sent, never Delivered',
-        () {
+    test('with no delivery verification the word is Sent, never Delivered', () {
       // No projection at all (peer state not loaded / nothing verified).
       expect(latestSentStatusWord(null), 'Sent');
       expect(latestSentStatusWord('sent'), 'Sent');
@@ -217,8 +216,8 @@ void main() {
                       MessagingSettings(
                         presenceSharing:
                             presenceSharing ?? settings.presenceSharing,
-                        readReceiptsEnabled: readReceiptsEnabled ??
-                            settings.readReceiptsEnabled,
+                        readReceiptsEnabled:
+                            readReceiptsEnabled ?? settings.readReceiptsEnabled,
                       ),
             ),
           ),

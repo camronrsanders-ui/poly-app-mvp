@@ -118,5 +118,4 @@ class MessagingService {
       throw StateError('Message was not unsent.');
     }
   }
-
 }

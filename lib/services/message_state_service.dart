@@ -52,9 +52,8 @@ class ConversationPeerState {
     return ConversationPeerState(
       peerActiveNow: data['peerActiveNow'] == true,
       latestSentMessageId: data['latestSentMessageId']?.toString(),
-      latestSentState: const {'sent', 'delivered', 'read'}.contains(state)
-          ? state
-          : null,
+      latestSentState:
+          const {'sent', 'delivered', 'read'}.contains(state) ? state : null,
     );
   }
 }
