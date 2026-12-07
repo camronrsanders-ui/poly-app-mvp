@@ -350,9 +350,17 @@ void main() {
       // reliably laid out at 411dp under the widget-test font,
       // whose glyphs are far wider than the device's.)
       final rosterRow = find.widgetWithText(ListTile, 'Jordan Alexander');
-      await tester.drag(
-        find.byType(CustomScrollView),
-        const Offset(0, -300),
+      await tester.scrollUntilVisible(
+        rosterRow,
+        96,
+        scrollable: find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       expect(rosterRow, findsOneWidget);
