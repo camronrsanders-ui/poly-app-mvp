@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../config/discovery_options.dart';
 import '../../services/profile_service.dart';
 import '../../services/ugc_text_policy.dart';
+import '../../widgets/sky_app_bar.dart';
 
 typedef OnboardingUidProvider = String? Function();
 
@@ -368,7 +369,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Create your Polycircle')),
+      appBar: const SkyAppBar(title: Text('Create your Polycircle')),
       body: SafeArea(
           child: Column(children: [
         LinearProgressIndicator(value: (_step + 1) / pages.length),

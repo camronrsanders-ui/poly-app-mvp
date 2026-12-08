@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../config/feature_flags.dart';
 import '../../services/shared_plans_service.dart';
+import '../../theme/app_theme.dart';
 
 class SharedPlansScreen extends StatefulWidget {
   const SharedPlansScreen({
@@ -100,6 +101,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
 
     final date = await showDatePicker(
       context: context,
+      builder: (context, child) => AppTheme.darkModal(child!),
       initialDate: safeInitial,
       firstDate: firstDate,
       lastDate: lastDate,
@@ -107,6 +109,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
     if (!mounted || date == null) return null;
     final time = await showTimePicker(
       context: context,
+      builder: (context, child) => AppTheme.darkModal(child!),
       initialTime: TimeOfDay.fromDateTime(initial),
     );
     if (time == null) return null;
@@ -124,7 +127,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
 
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
+      builder: (context) => AppTheme.darkModal(StatefulBuilder(
         builder: (context, setLocalState) => AlertDialog(
           title: Text(editing ? 'Edit plan' : 'Make a plan'),
           content: SingleChildScrollView(
@@ -186,7 +189,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
 
     final titleText = title.text.trim();
@@ -249,7 +252,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
   Future<void> _cancel(SharedPlan plan) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Cancel this plan?'),
         content: const Text(
           'The plan will stay in your shared history marked as cancelled.',
@@ -264,7 +267,7 @@ class _SharedPlansScreenState extends State<SharedPlansScreen> {
             child: const Text('Cancel plan'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true) return;
     try {
