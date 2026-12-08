@@ -631,8 +631,7 @@ void main() {
     });
   }
 
-  testWidgets(
-      'Discover limit banner clears once a decision succeeds again',
+  testWidgets('Discover limit banner clears once a decision succeeds again',
       (tester) async {
     final repository = _FakeDiscoverRepository();
     final location = _FakeLocationProvider(_readyLocation());
