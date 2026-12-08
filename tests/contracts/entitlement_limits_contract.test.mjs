@@ -23,7 +23,7 @@ const srcFiles = fs
 
 test('tier limits resolve from one server-side source', () => {
   assert.match(entitlementLogic, /resolveTierLimits/);
-  assert.match(entitlementLogic, /INTERIM_FREE_DISCOVER_DECISIONS_PER_24H = 50/);
+  assert.match(entitlementLogic, /INTERIM_FREE_DISCOVER_DECISIONS_PER_24H = 50;/);
   assert.match(entitlementLogic, /maxOwnedCircles: 2/);
   assert.match(entitlementLogic, /shootingStarsPerWeek: 1/);
   assert.match(

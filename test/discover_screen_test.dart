@@ -601,6 +601,14 @@ void main() {
       await tester.tap(find.byKey(actionKey));
       await tester.pumpAndSettle();
 
+      // The limit banner sits at the top of Discover; scroll back up to
+      // where a person sees it (the ListView only builds it on screen).
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, 500),
+      );
+      await tester.pumpAndSettle();
+
       // The limit state is on the page, in plain words, with no error
       // copy and no purchase prompt.
       expect(
