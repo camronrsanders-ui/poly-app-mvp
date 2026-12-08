@@ -7,7 +7,9 @@ import '../../services/circle_view_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
 import '../../services/past_connections_service.dart';
+import '../../services/push_notification_service.dart';
 import '../../widgets/sky_app_bar.dart';
+import 'notification_settings_screen.dart';
 import 'past_connections_screen.dart';
 import 'profile_photos_screen.dart';
 import 'profile_screen.dart';
@@ -34,6 +36,10 @@ typedef SelfProfilePastConnectionsOpener = Future<void> Function(
   BuildContext context,
 );
 
+typedef SelfProfileNotificationsOpener = Future<void> Function(
+  BuildContext context,
+);
+
 class SelfProfileScreen extends StatefulWidget {
   const SelfProfileScreen({
     super.key,
@@ -47,6 +53,7 @@ class SelfProfileScreen extends StatefulWidget {
     this.signOutAction,
     this.loadPastConnectionsBadge,
     this.openPastConnections,
+    this.openNotifications,
   });
 
   final SelfProfileUidProvider? uidProvider;
@@ -66,6 +73,10 @@ class SelfProfileScreen extends StatefulWidget {
   /// Navigation seam for the Past Connections entry; defaults to
   /// pushing [PastConnectionsScreen].
   final SelfProfilePastConnectionsOpener? openPastConnections;
+
+  /// Navigation seam for the Notifications entry (X7); defaults to
+  /// pushing [NotificationSettingsScreen].
+  final SelfProfileNotificationsOpener? openNotifications;
 
   @override
   State<SelfProfileScreen> createState() => _SelfProfileScreenState();
@@ -121,6 +132,19 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
       );
     }
     if (mounted) _refreshBadge();
+  }
+
+  Future<void> _openNotifications() async {
+    final opener = widget.openNotifications;
+    if (opener != null) {
+      await opener(context);
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const NotificationSettingsScreen(),
+        ),
+      );
+    }
   }
 
   @override
@@ -281,6 +305,10 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
     if (injectedAction != null) {
       await injectedAction();
     } else {
+      // Stop pushes to this device before the session ends (X7):
+      // unregister is best-effort and never throws, so it can never
+      // block a sign-out.
+      await PushNotificationService().unregisterCurrentDevice();
       await FirebaseAuth.instance.signOut();
     }
 
@@ -659,6 +687,18 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
                     ],
                   ),
                   onTap: _openPastConnections,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: const Text('Notifications'),
+                  subtitle: const Text(
+                    'Shooting Stars, invitations, and messages',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _openNotifications,
                 ),
               ),
               const SizedBox(height: 12),

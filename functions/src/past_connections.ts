@@ -22,6 +22,7 @@ import {
   pairIdFor,
   requestStateFor,
 } from './past_connection_fields';
+import {notifyReconnectRequest} from './push_notifications';
 
 // Past Connections callables (spec §5b, checklist P5/P9/S4).
 //
@@ -580,6 +581,12 @@ export const requestReconnect = onCall(
       const updated = applySendRequest(overlay, uid, nowMs);
       tx.set(overlayRef, {...updated});
     });
+
+    // The request has committed; tell the other person (X7). The
+    // notify wrapper applies every send-time gate itself and never
+    // throws, so a push failure cannot fail the request. (A DECLINE
+    // stays silent, per §5b: respondToReconnect never notifies.)
+    await notifyReconnectRequest(db, {fromUid: uid, toUid: otherUid});
 
     return {requested: true};
   },

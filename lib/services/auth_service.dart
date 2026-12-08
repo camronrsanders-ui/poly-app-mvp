@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'push_notification_service.dart';
+
 class AuthService {
   AuthService({FirebaseAuth? auth, FirebaseFirestore? firestore})
       : _auth = auth ?? FirebaseAuth.instance,
@@ -91,5 +93,11 @@ class AuthService {
   Future<void> sendPasswordReset(String email) =>
       _auth.sendPasswordResetEmail(email: email.trim());
 
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    // Stop pushes to this device before the session ends (X7). The
+    // unregister is best-effort and self-guarding, so it can never
+    // block or break a sign-out.
+    await PushNotificationService(auth: _auth).unregisterCurrentDevice();
+    await _auth.signOut();
+  }
 }

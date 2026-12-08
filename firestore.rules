@@ -458,5 +458,13 @@ service cloud.firestore {
     // either document.
     match /_billing_entitlements/{uid} { allow read, write: if false; }
     match /_discover_decisions/{uid} { allow read, write: if false; }
+    // Push notifications (X7) are trusted-backend-only: device tokens
+    // and per-category preferences are read and written exclusively
+    // by the push_notifications callables, and every send is gated
+    // server-side on the recipient's preference, live blocks, and
+    // member standing. No client may read another member's tokens —
+    // or their own through any path but the registering callable.
+    match /push_tokens/{uid} { allow read, write: if false; }
+    match /push_notification_settings/{uid} { allow read, write: if false; }
   }
 }
