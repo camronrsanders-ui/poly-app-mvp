@@ -59,8 +59,27 @@ async function removeAccountFromGroupAtomically(
       uid,
     );
 
-    if (after.disband) {
-      transaction.delete(groupRef);
+    // A disband is two-phase. The transaction does NOT delete the
+    // group doc: it empties the roster and leaves a durable
+    // disbandPending marker (creatorUid still names the deleting
+    // account, so the discovery queries find the group again). The
+    // caller sweeps the group's invites and messages first and
+    // deletes the group doc only after that sweep commits, so a
+    // crash in between is recoverable by a later invocation instead
+    // of orphaning group-scoped documents whose group doc is gone.
+    // The marker is sticky: once a group is disbanding, a replay
+    // finishes the disband rather than resurrecting the group.
+    const disbanding = after.disband || group.get('disbandPending') === true;
+
+    if (disbanding) {
+      transaction.update(groupRef, {
+        memberUids: [],
+        memberJoinedAtMs: {},
+        creatorUid,
+        active: false,
+        disbandPending: true,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
       outcome = 'disbanded';
       return;
     }
@@ -100,11 +119,27 @@ async function removeAccountFromGroupAtomically(
  * are removed in both directions whatever their status, so no stale
  * invite remains actionable and no settled invite keeps naming the
  * account in a group's member-facing invite list.
+ *
+ * Two durability choices matter. The trigger retries failed events
+ * (retry: true): deleteMyAccount does not await this cleanup and
+ * can finish deleting the Auth identity and user document, after
+ * which no further user update would ever re-fire it. And a disband
+ * is two-phase: the per-group transaction only marks the group
+ * disbandPending (emptying its roster), the group's invites and
+ * messages are swept next, and the group doc is deleted last — so
+ * an invocation that dies between phases leaves a discoverable,
+ * inert group that a later invocation finishes, never orphaned
+ * group-scoped documents pointing at a group that no longer exists.
  */
 export const cleanupGroupDataForDeletingAccount = onDocumentUpdated(
   {
     document: 'users/{uid}',
     maxInstances: 10,
+    // deleteMyAccount does not await this cleanup and can finish
+    // deleting the Auth identity and the user doc on its own, so a
+    // transient failure here has no later user update to retrigger
+    // the work: failed events must be retried by the platform.
+    retry: true,
   },
   async (event) => {
     const after = event.data?.after;
@@ -202,5 +237,21 @@ export const cleanupGroupDataForDeletingAccount = onDocumentUpdated(
     }
 
     await writer.close();
+
+    // Only now — after the scoped sweep has committed — are the
+    // disbanding group docs themselves deleted. Until this point
+    // each one stayed discoverable through its creatorUid and its
+    // disbandPending marker, so a failure anywhere above leaves a
+    // state a later invocation can finish instead of orphans whose
+    // group doc is already gone. If this flush itself fails part
+    // way, the surviving marked docs are swept and deleted by the
+    // next invocation exactly the same way.
+    if (disbandedGroupIds.length > 0) {
+      const groupWriter = db.bulkWriter();
+      for (const groupId of disbandedGroupIds) {
+        groupWriter.delete(db.collection('group_chats').doc(groupId));
+      }
+      await groupWriter.close();
+    }
   },
 );

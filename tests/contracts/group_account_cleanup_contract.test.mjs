@@ -51,7 +51,6 @@ test('group removal is transactional and driven by the pure removal rule', () =>
   assert.match(cleanup, /runTransaction/);
   assert.match(cleanup, /transaction\.get\(groupRef\)/);
   assert.match(cleanup, /applyGroupAccountRemoval/);
-  assert.match(cleanup, /transaction\.delete\(groupRef\)/);
   assert.match(cleanup, /transaction\.update\(groupRef/);
   // The transfer target is the longest-standing remaining member:
   // the pure rule exists and selects on join time, not roster order.
@@ -67,6 +66,31 @@ test('a disbanded group sweeps its invites and messages by group id', () => {
   assert.match(
     cleanup,
     /collection\('group_messages'\)\s*\.where\('conversationId',\s*'==',\s*groupId\)/,
+  );
+});
+
+test('disband is two-phase and the trigger retries failed events', () => {
+  // A transient failure has no later user update to retrigger the
+  // work once deleteMyAccount finishes, so the platform must retry.
+  assert.match(cleanup, /retry:\s*true/);
+  // The per-group transaction marks the group instead of deleting
+  // it, so the group stays discoverable until its scoped sweep has
+  // committed; the doc deletion comes after the sweep's flush.
+  assert.match(cleanup, /disbandPending:\s*true/);
+  assert.match(
+    cleanup,
+    /group\.get\('disbandPending'\) === true/,
+    'a replay must finish a disband, never resurrect the group',
+  );
+  const sweepFlush = cleanup.indexOf('await writer.close()');
+  const docDelete = cleanup.indexOf(
+    "collection('group_chats').doc(groupId)",
+    sweepFlush,
+  );
+  assert.ok(sweepFlush >= 0, 'the scoped sweep flush must exist');
+  assert.ok(
+    docDelete > sweepFlush,
+    'group docs are deleted only after the scoped sweep commits',
   );
 });
 
