@@ -50,9 +50,9 @@ class ConnectionService {
 
   /// Generates the idempotency key for one Discover decision action.
   /// The server records the key on the decision document it creates,
-  /// so a retry of the same action is matched to its recorded outcome
-  /// by key. Independently of the key, the server never charges the
-  /// decision allowance twice for an already-recorded decision.
+  /// so every recorded decision carries the key of the request that
+  /// created it. Independently of the key, the server never charges
+  /// the decision allowance twice for an already-recorded decision.
   static String _newDecisionRequestId() {
     final random = Random.secure();
     final bytes = List<int>.generate(16, (_) => random.nextInt(256));

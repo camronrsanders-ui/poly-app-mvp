@@ -143,18 +143,18 @@ export async function consumeDiscoverDecision(
 
 /**
  * Parses the client-supplied idempotency key for a Discover decision.
- * The client generates one ID per decision action; when an action is
- * retried after an ambiguous failure (the commit landed but the
- * response was lost), the retried request carries the same ID, and
- * the server records the ID on the decision document it creates — so
- * the retry is matched to its recorded outcome by key. Independently
- * of the key, an already-recorded decision is never charged twice:
- * the callers skip the charge whenever the decision document exists.
- * The ID is optional (older clients send none and keep the
- * already-recorded protection); a present-but-malformed ID is a
- * caller bug and is refused as an invalid argument. The ID names
- * only the caller's own request, so refusing a malformed one reveals
- * nothing about any target profile.
+ * The client generates one ID per decision action, and the server
+ * records it on the decision document the action creates, so every
+ * recorded decision carries the key of the request that created it.
+ * The no-double-charge guarantee itself does not depend on the key:
+ * the callers skip the charge whenever the decision document already
+ * exists, so a retry after an ambiguous failure (the commit landed
+ * but the response was lost) is answered from the recorded decision
+ * and never charged again, whatever key the retry carries. The ID
+ * is optional (older clients send none and keep that protection);
+ * a present-but-malformed ID is a caller bug and is refused as an
+ * invalid argument. The ID names only the caller's own request, so
+ * refusing a malformed one reveals nothing about any target profile.
  */
 export function parseDiscoverDecisionRequestId(
   raw: unknown,
