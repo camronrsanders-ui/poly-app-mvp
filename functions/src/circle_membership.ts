@@ -433,8 +433,6 @@ export const inviteCircleMember = onCall(
         ),
       );
 
-    let circleName = '';
-
     await db.runTransaction(
       async (tx) => {
         const [
@@ -459,8 +457,6 @@ export const inviteCircleMember = onCall(
             'Circle was not found.',
           );
         }
-
-        circleName = String(circle.get('name') ?? '');
 
         if (
           circle.get('status') !==
@@ -553,7 +549,6 @@ export const inviteCircleMember = onCall(
       inviteeUid,
       circleId: circleIdValue,
       inviteId: invitationRef.id,
-      circleName,
     });
 
     return {

@@ -9,14 +9,20 @@
 // the send-time gate as a pure function of gathered facts, and the
 // notification payloads.
 //
-// Payload discipline (pinned): a notification's title/body carry the
-// sender's NAME plus what happened — never a message body and never
-// any other user-generated text. The direct-message payload builder
-// below accepts no text parameter at all, so a message body cannot
-// reach a lock screen through this module by construction. The data
-// payload carries routing ids only (type + the ids the client needs
-// to open the right screen). Nothing here ever carries relationship
-// structure, linkedUid, or third-party information (§2D).
+// Payload discipline (pinned, tightened 2026-12-08 on independent
+// review): the OS notification is FULLY GENERIC for every event
+// type — title/body are fixed event text only ("You have a new
+// message", "You have a new invitation"). NO personal names — sender,
+// inviter, Circle, or group — ever enter the transport payload:
+// those names are member-authored text, and in this app a Circle or
+// group name can itself disclose something personal on a locked
+// phone. Details live behind an authenticated open of the app. The
+// data payload carries routing ids only (type + the ids the client
+// needs to open the right screen) — ids are opaque, names are not
+// carried at all. A detailed-preview opt-in is future work and is
+// deliberately not built here.
+
+import {createHash} from 'node:crypto';
 
 // ---------------------------------------------------------------------------
 // Categories and per-category preferences
@@ -265,7 +271,58 @@ export function evaluatePushSend(
 }
 
 // ---------------------------------------------------------------------------
-// Payload construction
+// Exclusive token ownership
+// ---------------------------------------------------------------------------
+
+// A device token binds to exactly ONE account server-side. The
+// binding lives in push_token_owners/{docId}, where the docId is a
+// hash of the token (tokens are opaque and can contain characters
+// that make poor document ids; the hash also keeps the raw token out
+// of the index's key space). Registering a token under account B
+// removes it from account A in the same transaction, and the send
+// helper re-verifies the binding at send time — so a token can never
+// deliver one account's notifications to a device now signed in as
+// another account, even when a sign-out cleanup never reached the
+// server (the client-side cleanup is best-effort by design; this
+// server-side binding is the proof).
+export function pushTokenOwnerDocId(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+export interface TokenOwnershipPartition {
+  // Tokens whose binding names the recipient (or has no binding on
+  // record — registered before the index existed; absence cannot
+  // prove a misbinding, so the token stays usable).
+  usable: PushTokenRecord[];
+  // Tokens whose binding names a DIFFERENT account. These must never
+  // be sent to for this recipient, and are pruned from the
+  // recipient's record: the device now belongs to someone else.
+  stale: PushTokenRecord[];
+}
+
+export function partitionTokensByOwnership(
+  records: PushTokenRecord[],
+  ownerUidFor: (token: string) => string | null | undefined,
+  recipientUid: string,
+): TokenOwnershipPartition {
+  const usable: PushTokenRecord[] = [];
+  const stale: PushTokenRecord[] = [];
+  for (const record of records) {
+    const owner = ownerUidFor(record.token);
+    if (owner != null && owner !== recipientUid) {
+      stale.push(record);
+    } else {
+      usable.push(record);
+    }
+  }
+  return {usable, stale};
+}
+
+// ---------------------------------------------------------------------------
+// Payload construction — fully generic (see the discipline note at
+// the top of this module). The builders accept routing ids only;
+// there is no name parameter anywhere, so a personal name cannot
+// reach a transport payload through this module by construction.
 // ---------------------------------------------------------------------------
 
 export interface PushPayload {
@@ -274,30 +331,13 @@ export interface PushPayload {
   data: Record<string, string>;
 }
 
-// Names reach the lock screen, so they are sanitized like any other
-// cross-user string: trimmed, control characters stripped, bounded,
-// with a neutral fallback. A member's display name is their own
-// chosen text; it is never combined with any other user content here.
-export function sanitizeNameForPush(raw: unknown, fallback: string): string {
-  if (typeof raw !== 'string') return fallback;
-  const cleaned = raw
-    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 60)
-    .trim();
-  return cleaned.length > 0 ? cleaned : fallback;
-}
-
 export function buildShootingStarReceivedPayload(input: {
-  senderName: unknown;
   starId: string;
   fromUid: string;
 }): PushPayload {
-  const name = sanitizeNameForPush(input.senderName, 'A member');
   return {
     title: 'Shooting Star',
-    body: `${name} sent you a Shooting Star`,
+    body: 'You have a new Shooting Star',
     data: {
       type: 'shooting_star',
       starId: input.starId,
@@ -307,16 +347,12 @@ export function buildShootingStarReceivedPayload(input: {
 }
 
 export function buildCircleInvitePayload(input: {
-  inviterName: unknown;
-  circleName: unknown;
   circleId: string;
   inviteId: string;
 }): PushPayload {
-  const name = sanitizeNameForPush(input.inviterName, 'A member');
-  const circle = sanitizeNameForPush(input.circleName, 'a Circle');
   return {
-    title: 'Circle invitation',
-    body: `${name} invited you to ${circle}`,
+    title: 'Invitation',
+    body: 'You have a new invitation',
     data: {
       type: 'circle_invite',
       circleId: input.circleId,
@@ -326,16 +362,12 @@ export function buildCircleInvitePayload(input: {
 }
 
 export function buildGroupInvitePayload(input: {
-  inviterName: unknown;
-  groupName: unknown;
   groupId: string;
   inviteId: string;
 }): PushPayload {
-  const name = sanitizeNameForPush(input.inviterName, 'A member');
-  const group = sanitizeNameForPush(input.groupName, 'a group chat');
   return {
-    title: 'Group invitation',
-    body: `${name} invited you to ${group}`,
+    title: 'Invitation',
+    body: 'You have a new invitation',
     data: {
       type: 'group_invite',
       groupId: input.groupId,
@@ -345,13 +377,11 @@ export function buildGroupInvitePayload(input: {
 }
 
 export function buildReconnectRequestPayload(input: {
-  requesterName: unknown;
   fromUid: string;
 }): PushPayload {
-  const name = sanitizeNameForPush(input.requesterName, 'A member');
   return {
     title: 'Reconnection request',
-    body: `${name} asked to reconnect with you`,
+    body: 'You have a new reconnection request',
     data: {
       type: 'reconnect_request',
       fromUid: input.fromUid,
@@ -359,28 +389,17 @@ export function buildReconnectRequestPayload(input: {
   };
 }
 
-// NOTE: this builder deliberately has no text/body parameter. A new-
-// message notification says WHO wrote and THAT they wrote — the
-// message itself is never placed in a payload another device (or a
-// lock-screen bystander) could read.
 export function buildDirectMessagePayload(input: {
-  senderName: unknown;
   conversationId: string;
   fromUid: string;
 }): PushPayload {
-  const name = sanitizeNameForPush(input.senderName, 'A member');
   return {
     title: 'New message',
-    body: `New message from ${name}`,
+    body: 'You have a new message',
     data: {
       type: 'direct_message',
       conversationId: input.conversationId,
       otherUid: input.fromUid,
-      // The chat screen's header needs the peer's name; it is the
-      // same name the notification itself displays, so the routing
-      // payload discloses nothing the lock screen does not already
-      // show. It is a name only — never message content.
-      otherDisplayName: name,
     },
   };
 }

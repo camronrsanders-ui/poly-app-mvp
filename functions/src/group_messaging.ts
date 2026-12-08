@@ -738,7 +738,6 @@ export const createGroupChat = onCall(
         inviteeUid,
         groupId,
         inviteId: inviteIds[index],
-        groupName: name,
       });
     }
 
@@ -964,7 +963,6 @@ export const inviteToGroupChat = onCall(
       inviteeUid,
       groupId,
       inviteId,
-      groupName: context.groupName,
     });
 
     return {inviteId};

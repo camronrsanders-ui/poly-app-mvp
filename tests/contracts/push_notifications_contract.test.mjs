@@ -39,7 +39,11 @@ const settingsScreen = read(
 );
 
 test('X7 collections are functions-only in the rules', () => {
-  for (const collection of ['push_tokens', 'push_notification_settings']) {
+  for (const collection of [
+    'push_tokens',
+    'push_notification_settings',
+    'push_token_owners',
+  ]) {
     const pattern = new RegExp(
       `match /${collection}/\\{[^}]+\\} \\{ allow read, write: if false; \\}`,
     );
@@ -132,6 +136,7 @@ test('dead tokens are pruned on permanent FCM errors only', () => {
 test('account deletion sweeps the push collections and their rate limits', () => {
   assert.match(index, /collection\('push_tokens'\)\.doc\(uid\)/);
   assert.match(index, /collection\('push_notification_settings'\)\.doc\(uid\)/);
+  assert.match(index, /collection\('push_token_owners'\)/);
   for (const action of [
     'push_token_register',
     'push_token_unregister',
@@ -175,6 +180,52 @@ test('the client routing table covers exactly the five wired types', () => {
   }
   // §2D: routing data never carries relationship structure.
   assert.doesNotMatch(router, /linkedUid|relationshipStructure/);
+  // Fully generic previews (founder-ratified): no personal name —
+  // including the peer display name the first build carried for the
+  // chat header — exists anywhere in the routing surface. A message
+  // tap lands on the Messages tab; the name loads behind the
+  // authenticated open, from app data.
+  assert.doesNotMatch(router, /otherDisplayName|displayName/);
+});
+
+test('previews are fully generic: no personal name can enter a payload', () => {
+  // RE-PINNED 2026-12-08 on independent review, founder-ratified:
+  // the first build's payloads carried the sender's name and
+  // Circle/group names; member-authored names are user-generated
+  // text that can disclose something personal on a locked phone, so
+  // the builders now take routing ids only and every body is fixed
+  // generic event text.
+  for (const body of [
+    'You have a new Shooting Star',
+    'You have a new invitation',
+    'You have a new reconnection request',
+    'You have a new message',
+  ]) {
+    assert.match(fields, new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+  assert.doesNotMatch(fields, /senderName|inviterName|requesterName/);
+  assert.doesNotMatch(fields, /circleName|groupName/);
+  assert.doesNotMatch(fields, /otherDisplayName/);
+  assert.doesNotMatch(fields, /sent you a Shooting Star/);
+  assert.doesNotMatch(fields, /invited you to/);
+  assert.doesNotMatch(fields, /New message from/);
+  // The send path never loads a profile to build a payload.
+  assert.doesNotMatch(plumbing, /loadSenderDisplayName/);
+  assert.doesNotMatch(plumbing, /collection\('profiles'\)/);
+});
+
+test('token ownership is exclusive and re-verified at send time', () => {
+  // Registration writes the binding and rebinds away from any
+  // previous account in the same transaction.
+  assert.match(plumbing, /push_token_owners/);
+  assert.match(plumbing, /pushTokenOwnerDocId\(token\)/);
+  assert.match(plumbing, /previousOwner !== uid/);
+  // The send helper partitions the recipient's tokens by their live
+  // binding before anything is sent.
+  assert.match(plumbing, /partitionTokensByOwnership/);
+  // Unregister releases the binding only when it still names the
+  // caller (the device may already belong to a newer account).
+  assert.match(plumbing, /ownerSnap\.get\('uid'\)/);
 });
 
 test('permission is requested from the settings screen, never at service init', () => {

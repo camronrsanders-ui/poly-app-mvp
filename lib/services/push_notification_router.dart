@@ -1,21 +1,21 @@
 /// The deep-link routing table for push notification taps (X7).
 ///
 /// The server data payload carries routing ids only — a `type` plus
-/// the ids needed to open the right screen. This module is the single
-/// place that turns such a payload into a destination, and it is pure
-/// Dart so the whole table is unit-testable without Firebase.
+/// the ids of the event. This module is the single place that turns
+/// such a payload into a destination, and it is pure Dart so the
+/// whole table is unit-testable without Firebase.
 ///
-/// The payload never carries message content, relationship
-/// structure, or third-party information, so neither does a route:
-/// the most a route holds is a tab index, one conversation's ids, and
-/// the peer's display name (the same name the notification itself
-/// displayed, needed for the chat screen's header).
+/// Notifications are fully generic (founder-ratified 2026-12-08):
+/// no payload — and therefore no route — carries any personal name
+/// or message content. A route is only a tab index plus, for
+/// reconnection requests, the Past Connections surface on top of the
+/// Profile tab. A direct-message tap lands on the Messages tab,
+/// where the conversation list shows who wrote; names live behind
+/// the authenticated open, loaded from app data — never in the
+/// transport payload.
 class PushNotificationRoute {
   const PushNotificationRoute({
     required this.tabIndex,
-    this.conversationId,
-    this.otherUid,
-    this.otherDisplayName,
     this.openPastConnections = false,
   });
 
@@ -23,25 +23,14 @@ class PushNotificationRoute {
   /// 3 Profile.
   final int tabIndex;
 
-  /// For direct_message routes: the conversation to open.
-  final String? conversationId;
-
-  /// For direct_message routes: the other participant.
-  final String? otherUid;
-
-  /// For direct_message routes: the peer's display name for the chat
-  /// header. This is the sender's name — already shown in the
-  /// notification itself — never message content.
-  final String? otherDisplayName;
-
   /// For reconnect_request routes: after selecting the Profile tab,
   /// open Past Connections, where the request waits.
   final bool openPastConnections;
 }
 
 /// Resolves a push data payload to a route, or null when the payload
-/// is unknown or incomplete (a malformed or future payload type must
-/// degrade to "the app simply opened", never to a wrong screen).
+/// is unknown (a malformed or future payload type must degrade to
+/// "the app simply opened", never to a wrong screen).
 PushNotificationRoute? routeForPushData(Map<String, dynamic> data) {
   final type = data['type']?.toString() ?? '';
   switch (type) {
@@ -60,16 +49,9 @@ PushNotificationRoute? routeForPushData(Map<String, dynamic> data) {
         openPastConnections: true,
       );
     case 'direct_message':
-      final conversationId = data['conversationId']?.toString() ?? '';
-      final otherUid = data['otherUid']?.toString() ?? '';
-      if (conversationId.isEmpty || otherUid.isEmpty) return null;
-      final name = data['otherDisplayName']?.toString() ?? '';
-      return PushNotificationRoute(
-        tabIndex: 2,
-        conversationId: conversationId,
-        otherUid: otherUid,
-        otherDisplayName: name.isEmpty ? 'Member' : name,
-      );
+      // The conversation itself opens from the Messages list, where
+      // the peer's identity loads from app data.
+      return const PushNotificationRoute(tabIndex: 2);
     default:
       return null;
   }

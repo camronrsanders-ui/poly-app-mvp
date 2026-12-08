@@ -23,19 +23,26 @@ import {
   normalizeNotificationSettingsPatch,
   normalizePushTokenRecords,
   normalizePushTokenValue,
+  partitionTokensByOwnership,
+  pushTokenOwnerDocId,
   removePushToken,
   upsertPushToken,
 } from './push_notification_fields';
 
 // Push notifications (checklist X7, founder direction 2026-12-08).
 //
-// Data layout (both collections are functions-only in Firestore
-// rules; no client can read or write either directly):
+// Data layout (all three collections are functions-only in
+// Firestore rules; no client can read or write any of them
+// directly):
 //   push_notification_settings/{uid} — the member's own per-category
 //                                     preferences.
 //   push_tokens/{uid}                — the member's device token
 //                                     records (token, platform,
 //                                     updatedAtMs), capped per member.
+//   push_token_owners/{tokenHash}    — the exclusive binding of one
+//                                     device token to the ONE account
+//                                     that owns it (see
+//                                     push_notification_fields.ts).
 //
 // Every send in the app flows through sendPushToUser below, which
 // applies the send-time gates from push_notification_fields.ts:
@@ -56,6 +63,7 @@ import {
 
 const SETTINGS_COLLECTION = 'push_notification_settings';
 const TOKENS_COLLECTION = 'push_tokens';
+const OWNERS_COLLECTION = 'push_token_owners';
 
 function requireUid(auth: {uid: string} | undefined): string {
   if (!auth?.uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -128,6 +136,14 @@ async function blockedEitherWay(
 // Registers (or refreshes) one device token for the caller. Called by
 // the client after the OS notification permission is granted — the
 // callable itself never prompts anyone for anything.
+//
+// EXCLUSIVE OWNERSHIP: a device token binds to exactly one account.
+// If the token is currently bound to a different account (the same
+// device signed in as someone else — including the case where the
+// previous account's sign-out cleanup never reached the server), the
+// same transaction removes it from that account's record and rebinds
+// it here. The send helper additionally re-verifies the binding at
+// send time.
 export const registerPushToken = onCall(
   {enforceAppCheck: true, maxInstances: 20},
   async (request) => {
@@ -143,16 +159,51 @@ export const registerPushToken = onCall(
     }
 
     const ref = db.collection(TOKENS_COLLECTION).doc(uid);
+    const ownerRef = db
+      .collection(OWNERS_COLLECTION)
+      .doc(pushTokenOwnerDocId(token));
     const nowMs = Date.now();
     await db.runTransaction(async (tx) => {
+      const ownerSnap = await tx.get(ownerRef);
+      const previousOwner = ownerSnap.exists
+        ? String(ownerSnap.get('uid') ?? '')
+        : '';
+      let previousRef: FirebaseFirestore.DocumentReference | null = null;
+      let previousRecords: PushTokenRecord[] = [];
+      if (previousOwner && previousOwner !== uid) {
+        previousRef = db.collection(TOKENS_COLLECTION).doc(previousOwner);
+        const previousSnap = await tx.get(previousRef);
+        previousRecords = normalizePushTokenRecords(
+          previousSnap.exists ? previousSnap.get('tokens') : null,
+        );
+      }
       const snap = await tx.get(ref);
       const current = normalizePushTokenRecords(
         snap.exists ? snap.get('tokens') : null,
       );
+
+      // Rebind: strip the token from the previous account first.
+      if (previousRef) {
+        const stripped = removePushToken(previousRecords, token);
+        if (stripped.length === 0) {
+          tx.delete(previousRef);
+        } else if (stripped.length !== previousRecords.length) {
+          tx.set(previousRef, {
+            uid: previousOwner,
+            tokens: stripped,
+            updatedAt: FieldValue.serverTimestamp(),
+          }, {merge: false});
+        }
+      }
       const next = upsertPushToken(current, token, platform, nowMs);
       tx.set(ref, {
         uid,
         tokens: next,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: false});
+      tx.set(ownerRef, {
+        uid,
+        platform,
         updatedAt: FieldValue.serverTimestamp(),
       }, {merge: false});
     });
@@ -175,9 +226,18 @@ export const unregisterPushToken = onCall(
     if (!token) return {removed: false};
 
     const ref = db.collection(TOKENS_COLLECTION).doc(uid);
+    const ownerRef = db
+      .collection(OWNERS_COLLECTION)
+      .doc(pushTokenOwnerDocId(token));
     let removed = false;
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
+      const ownerSnap = await tx.get(ownerRef);
+      // Release the binding only if it still names the caller — the
+      // device may already have been rebound to a newer account.
+      if (ownerSnap.exists && String(ownerSnap.get('uid') ?? '') === uid) {
+        tx.delete(ownerRef);
+      }
       if (!snap.exists) return;
       const current = normalizePushTokenRecords(snap.get('tokens'));
       const next = removePushToken(current, token);
@@ -271,6 +331,58 @@ async function sendPushToUser(
       ? await blockedEitherWay(db, input.senderUid, input.recipientUid)
       : false;
 
+    // EXCLUSIVE OWNERSHIP, re-verified at send time: a token whose
+    // binding now names a different account (the device signed in as
+    // someone else after this account's record was written — e.g. a
+    // sign-out cleanup that never reached the server) must never
+    // receive this recipient's notifications. Such tokens are pruned
+    // from the recipient's record and excluded before the gate.
+    let usableRecords = records;
+    if (records.length > 0) {
+      const ownerSnaps = await db.getAll(
+        ...records.map((record) =>
+          db
+            .collection(OWNERS_COLLECTION)
+            .doc(pushTokenOwnerDocId(record.token)),
+        ),
+      );
+      const ownerByToken = new Map<string, string | null>();
+      records.forEach((record, index) => {
+        const snap = ownerSnaps[index];
+        ownerByToken.set(
+          record.token,
+          snap.exists ? String(snap.get('uid') ?? '') : null,
+        );
+      });
+      const partition = partitionTokensByOwnership(
+        records,
+        (token) => ownerByToken.get(token),
+        input.recipientUid,
+      );
+      usableRecords = partition.usable;
+      if (partition.stale.length > 0) {
+        const ref = db.collection(TOKENS_COLLECTION).doc(input.recipientUid);
+        const staleTokens = partition.stale.map((record) => record.token);
+        await db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists) return;
+          let next = normalizePushTokenRecords(snap.get('tokens'));
+          for (const stale of staleTokens) {
+            next = removePushToken(next, stale);
+          }
+          if (next.length === 0) {
+            tx.delete(ref);
+          } else {
+            tx.set(ref, {
+              uid: input.recipientUid,
+              tokens: next,
+              updatedAt: FieldValue.serverTimestamp(),
+            }, {merge: false});
+          }
+        });
+      }
+    }
+
     const verdict = evaluatePushSend({
       // EMULATOR SAFETY: this is the first gate the pure function
       // applies, and it is evaluated before any FCM call can exist.
@@ -281,7 +393,7 @@ async function sendPushToUser(
       recipientIsActiveCompliantMember: isActiveCompliantMember(recipientSnap),
       categoryEnabled: isCategoryEnabled(settings, input.category),
       blockedEitherWay: blocked,
-      tokenCount: records.length,
+      tokenCount: usableRecords.length,
     });
     if (!verdict.send) {
       if (verdict.reason === 'emulator') {
@@ -293,7 +405,7 @@ async function sendPushToUser(
       return {sent: 0, skipped: verdict.reason};
     }
 
-    const tokens = records.map((record) => record.token);
+    const tokens = usableRecords.map((record) => record.token);
     const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: {title: input.title, body: input.body},
@@ -314,6 +426,12 @@ async function sendPushToUser(
       const ref = db.collection(TOKENS_COLLECTION).doc(input.recipientUid);
       await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
+        // A pruned token's binding dies with it.
+        for (const dead of deadTokens) {
+          tx.delete(
+            db.collection(OWNERS_COLLECTION).doc(pushTokenOwnerDocId(dead)),
+          );
+        }
         if (!snap.exists) return;
         let next = normalizePushTokenRecords(snap.get('tokens'));
         for (const dead of deadTokens) next = removePushToken(next, dead);
@@ -340,19 +458,11 @@ async function sendPushToUser(
   }
 }
 
-async function loadSenderDisplayName(
-  db: FirebaseFirestore.Firestore,
-  uid: string,
-): Promise<unknown> {
-  const snap = await db.collection('profiles').doc(uid).get();
-  return snap.exists ? snap.get('displayName') : null;
-}
-
 // ---------------------------------------------------------------------------
-// Wired events. Each wrapper builds its payload through the fields
-// module and delegates every gate to sendPushToUser. None of them
-// throws: the event that caused the notification has already
-// committed by the time these run.
+// Wired events. Each wrapper builds its (fully generic) payload
+// through the fields module and delegates every gate to
+// sendPushToUser. None of them throws: the event that caused the
+// notification has already committed by the time these run.
 // ---------------------------------------------------------------------------
 
 export async function notifyShootingStarReceived(
@@ -361,7 +471,6 @@ export async function notifyShootingStarReceived(
 ): Promise<void> {
   try {
     const payload = buildShootingStarReceivedPayload({
-      senderName: await loadSenderDisplayName(db, input.fromUid),
       starId: input.starId,
       fromUid: input.fromUid,
     });
@@ -383,13 +492,10 @@ export async function notifyCircleInvite(
     inviteeUid: string;
     circleId: string;
     inviteId: string;
-    circleName: unknown;
   },
 ): Promise<void> {
   try {
     const payload = buildCircleInvitePayload({
-      inviterName: await loadSenderDisplayName(db, input.inviterUid),
-      circleName: input.circleName,
       circleId: input.circleId,
       inviteId: input.inviteId,
     });
@@ -411,13 +517,10 @@ export async function notifyGroupInvite(
     inviteeUid: string;
     groupId: string;
     inviteId: string;
-    groupName: unknown;
   },
 ): Promise<void> {
   try {
     const payload = buildGroupInvitePayload({
-      inviterName: await loadSenderDisplayName(db, input.inviterUid),
-      groupName: input.groupName,
       groupId: input.groupId,
       inviteId: input.inviteId,
     });
@@ -438,7 +541,6 @@ export async function notifyReconnectRequest(
 ): Promise<void> {
   try {
     const payload = buildReconnectRequestPayload({
-      requesterName: await loadSenderDisplayName(db, input.fromUid),
       fromUid: input.fromUid,
     });
     await sendPushToUser(db, {
@@ -458,7 +560,6 @@ export async function notifyDirectMessage(
 ): Promise<void> {
   try {
     const payload = buildDirectMessagePayload({
-      senderName: await loadSenderDisplayName(db, input.fromUid),
       conversationId: input.conversationId,
       fromUid: input.fromUid,
     });

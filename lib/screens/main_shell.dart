@@ -14,7 +14,6 @@ import '../widgets/safety_entry_button.dart';
 import 'circle/my_circle_screen.dart';
 import 'discover/discover_screen.dart';
 import 'learn/learn_screen.dart';
-import 'messages/chat_screen.dart';
 import 'messages/messages_screen.dart';
 import 'profile/past_connections_screen.dart';
 import 'profile/self_profile_screen.dart';
@@ -189,16 +188,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       if (!mounted) return;
       if (route.openPastConnections) {
         unawaited(openPastConnectionsRoute(context));
-      } else if (route.conversationId != null) {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => ChatScreen(
-              conversationId: route.conversationId!,
-              otherUid: route.otherUid ?? '',
-              otherDisplayName: route.otherDisplayName ?? 'Member',
-            ),
-          ),
-        );
       }
     });
   }

@@ -18,8 +18,9 @@ const {
   normalizeNotificationSettingsPatch,
   normalizePushTokenRecords,
   normalizePushTokenValue,
+  partitionTokensByOwnership,
+  pushTokenOwnerDocId,
   removePushToken,
-  sanitizeNameForPush,
   upsertPushToken,
 } = require('../lib/push_notification_fields.js');
 
@@ -274,103 +275,164 @@ test('gate: a member with no registered devices is a silent no-op', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Payload construction and the payload discipline
+// Payload construction — FULLY GENERIC previews (founder-ratified
+// 2026-12-08). These tests were RE-PINNED on independent review: the
+// original build put the sender's name (and Circle/group names) in
+// notification bodies; the review showed member-authored names are
+// user-generated text that can itself disclose something personal on
+// a locked phone, so the payload tests now require the ABSENCE of
+// every personal name, and the builders no longer accept names at
+// all.
 // ---------------------------------------------------------------------------
 
-test('shooting star payload: name + event, routing ids only', () => {
+test('shooting star payload: fully generic text, routing ids only', () => {
   const payload = buildShootingStarReceivedPayload({
-    senderName: 'Maya',
     starId: 'uidA_uidB',
     fromUid: 'uidA',
   });
-  assert.equal(payload.title, 'Shooting Star');
-  assert.equal(payload.body, 'Maya sent you a Shooting Star');
-  assert.deepEqual(payload.data, {
-    type: 'shooting_star',
-    starId: 'uidA_uidB',
-    fromUid: 'uidA',
+  assert.deepEqual(payload, {
+    title: 'Shooting Star',
+    body: 'You have a new Shooting Star',
+    data: {type: 'shooting_star', starId: 'uidA_uidB', fromUid: 'uidA'},
   });
 });
 
-test('circle invite payload names the inviter and the Circle', () => {
+test('circle invite payload: generic — no inviter name, no Circle name', () => {
   const payload = buildCircleInvitePayload({
-    inviterName: 'Maya',
-    circleName: 'Friday Circle',
     circleId: 'circle1',
     inviteId: 'circle1_uidB',
   });
-  assert.equal(payload.title, 'Circle invitation');
-  assert.equal(payload.body, 'Maya invited you to Friday Circle');
-  assert.deepEqual(payload.data, {
-    type: 'circle_invite',
-    circleId: 'circle1',
-    inviteId: 'circle1_uidB',
+  assert.deepEqual(payload, {
+    title: 'Invitation',
+    body: 'You have a new invitation',
+    data: {type: 'circle_invite', circleId: 'circle1', inviteId: 'circle1_uidB'},
   });
 });
 
-test('group invite payload names the inviter and the group', () => {
+test('group invite payload: generic — no inviter name, no group name', () => {
   const payload = buildGroupInvitePayload({
-    inviterName: 'Maya',
-    groupName: 'Weekend Plans',
     groupId: 'group1',
     inviteId: 'group1_uidB',
   });
-  assert.equal(payload.title, 'Group invitation');
-  assert.equal(payload.body, 'Maya invited you to Weekend Plans');
-  assert.deepEqual(payload.data, {
-    type: 'group_invite',
-    groupId: 'group1',
-    inviteId: 'group1_uidB',
+  assert.deepEqual(payload, {
+    title: 'Invitation',
+    body: 'You have a new invitation',
+    data: {type: 'group_invite', groupId: 'group1', inviteId: 'group1_uidB'},
   });
 });
 
-test('reconnect payload names the requester and nothing else', () => {
-  const payload = buildReconnectRequestPayload({
-    requesterName: 'Maya',
-    fromUid: 'uidA',
-  });
-  assert.equal(payload.title, 'Reconnection request');
-  assert.equal(payload.body, 'Maya asked to reconnect with you');
-  assert.deepEqual(payload.data, {
-    type: 'reconnect_request',
-    fromUid: 'uidA',
+test('reconnect payload: generic event text and the requester id only', () => {
+  const payload = buildReconnectRequestPayload({fromUid: 'uidA'});
+  assert.deepEqual(payload, {
+    title: 'Reconnection request',
+    body: 'You have a new reconnection request',
+    data: {type: 'reconnect_request', fromUid: 'uidA'},
   });
 });
 
-test('direct message payload NEVER carries message content', () => {
+test('direct message payload: generic — never the sender name, never content', () => {
   const payload = buildDirectMessagePayload({
-    senderName: 'Maya',
     conversationId: 'conv1',
     fromUid: 'uidA',
   });
-  assert.equal(payload.title, 'New message');
-  assert.equal(payload.body, 'New message from Maya');
-  assert.deepEqual(payload.data, {
-    type: 'direct_message',
-    conversationId: 'conv1',
-    otherUid: 'uidA',
-    otherDisplayName: 'Maya',
+  assert.deepEqual(payload, {
+    title: 'New message',
+    body: 'You have a new message',
+    data: {
+      type: 'direct_message',
+      conversationId: 'conv1',
+      otherUid: 'uidA',
+    },
   });
-  // No text-shaped field exists anywhere in the payload: the builder
-  // has no parameter that could carry one.
   const serialized = JSON.stringify(payload);
   assert.equal(serialized.includes('"text"'), false);
-  assert.equal(serialized.includes('messageBody'), false);
+  assert.equal(serialized.includes('otherDisplayName'), false);
   assert.deepEqual(Object.keys(payload).sort(), ['body', 'data', 'title']);
 });
 
-test('names are sanitized for the lock screen with a neutral fallback', () => {
-  assert.equal(sanitizeNameForPush('  Maya\nR. ', 'A member'), 'Maya R.');
-  assert.equal(sanitizeNameForPush('', 'A member'), 'A member');
-  assert.equal(sanitizeNameForPush('   ', 'A member'), 'A member');
-  assert.equal(sanitizeNameForPush(null, 'A member'), 'A member');
-  assert.equal(sanitizeNameForPush(42, 'a Circle'), 'a Circle');
-  assert.equal(sanitizeNameForPush('x'.repeat(120), 'A member').length, 60);
-  // A missing sender name still produces a grammatical notification.
-  const payload = buildShootingStarReceivedPayload({
-    senderName: null,
-    starId: 'uidA_uidB',
-    fromUid: 'uidA',
-  });
-  assert.equal(payload.body, 'A member sent you a Shooting Star');
+test('personal fixture names never enter the transport payload', () => {
+  // The observer's test: whatever names exist in the world (a member
+  // called Maya, a Circle called "Friday Circle", a group called
+  // "Weekend Plans"), none of them can appear in any payload this
+  // module builds — the builders take routing ids only.
+  const personalFixtures = ['Maya', 'Friday Circle', 'Weekend Plans'];
+  const payloads = [
+    buildShootingStarReceivedPayload({starId: 's1', fromUid: 'u1'}),
+    buildCircleInvitePayload({circleId: 'c1', inviteId: 'i1'}),
+    buildGroupInvitePayload({groupId: 'g1', inviteId: 'i2'}),
+    buildReconnectRequestPayload({fromUid: 'u1'}),
+    buildDirectMessagePayload({conversationId: 'conv1', fromUid: 'u1'}),
+  ];
+  for (const payload of payloads) {
+    const serialized = JSON.stringify(payload);
+    for (const fixture of personalFixtures) {
+      assert.equal(
+        serialized.includes(fixture),
+        false,
+        `payload for ${payload.data.type} leaked "${fixture}"`,
+      );
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Exclusive token ownership
+// ---------------------------------------------------------------------------
+
+test('owner doc ids are stable token hashes, distinct per token', () => {
+  const a = pushTokenOwnerDocId(TOKEN_A);
+  assert.equal(a, pushTokenOwnerDocId(TOKEN_A));
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.notEqual(a, pushTokenOwnerDocId(TOKEN_B));
+  // The raw token never appears in its own index id.
+  assert.equal(a.includes(TOKEN_A), false);
+});
+
+test('ownership partition: tokens bound to the recipient are usable', () => {
+  const records = [
+    {token: TOKEN_A, platform: 'ios', updatedAtMs: 1},
+    {token: TOKEN_B, platform: 'android', updatedAtMs: 2},
+  ];
+  const owners = new Map([
+    [TOKEN_A, 'uidB'],
+    [TOKEN_B, 'uidB'],
+  ]);
+  const partition = partitionTokensByOwnership(
+    records,
+    (token) => owners.get(token),
+    'uidB',
+  );
+  assert.deepEqual(partition.usable, records);
+  assert.deepEqual(partition.stale, []);
+});
+
+test('ownership partition: a token rebound to another account is stale', () => {
+  // The account-switch scenario: A's record still lists the device
+  // token (A's sign-out cleanup never reached the server), but the
+  // binding now names B, who signed in on the same device. A's sends
+  // must exclude — and prune — that token.
+  const records = [
+    {token: TOKEN_A, platform: 'ios', updatedAtMs: 1},
+    {token: TOKEN_B, platform: 'android', updatedAtMs: 2},
+  ];
+  const owners = new Map([
+    [TOKEN_A, 'uidB'],
+    [TOKEN_B, 'uidA'],
+  ]);
+  const partition = partitionTokensByOwnership(
+    records,
+    (token) => owners.get(token),
+    'uidA',
+  );
+  assert.deepEqual(partition.usable, [records[1]]);
+  assert.deepEqual(partition.stale, [records[0]]);
+});
+
+test('ownership partition: a token with no binding on record stays usable', () => {
+  const records = [{token: TOKEN_A, platform: 'ios', updatedAtMs: 1}];
+  const partition = partitionTokensByOwnership(records, () => null, 'uidA');
+  assert.deepEqual(partition.usable, records);
+  assert.deepEqual(partition.stale, []);
+  const undef = partitionTokensByOwnership(records, () => undefined, 'uidA');
+  assert.deepEqual(undef.usable, records);
 });

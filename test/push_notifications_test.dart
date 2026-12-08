@@ -23,7 +23,6 @@ void main() {
       });
       expect(route, isNotNull);
       expect(route!.tabIndex, 0);
-      expect(route.conversationId, isNull);
       expect(route.openPastConnections, isFalse);
     });
 
@@ -45,7 +44,6 @@ void main() {
       });
       expect(route, isNotNull);
       expect(route!.tabIndex, 2);
-      expect(route.conversationId, isNull);
     });
 
     test('a reconnection request routes to Profile + Past Connections', () {
@@ -58,29 +56,19 @@ void main() {
       expect(route.openPastConnections, isTrue);
     });
 
-    test('a direct message routes to Messages with the conversation', () {
+    test('a direct message routes to the Messages tab only', () {
+      // Fully generic previews (founder-ratified): the payload
+      // carries no name, so the route opens the tab and the member
+      // picks the conversation from the list — the peer's identity
+      // loads from app data, never from the payload.
       final route = routeForPushData(const {
         'type': 'direct_message',
         'conversationId': 'conv1',
         'otherUid': 'uidA',
-        'otherDisplayName': 'Maya',
       });
       expect(route, isNotNull);
       expect(route!.tabIndex, 2);
-      expect(route.conversationId, 'conv1');
-      expect(route.otherUid, 'uidA');
-      expect(route.otherDisplayName, 'Maya');
-    });
-
-    test('a direct message without its ids does not route', () {
-      expect(routeForPushData(const {'type': 'direct_message'}), isNull);
-      expect(
-        routeForPushData(const {
-          'type': 'direct_message',
-          'conversationId': 'conv1',
-        }),
-        isNull,
-      );
+      expect(route.openPastConnections, isFalse);
     });
 
     test('unknown or empty payloads do not route', () {

@@ -25,6 +25,10 @@ import {
   uniqueDiscoverCandidateUids,
 } from './discovery_pagination';
 import {toProfileView} from './profile_view_fields';
+import {
+  normalizePushTokenRecords,
+  pushTokenOwnerDocId,
+} from './push_notification_fields';
 
 initializeApp();
 
@@ -684,7 +688,7 @@ export const deleteMyAccount = onCall(
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
         discoverSessionsContainingMember, endedConnections, shootingStars,
-        profileViewsAsOwner, profileViewsAsViewer,
+        profileViewsAsOwner, profileViewsAsViewer, pushTokenDoc,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -714,6 +718,7 @@ export const deleteMyAccount = onCall(
         db.collection('shooting_stars').where('participantUids', 'array-contains', uid).get(),
         db.collection('profile_views').where('ownerUid', '==', uid).get(),
         db.collection('profile_views').where('viewerUid', '==', uid).get(),
+        db.collection('push_tokens').doc(uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -792,6 +797,18 @@ export const deleteMyAccount = onCall(
       // per-category preferences.
       writer.delete(db.collection('push_tokens').doc(uid));
       writer.delete(db.collection('push_notification_settings').doc(uid));
+      // The token -> account bindings (X7 exclusive ownership) for
+      // every token this account held die too, so a stale binding can
+      // never point at a deleted account.
+      for (const record of normalizePushTokenRecords(
+        pushTokenDoc.exists ? pushTokenDoc.get('tokens') : null,
+      )) {
+        writer.delete(
+          db.collection('push_token_owners').doc(
+            pushTokenOwnerDocId(record.token),
+          ),
+        );
+      }
       // The who-viewed sharing setting (P10) is the same class of
       // backend-only privacy state and dies with the account too.
       writer.delete(db.collection('profile_view_settings').doc(uid));

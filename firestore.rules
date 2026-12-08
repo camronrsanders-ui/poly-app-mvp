@@ -466,5 +466,9 @@ service cloud.firestore {
     // or their own through any path but the registering callable.
     match /push_tokens/{uid} { allow read, write: if false; }
     match /push_notification_settings/{uid} { allow read, write: if false; }
+    // The token -> account binding index (X7 exclusive ownership):
+    // doc ids are hashes of tokens, values name the one account the
+    // token is bound to. Backend-only like the records it guards.
+    match /push_token_owners/{tokenHash} { allow read, write: if false; }
   }
 }

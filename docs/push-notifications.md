@@ -23,15 +23,45 @@ every other in-app surface are unchanged — push complements them).
 
 ## Data
 
-Both collections are functions-only in `firestore.rules`:
+All three collections are functions-only in `firestore.rules`:
 
 | Collection | Shape | Written by |
 | --- | --- | --- |
 | `push_tokens/{uid}` | `{uid, tokens: [{token, platform, updatedAtMs}], updatedAt}` — capped at 10 devices, oldest fall off | `registerPushToken`, `unregisterPushToken`, the send helper's pruning |
 | `push_notification_settings/{uid}` | `{shootingStars, invitations, directMessages, groupMessages, updatedAt}` (partial docs allowed; absence means defaults) | `updateMyNotificationSettings` |
+| `push_token_owners/{tokenHash}` | `{uid, platform, updatedAt}` — the exclusive binding of one device token to the ONE account that owns it; the doc id is the token's SHA-256 hash | `registerPushToken`, `unregisterPushToken`, the send helper's pruning, `deleteMyAccount` |
 
-Account deletion (`deleteMyAccount`) sweeps both collections and the
-four `push_*` rate-limit docs.
+Account deletion (`deleteMyAccount`) sweeps all three collections
+(for the owners index, every binding held by the account's tokens)
+and the four `push_*` rate-limit docs.
+
+## Exclusive token ownership
+
+A device token binds to exactly **one** account, enforced
+server-side — the client-side sign-out cleanup is best-effort by
+design (a network failure can prevent it ever reaching the server),
+so it is not the proof; this binding is:
+
+- **Registration rebinds.** `registerPushToken` runs one transaction:
+  if the token's binding names a different account, the token is
+  removed from that account's record in the same transaction and the
+  binding is rewritten to the caller.
+- **Sends re-verify.** Before any send, the helper loads the binding
+  for every token in the recipient's record and partitions them
+  (`partitionTokensByOwnership`): a token bound to a different
+  account is excluded and pruned from the recipient's record; a
+  token bound to the recipient (or with no binding on record) is
+  usable.
+- **Unregister releases carefully.** `unregisterPushToken` deletes
+  the binding only when it still names the caller — the device may
+  already have been rebound to a newer account.
+
+Acceptance shape: sign out of account A with a simulated network
+failure (cleanup never reaches the server), sign in as B on the same
+device (B's token sync rebinds the token and strips it from A's
+record), then trigger a notification for A — B's device cannot
+receive it: A's record no longer holds the token, and even a stale
+copy would fail the send-time binding check.
 
 ## Categories and defaults
 
@@ -90,21 +120,30 @@ founder's home rig runs the whole backend in the emulator, so no
 wired callable can break there or fire a real push from a fixture
 event. The ordering is pinned by the contract test.
 
-## Payload discipline
+## Payload discipline — fully generic previews
 
-Title/body carry the sender's **name plus what happened** —
-"{Name} sent you a Shooting Star", "{Name} invited you to {Circle}",
-"New message from {Name}" — and **never a message body or any other
-user-generated text**. The direct-message payload builder has no text
-parameter at all, so message content cannot reach a lock screen by
-construction. The data payload carries routing ids only (`type` +
-the ids the client needs to open the right screen). One disclosed
-exception: the direct-message data payload also carries
-`otherDisplayName` — the chat screen's constructor requires the
-peer's name for its header, and it is the same name the notification
-itself displays, so it discloses nothing beyond the lock screen.
-Nothing in any payload carries relationship structure, linkedUid, or
-third-party information (§2D).
+**Founder-ratified 2026-12-08:** the OS notification is fully
+generic for every event type. Title/body are fixed event text only —
+"You have a new Shooting Star", "You have a new invitation", "You
+have a new reconnection request", "You have a new message". **No
+personal names — sender, inviter, Circle, or group — ever enter the
+transport payload**, and never a message body. Member-authored names
+are user-generated text, and in this app a Circle or group name can
+itself disclose something personal on a locked phone; details live
+behind an authenticated open of the app. The payload builders accept
+routing ids only — there is no name parameter anywhere — and the
+functions tests pin the ABSENCE of personal fixture names from every
+payload. The data payload carries routing ids only (`type` + the
+event's ids). Nothing in any payload carries relationship structure,
+linkedUid, or third-party information (§2D). A detailed-preview
+opt-in is future work and is deliberately not built here.
+
+(History: the first build of this PR carried the sender's name plus
+the event, and Circle/group names for invitations. Independent
+review showed those names are themselves user-generated text with
+lock-screen disclosure risk; the founder ratified fully generic
+previews the same day, and the payload tests were re-pinned from
+requiring names to requiring their absence.)
 
 ## Client behavior
 
@@ -118,8 +157,10 @@ third-party information (§2D).
   terminated launches (`getInitialMessage`) resolve through
   `routeForPushData`: Shooting Star → Discover; Circle invite → My
   Circle; group invite → Messages; reconnection request → Profile +
-  Past Connections; direct message → Messages + the conversation.
-  Unknown or incomplete payloads simply open the app.
+  Past Connections; direct message → Messages (the conversation
+  opens from the list, where the peer's identity loads from app
+  data — payloads carry no names). Unknown payloads simply open the
+  app.
 - **Foreground arrivals display nothing.** While the member is in
   the app, the existing in-app banners already surface these events;
   there is deliberately no foreground push UI and no background
