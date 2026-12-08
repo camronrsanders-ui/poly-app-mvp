@@ -50,10 +50,14 @@ class ConnectionService {
     if (currentUid == null) throw StateError('No signed-in user.');
     if (currentUid == otherUid) throw ArgumentError('Invalid connection.');
 
+    // The farewell note is sent only when it has content: an absent
+    // or blank note ends the connection without a note (the backend
+    // treats blank the same way, but the client never sends one).
+    final trimmedNote = farewellNote?.trim() ?? '';
     final callable = _functions.httpsCallable('endConnection');
     final result = await callable.call<Map<String, dynamic>>({
       'otherUid': otherUid,
-      if (farewellNote != null) 'farewellNote': farewellNote,
+      if (trimmedNote.isNotEmpty) 'farewellNote': trimmedNote,
     });
     if (result.data['ended'] != true) {
       throw StateError('Connection was not ended.');

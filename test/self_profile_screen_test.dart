@@ -44,6 +44,8 @@ Future<void> pumpSelfProfile(
   SelfProfileAction? editProfileAction,
   SelfProfileAction? managePhotosAction,
   SelfProfileAction? signOutAction,
+  SelfProfilePastConnectionsLoader? loadPastConnectionsBadge,
+  SelfProfilePastConnectionsOpener? openPastConnections,
 }) async {
   tester.view.physicalSize = const Size(1000, 1600);
   tester.view.devicePixelRatio = 1;
@@ -62,6 +64,8 @@ Future<void> pumpSelfProfile(
           editProfileAction: editProfileAction,
           managePhotosAction: managePhotosAction,
           signOutAction: signOutAction,
+          loadPastConnectionsBadge: loadPastConnectionsBadge,
+          openPastConnections: openPastConnections,
         ),
       ),
     ),
@@ -311,4 +315,61 @@ void main() {
       );
     },
   );
+  testWidgets(
+    'Past Connections entry shows the waiting-count badge and opens',
+    (tester) async {
+      var opens = 0;
+      await pumpSelfProfile(
+        tester,
+        loadProfile: (uid) async => profile(),
+        loadPastConnectionsBadge: () async => 2,
+        openPastConnections: (context) async {
+          opens += 1;
+        },
+      );
+
+      await scrollTo(tester, find.text('Past Connections'));
+      expect(find.text('Past Connections'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(find.text('Past Connections'));
+      await tester.pumpAndSettle();
+      expect(opens, 1);
+    },
+  );
+
+  testWidgets('Past Connections entry has no badge when nothing waits',
+      (tester) async {
+    await pumpSelfProfile(
+      tester,
+      loadProfile: (uid) async => profile(),
+      loadPastConnectionsBadge: () async => 0,
+      openPastConnections: (context) async {},
+    );
+
+    await scrollTo(tester, find.text('Past Connections'));
+    expect(find.text('Past Connections'), findsOneWidget);
+    expect(find.byType(Badge), findsNothing);
+  });
+  testWidgets('Past Connections badge refreshes after returning',
+      (tester) async {
+    final counts = <int>[2, 0];
+    var badgeLoads = 0;
+    await pumpSelfProfile(
+      tester,
+      loadProfile: (uid) async => profile(),
+      loadPastConnectionsBadge: () async =>
+          counts[badgeLoads++ % counts.length],
+      openPastConnections: (context) async {},
+    );
+
+    await scrollTo(tester, find.text('Past Connections'));
+    expect(find.text('2'), findsOneWidget);
+
+    await tester.tap(find.text('Past Connections'));
+    await tester.pumpAndSettle();
+
+    expect(badgeLoads, greaterThanOrEqualTo(2));
+    expect(find.byType(Badge), findsNothing);
+  });
 }
