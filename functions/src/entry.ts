@@ -47,6 +47,11 @@ export {
   dismissEndedConnection,
 } from './past_connections';
 export {
+  sendShootingStar,
+  respondToShootingStar,
+  listMyShootingStars,
+} from './shooting_stars';
+export {
   getMyProfileViewSettings,
   updateMyProfileViewSettings,
   recordProfileView,

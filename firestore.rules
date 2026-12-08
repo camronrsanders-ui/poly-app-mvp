@@ -289,6 +289,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Shooting Stars (checklist D8/D9) are callable-only state, like the
+    // §5b overlay: a star, its response, and the sender's quota window
+    // change only behind the App-Check-protected callable boundary, so
+    // no member can read another member's star or quota state directly.
+    match /shooting_stars/{starId} {
+      allow read, write: if false;
+    }
+
+    match /shooting_star_senders/{uid} {
+      allow read, write: if false;
+    }
+
     match /matches/{matchId} {
       allow read: if signedIn() && userIsActive(request.auth.uid)
         && resource.data.active == true

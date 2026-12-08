@@ -10,6 +10,7 @@ import '../../services/discover_location_service.dart';
 import '../../services/discovery_service.dart';
 import '../../services/past_connections_service.dart';
 import '../../services/profile_media_service.dart';
+import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
 import '../../widgets/learn_entry_button.dart';
@@ -18,6 +19,7 @@ import '../../widgets/orbit_night_sky.dart';
 import '../profile/profile_detail_screen.dart';
 import '../learn/learn_screen.dart';
 import '../safety/safety_center_screen.dart';
+import 'shooting_star_review_screen.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({
@@ -31,6 +33,7 @@ class DiscoverScreen extends StatefulWidget {
     this.onViewProfile,
     this.profileImageBuilder,
     this.profilePhotosLoader,
+    this.shootingStarRepository,
     this.openLearnAction,
   });
 
@@ -53,6 +56,7 @@ class DiscoverScreen extends StatefulWidget {
   final Widget Function(String uid)? profileImageBuilder;
   final Future<List<VisibleProfilePhoto>> Function(String uid)?
       profilePhotosLoader;
+  final ShootingStarRepository? shootingStarRepository;
 
   @override
   State<DiscoverScreen> createState() => _DiscoverScreenState();
@@ -81,6 +85,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   final Set<int> _removedSessionOrdinals = <int>{};
   final Map<String, Future<List<VisibleProfilePhoto>>> _photoFutures = {};
   Future<void> _photoLoadTail = Future<void>.value();
+  ShootingStarRepository? _starRepository;
+  ShootingStarInbox? _starInbox;
   List<Map<String, dynamic>> _profiles = const [];
   String? _nextCursor;
   int _distanceMiles = defaultDiscoverDistanceMiles;
@@ -121,6 +127,187 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         ? widget.profilePhotosLoader ?? ProfileMediaService().listVisiblePhotos
         : null;
     _initializeDiscover();
+    unawaited(_loadShootingStars());
+  }
+
+  ShootingStarRepository get _stars => _starRepository ??=
+      widget.shootingStarRepository ?? ShootingStarService();
+
+  /// Loads the shooting-star inbox (received stars + quota). Any
+  /// failure hides the star affordances for this entry: the banner
+  /// disappears and the send action is not offered, rather than
+  /// showing a state the server has not confirmed.
+  Future<void> _loadShootingStars() async {
+    try {
+      final inbox = await _stars.loadInbox();
+      if (!mounted) return;
+      setState(() => _starInbox = inbox);
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Shooting stars load failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+    }
+  }
+
+  ShootingStarButtonState? _shootingStarStateFor(String uid) {
+    final inbox = _starInbox;
+    if (inbox == null) return null;
+    return shootingStarAvailabilityFor(inbox, uid).state;
+  }
+
+  String? get _nextFreeStarLabel {
+    final nextFree = _starInbox?.quota.nextFreeStarAtMs;
+    return nextFree == null ? null : shootingStarDateLabel(nextFree);
+  }
+
+  Future<void> _shootStar(Map<String, dynamic> profile) async {
+    final uid = profile['uid'] as String?;
+    if (uid == null || _actingOn.contains(uid)) return;
+
+    setState(() => _actingOn.add(uid));
+    try {
+      final outcome = await _stars.sendStar(uid);
+      if (!mounted) return;
+      final inbox = _starInbox;
+      if (inbox != null) {
+        setState(() {
+          _starInbox = ShootingStarInbox(
+            received: inbox.received,
+            sent: [
+              ShootingStarSent(
+                toUid: uid,
+                displayName: profile['displayName']?.toString() ?? 'Member',
+                state: ShootingStarSentState.pending,
+                createdAtMs: DateTime.now().millisecondsSinceEpoch,
+                expiresAtMs: outcome.expiresAtMs,
+              ),
+              ...inbox.sent,
+            ],
+            quota: ShootingStarQuota(
+              limit: inbox.quota.limit,
+              windowMs: inbox.quota.windowMs,
+              sentInWindow: inbox.quota.sentInWindow + 1,
+              nextFreeStarAtMs: outcome.nextFreeStarAtMs,
+            ),
+          );
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Shooting star sent to ${profile['displayName']?.toString() ?? 'them'}.',
+          ),
+        ),
+      );
+    } on ShootingStarQuotaSpentException catch (error) {
+      if (!mounted) return;
+      final label = error.nextFreeStarAtMs == null
+          ? null
+          : shootingStarDateLabel(error.nextFreeStarAtMs!);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            label == null
+                ? 'You have already sent your free shooting star for now.'
+                : 'Your next free shooting star arrives $label.',
+          ),
+        ),
+      );
+      unawaited(_loadShootingStars());
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('Shooting star send failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not send a shooting star right now.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actingOn.remove(uid));
+    }
+  }
+
+  Future<void> _reviewNextShootingStar() async {
+    final inbox = _starInbox;
+    if (inbox == null || inbox.received.isEmpty) return;
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ShootingStarReviewScreen(
+          star: inbox.received.first,
+          repository: _stars,
+          loadVisiblePhotos: _profilePhotosLoader,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadShootingStars();
+    if (!mounted) return;
+    if (result == 'connected') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You connected 🎉')),
+      );
+    }
+  }
+
+  /// The received-stars banner at the top of Discover (D9): the
+  /// in-app notification surface for a waiting star. There is no push
+  /// infrastructure in the app; like invitations, a waiting star is
+  /// surfaced here, impossible to miss, one tap from the review.
+  Widget _shootingStarsBanner() {
+    final inbox = _starInbox;
+    if (inbox == null || inbox.received.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final count = inbox.received.length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+      child: Material(
+        color: const Color(0xFF2A1B3D),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const ValueKey('discover-shooting-stars-banner'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: _reviewNextShootingStar,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.star_rounded,
+                  color: Color(0xFFFFD97A),
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    count == 1
+                        ? 'A shooting star is waiting for you'
+                        : 'Shooting stars for you ($count)',
+                    style: const TextStyle(
+                      color: Color(0xFFF5EAFF),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Review',
+                  style: TextStyle(color: Color(0xFFFFE9A8)),
+                ),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFFFFE9A8),
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -866,6 +1053,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   onViewProfile: _viewProfile,
                   onLike: _like,
                   onPass: _pass,
+                  onShootStar: _starInbox == null ? null : _shootStar,
+                  shootingStarStateFor: _shootingStarStateFor,
+                  nextFreeStarLabel: _nextFreeStarLabel,
                   isActing: (uid) => _actingOn.contains(uid),
                   onFocusChanged: _focusChanged,
                   onRequestMore: () => unawaited(_prefetchNextPage()),
@@ -925,25 +1115,32 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         distanceMiles: _distanceMiles,
         distanceBusy: _savingDistance,
         onChangeDistance: _showDistancePicker,
-        child: _initializing
-            ? const _DiscoverLoadingState()
-            : _locationProblem != null
-                ? _locationUnavailable(_locationProblem!)
-                : _setupError != null
-                    ? _StateMessage(
-                        icon: Icons.cloud_off_outlined,
-                        title: 'Discover is taking a break',
-                        text:
-                            'We could not prepare nearby Discover. Check your connection and try again.',
-                        debugDetails:
-                            kDebugMode ? _setupError.toString() : null,
-                        action: FilledButton.tonalIcon(
-                          onPressed: _retryLocation,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Try again'),
-                        ),
-                      )
-                    : _discoverContent(),
+        child: Column(
+          children: [
+            _shootingStarsBanner(),
+            Expanded(
+              child: _initializing
+                  ? const _DiscoverLoadingState()
+                  : _locationProblem != null
+                      ? _locationUnavailable(_locationProblem!)
+                      : _setupError != null
+                          ? _StateMessage(
+                              icon: Icons.cloud_off_outlined,
+                              title: 'Discover is taking a break',
+                              text:
+                                  'We could not prepare nearby Discover. Check your connection and try again.',
+                              debugDetails:
+                                  kDebugMode ? _setupError.toString() : null,
+                              action: FilledButton.tonalIcon(
+                                onPressed: _retryLocation,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Try again'),
+                              ),
+                            )
+                          : _discoverContent(),
+            ),
+          ],
+        ),
       ),
     );
   }
