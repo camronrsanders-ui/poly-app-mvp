@@ -53,7 +53,7 @@ void main() {
   );
 
   testWidgets(
-    'Safety center opens with crisis help and a route to Learn',
+    'Safety center opens with crisis help and no route to Learn',
     (tester) async {
       await tester.pumpWidget(
         const MaterialApp(home: SafetyCenterScreen()),
@@ -61,40 +61,28 @@ void main() {
 
       // Crisis help is the first thing on the screen: a member in
       // danger reaches a crisis line without scrolling past the
-      // explainer cards. The resources are the canonical Learn ones.
+      // explainer cards. The resources are the canonical Learn ones,
+      // rendered natively in this screen — 988 and Call BlackLine
+      // included — so they stay reachable here in full.
       expect(find.text('You deserve support.'), findsOneWidget);
       expect(find.text('988 Suicide & Crisis Lifeline'), findsOneWidget);
 
       final scrollable = find.byType(Scrollable).first;
-      for (final label in ['Call BlackLine', 'Get help & learn']) {
-        await tester.scrollUntilVisible(
-          find.text(label),
-          300,
-          scrollable: scrollable,
-        );
-        expect(find.text(label), findsOneWidget);
-      }
+      await tester.scrollUntilVisible(
+        find.text('Call BlackLine'),
+        300,
+        scrollable: scrollable,
+      );
+      expect(find.text('Call BlackLine'), findsOneWidget);
 
-      // The entry opens the same Learn page as the shell's
-      // 'Get help & learn' action. The crisis card is taller than
-      // the viewport, so scrollUntilVisible can stop with the entry
-      // built but still below the fold — ensureVisible puts it on
-      // screen before the tap.
-      await tester.ensureVisible(find.text('Get help & learn'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Get help & learn'));
-      await tester.pumpAndSettle();
-      expect(find.text('Learn'), findsOneWidget);
-
-      // Learn now opens on its constellation home (Cycle 4 §2): the
-      // crisis content lives in the first section, one tap in — the
-      // depth the spec sets inside Learn — while this Center's own
-      // first screen (asserted above) still leads with crisis help.
-      expect(find.text('Support & crisis help'), findsOneWidget);
-      await tester.tap(find.text('Support & crisis help'));
-      await tester.pumpAndSettle();
-      expect(find.text('You deserve support.'), findsOneWidget);
-      expect(find.text('988 Suicide & Crisis Lifeline'), findsOneWidget);
+      // Founder ruling, 2026-12-07: Learn is NOT reachable from the
+      // Safety Center. The 'Get help & learn' entry that used to sit
+      // at the bottom of the crisis card is removed; Learn is reached
+      // from the labeled entry in every tab header instead. This
+      // supersedes the earlier treatment of that button as a
+      // separate control to leave untouched.
+      expect(find.text('Get help & learn'), findsNothing);
+      expect(find.byIcon(Icons.menu_book_outlined), findsNothing);
     },
   );
 

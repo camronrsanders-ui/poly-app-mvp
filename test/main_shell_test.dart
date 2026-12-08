@@ -4,6 +4,8 @@ import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/screens/main_shell.dart';
 import 'package:polycircle/screens/messages/messages_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
+import 'package:polycircle/widgets/learn_entry_button.dart';
+import 'package:polycircle/widgets/safety_entry_button.dart';
 
 class _TestShellPage extends StatelessWidget {
   const _TestShellPage({
@@ -396,6 +398,130 @@ void main() {
         find.byKey(const ValueKey('discover-dark-navigation')),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Empty My Circle header carries the labeled Learn entry and it '
+    'opens Learn',
+    (tester) async {
+      var learnCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MainShell(
+            pageBuilder: (index, onFindPeople) {
+              if (index != 1) return Text('Shell page $index');
+              return MyCircleScreen(
+                enableIdleOrbit: false,
+                uidProvider: () => 'shell-owner',
+                onFindPeople: onFindPeople,
+                loadConnections: () async => [],
+                loadProfile: (_) async => {'displayName': 'Owner'},
+                loadSnapshot: () async =>
+                    const CircleMembershipSnapshot(circles: [], invites: []),
+                loadVisiblePhotos: (_) async => [],
+                openLearnAction: () async {
+                  learnCalls += 1;
+                },
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await selectTab(tester, 'My Circle');
+
+      // Founder direction, 2026-12-07: My Circle owns its header, so
+      // the labeled Learn entry (book icon + "Learn") lives in that
+      // header frame, next to Safety — exactly one entry.
+      final entry = find.byKey(const ValueKey('learn-entry-button'));
+      expect(entry, findsOneWidget);
+      expect(find.byIcon(Icons.menu_book_outlined), findsOneWidget);
+      expect(
+        find.descendant(of: entry, matching: find.text('Learn')),
+        findsOneWidget,
+      );
+
+      // The Safety entry beside it is labeled too (shield +
+      // "Safety"), and both entries are high-contrast near-white
+      // (the dark scene theme's onSurface, 0xFFF8F1FF) on the night
+      // sky — founder refinement, 2026-12-07.
+      final safetyEntry = find.byKey(const ValueKey('safety-entry-button'));
+      expect(safetyEntry, findsOneWidget);
+      expect(
+        find.descendant(of: safetyEntry, matching: find.text('Safety')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(
+        tester
+            .widget<LearnEntryButton>(find.byType(LearnEntryButton))
+            .foregroundColor,
+        const Color(0xFFF8F1FF),
+      );
+      expect(
+        tester
+            .widget<SafetyEntryButton>(find.byType(SafetyEntryButton))
+            .foregroundColor,
+        const Color(0xFFF8F1FF),
+      );
+
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(learnCalls, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Empty My Circle Learn and Safety entries fit at 200% text on a '
+    '320px phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: child!,
+          ),
+          home: MainShell(
+            pageBuilder: (index, onFindPeople) {
+              if (index != 1) return const Text('Discover route');
+              return MyCircleScreen(
+                enableIdleOrbit: false,
+                uidProvider: () => 'fictional-new-member',
+                loadConnections: () async => [],
+                loadProfile: (_) async => {'displayName': 'New member'},
+                loadSnapshot: () async => const CircleMembershipSnapshot(
+                  circles: [],
+                  invites: [],
+                ),
+                loadVisiblePhotos: (_) async => [],
+                onFindPeople: onFindPeople,
+                openLearnAction: () async {},
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await selectTab(tester, 'My Circle');
+
+      for (final key in [
+        const ValueKey('learn-entry-button'),
+        const ValueKey('safety-entry-button'),
+      ]) {
+        final entry = find.byKey(key);
+        expect(entry, findsOneWidget, reason: '$key');
+        expect(tester.getRect(entry).right, lessThanOrEqualTo(320));
+        expect(tester.getRect(entry).left, greaterThanOrEqualTo(0));
+      }
       expect(tester.takeException(), isNull);
     },
   );

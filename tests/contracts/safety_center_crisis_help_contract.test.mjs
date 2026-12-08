@@ -73,10 +73,17 @@ test('Safety Center launches crisis URIs externally', () => {
   assert.match(safetyCenter, /action\.uri\.startsWith\('sms:'\)/);
 });
 
-test('Safety Center links onward to the Learn Get Help page', () => {
-  assert.match(safetyCenter, /Get help & learn/);
-  assert.match(safetyCenter, /const LearnPage\(\)/);
-  assert.match(safetyCenter, /FeatureFlags\.learnEnabled/);
+test('Safety Center does not link onward to Learn', () => {
+  // Founder ruling, 2026-12-07: Learn is NOT reachable from the
+  // Safety Center — the 'Get help & learn' entry at the bottom of
+  // the crisis card is removed. This supersedes the earlier pin
+  // that required the onward link. The crisis resources above are
+  // rendered natively in the Safety Center (pinned by the tests
+  // above), so removing the route deepens no crisis access; Learn
+  // is reached from the labeled entry in every tab header.
+  assert.doesNotMatch(safetyCenter, /Text\('Get help & learn'\)/);
+  assert.doesNotMatch(safetyCenter, /const LearnPage\(\)/);
+  assert.doesNotMatch(safetyCenter, /learn_screen\.dart/);
 });
 
 test('closing copy points at the on-screen crisis resources', () => {

@@ -8,7 +8,9 @@ import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/widgets/discovery_orbit.dart';
+import 'package:polycircle/widgets/learn_entry_button.dart';
 import 'package:polycircle/widgets/orbit_night_sky.dart';
+import 'package:polycircle/widgets/safety_entry_button.dart';
 
 Map<String, dynamic> _profile(int index) => {
       'uid': 'profile-$index',
@@ -129,6 +131,7 @@ Widget _app(
   Future<void> Function(String uid)? returnPassedProfile,
   Widget Function(String uid)? profileImageBuilder,
   Future<List<VisibleProfilePhoto>> Function(String uid)? profilePhotosLoader,
+  VoidCallback? openLearnAction,
 }) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
@@ -152,6 +155,7 @@ Widget _app(
                 ? (_) => const ColoredBox(color: Colors.deepPurple)
                 : null),
         profilePhotosLoader: profilePhotosLoader,
+        openLearnAction: openLearnAction,
       ),
     ),
   );
@@ -167,6 +171,121 @@ Future<void> _nextProfiles(WidgetTester tester, int count) async {
 }
 
 void main() {
+  // Founder direction + refinement, 2026-12-07: the Discover header
+  // carries BOTH labeled entries — Learn (book + "Learn") and Safety
+  // (shield + "Safety") — high-contrast near-white (the dark theme's
+  // textPrimary, 0xFFF8F1FF) on the night sky, never muted
+  // purple-on-purple. A safety control that can't be seen is a
+  // safety failure.
+  testWidgets(
+    'Discover header carries labeled high-contrast Learn and Safety '
+    'entries',
+    (tester) async {
+      var learnCalls = 0;
+      await tester.pumpWidget(
+        _app(
+          _FakeDiscoverRepository(),
+          _FakeLocationProvider(_readyLocation()),
+          openLearnAction: () {
+            learnCalls += 1;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final learnEntry = find.byKey(const ValueKey('learn-entry-button'));
+      expect(learnEntry, findsOneWidget);
+      expect(find.byIcon(Icons.menu_book_outlined), findsOneWidget);
+      expect(
+        find.descendant(of: learnEntry, matching: find.text('Learn')),
+        findsOneWidget,
+      );
+      final learnButton = tester.widget<LearnEntryButton>(
+        find.byType(LearnEntryButton),
+      );
+      expect(learnButton.foregroundColor, const Color(0xFFF8F1FF));
+
+      final safetyEntry = find.byKey(const ValueKey('safety-entry-button'));
+      expect(safetyEntry, findsOneWidget);
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(
+        find.descendant(of: safetyEntry, matching: find.text('Safety')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Safety center'), findsOneWidget);
+      final safetyButton = tester.widget<SafetyEntryButton>(
+        find.byType(SafetyEntryButton),
+      );
+      expect(safetyButton.foregroundColor, const Color(0xFFF8F1FF));
+
+      // The contrast pin: both foregrounds must clear a 4.5:1 ratio
+      // against the night-sky header band, so a muted-purple
+      // regression fails here.
+      const band = OrbitNightSky.baseColor;
+      for (final fg in [
+        learnButton.foregroundColor!,
+        safetyButton.foregroundColor!,
+      ]) {
+        final ratio =
+            (fg.computeLuminance() + 0.05) / (band.computeLuminance() + 0.05);
+        expect(ratio, greaterThan(4.5));
+      }
+
+      await tester.tap(learnEntry);
+      await tester.pumpAndSettle();
+      expect(learnCalls, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Discover header entries fit at 200% text on a 320px phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              accessibleNavigation: true,
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: DiscoverScreen(
+              discovery: _FakeDiscoverRepository(),
+              locationProvider: _FakeLocationProvider(_readyLocation()),
+              locationSession: DiscoverLocationSession(),
+              likeUser: (_) async => false,
+              passUser: (_) async {},
+              onViewProfile: (_) {},
+              profileImageBuilder: (_) =>
+                  const ColoredBox(color: Colors.deepPurple),
+              openLearnAction: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final key in [
+        const ValueKey('learn-entry-button'),
+        const ValueKey('safety-entry-button'),
+      ]) {
+        final entry = find.byKey(key);
+        expect(entry, findsOneWidget, reason: '$key');
+        expect(tester.getRect(entry).right, lessThanOrEqualTo(320));
+        expect(tester.getRect(entry).left, greaterThanOrEqualTo(0));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Discover uses the shared decorative night sky, not Circle trust',
       (tester) async {
     await tester.pumpWidget(
