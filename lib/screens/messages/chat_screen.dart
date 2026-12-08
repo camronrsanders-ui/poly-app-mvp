@@ -2220,6 +2220,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           // be seen in the viewport, not merely built (see
           // _queueMarkRead).
           return MessageReadVisibilityGate(
+            key: ValueKey(doc.id),
             onBecameVisible: () => _queueMarkRead(doc.id),
             child: bubble,
           );

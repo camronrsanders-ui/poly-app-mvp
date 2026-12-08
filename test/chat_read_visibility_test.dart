@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +44,13 @@ class _GateHarnessState extends State<_GateHarness> {
     setState(() => _ids.add(id));
   }
 
+  // Mirrors ChatScreen._loadOlderHistory retaining an older page:
+  // the retained messages land ahead of every loaded message, so
+  // each loaded message's list index shifts.
+  void prependMessages(List<String> ids) {
+    setState(() => _ids.insertAll(0, ids));
+  }
+
   // Mirrors ChatScreen._queueMarkRead: claim through the ledger,
   // settle with the attempt's outcome, report whether it landed.
   Future<bool> _onBecameVisible(String id) async {
@@ -84,7 +93,13 @@ class _GateHarnessState extends State<_GateHarness> {
               itemCount: _ids.length,
               itemBuilder: (context, index) {
                 final id = _ids[index];
+                // Keyed by message id, exactly as ChatScreen keys
+                // its gates: an unkeyed gate's state is matched by
+                // position when older history shifts the indices,
+                // and a state that already reported for one message
+                // would swallow the replacement message's ack.
                 return MessageReadVisibilityGate(
+                  key: ValueKey(id),
                   onBecameVisible: () => _onBecameVisible(id),
                   child: SizedBox(
                     height: widget.rowHeight ?? 100,
@@ -249,6 +264,78 @@ void main() {
       await tester.pumpAndSettle();
       expect(attemptsOf('m1'), 2);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'loading older history: a different message landing on an '
+        'already-reported row position still acks exactly once',
+        (tester) async {
+      final key = GlobalKey<_GateHarnessState>();
+      await _pumpHarness(
+        tester,
+        key: key,
+        ids: [for (var i = 0; i < 10; i++) 'm$i'],
+      );
+      final state = key.currentState!;
+      int attemptsOf(String id) => state.attempts.where((a) => a == id).length;
+
+      // The first rows are genuinely seen and acked; the gates at
+      // those positions have reported and latched.
+      expect(state.acked, containsAll(<String>['m0', 'm1']));
+      expect(attemptsOf('m0'), 1);
+      expect(attemptsOf('m1'), 1);
+
+      // Older history loads: the retained page lands ahead of every
+      // loaded message, so the indices shift and different messages
+      // now occupy the positions whose gates already reported. The
+      // newly landed rows at the top are genuinely visible — the
+      // route is current, the app is resumed, and they intersect
+      // the viewport.
+      state.prependMessages(const ['old-0', 'old-1', 'old-2']);
+      await tester.pumpAndSettle();
+
+      // The replacement messages ack, each exactly once: keyed by
+      // message id, their gates are their own states, not the
+      // latched states of the rows they replaced.
+      expect(state.acked, containsAll(<String>['old-0', 'old-1']));
+      expect(attemptsOf('old-0'), 1);
+      expect(attemptsOf('old-1'), 1);
+      // The shifted rows kept their own gates through the move:
+      // m0 and m1 are not acked a second time, and nothing anywhere
+      // acked twice.
+      expect(attemptsOf('m0'), 1);
+      expect(attemptsOf('m1'), 1);
+      expect(state.acked.length, state.acked.toSet().length);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('ChatScreen gate wiring (source pin)', () {
+    // The widget tests above drive the gate through a harness that
+    // mirrors ChatScreen's itemBuilder; this pin holds the mirror
+    // honest: the production construction must carry the same key,
+    // or the recycled-state defect returns in the real list while
+    // the harness stays green.
+    test('the message list keys each read gate by message id', () {
+      final source =
+          File('lib/screens/messages/chat_screen.dart').readAsStringSync();
+      final construction =
+          source.indexOf('return MessageReadVisibilityGate(');
+      expect(
+        construction,
+        isNonNegative,
+        reason: 'the incoming-row gate construction must exist',
+      );
+      final end = source.indexOf(');', construction);
+      expect(
+        source.substring(construction, end),
+        contains('key: ValueKey(doc.id)'),
+        reason:
+            'an unkeyed gate lets a position-recycled gate state '
+            'swallow the read ack of the message that replaces its '
+            'row after older history loads; the gate must be keyed '
+            'by message id',
+      );
     });
   });
 
