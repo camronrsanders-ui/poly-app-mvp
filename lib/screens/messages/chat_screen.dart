@@ -82,13 +82,11 @@ List<T> filterChatDocsToSession<T>({
   required Timestamp? Function(T item) createdAtOf,
 }) {
   if (sessionStartedAt == null) return docs.toList(growable: false);
-  return docs
-      .where((item) {
-        final createdAt = createdAtOf(item);
-        if (createdAt == null) return true;
-        return !createdAt.toDate().isBefore(sessionStartedAt.toDate());
-      })
-      .toList(growable: false);
+  return docs.where((item) {
+    final createdAt = createdAtOf(item);
+    if (createdAt == null) return true;
+    return !createdAt.toDate().isBefore(sessionStartedAt.toDate());
+  }).toList(growable: false);
 }
 
 /// Resolution state of the conversation's session boundary (§5b.5).
@@ -191,7 +189,9 @@ class ChatSystemLine extends StatelessWidget {
         child: Text(
           text,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
               ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ),
@@ -610,17 +610,17 @@ class ChatScreen extends StatefulWidget {
     required this.conversationId,
     required this.otherUid,
     required this.otherDisplayName,
-  }) : currentUid = null,
-       sessionStartedAt = null,
-       disableMessageStream = false,
-       sendAction = null,
-       endConnectionAction = null,
-       blockAction = null,
-       reportAction = null,
-       checkInActions = null,
-       peerStateLoader = null,
-       receiptAck = null,
-       sessionBoundaryLoader = null;
+  })  : currentUid = null,
+        sessionStartedAt = null,
+        disableMessageStream = false,
+        sendAction = null,
+        endConnectionAction = null,
+        blockAction = null,
+        reportAction = null,
+        checkInActions = null,
+        peerStateLoader = null,
+        receiptAck = null,
+        sessionBoundaryLoader = null;
 
   @visibleForTesting
   const ChatScreen.test({
@@ -727,7 +727,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final Set<String> _deliveredAcksInFlight = {};
   final Set<String> _momentSavesInFlight = {};
   final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
-  _retainedDocsById = {};
+      _retainedDocsById = {};
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _messageSubscription;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _systemSubscription;
@@ -765,9 +765,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       widget.sessionBoundaryLoader != null || !widget.disableMessageStream;
 
   bool get _historyVisible => chatSessionHistoryVisible(
-    boundaryRequired: _boundaryRequired,
-    state: _sessionBoundaryState,
-  );
+        boundaryRequired: _boundaryRequired,
+        state: _sessionBoundaryState,
+      );
 
   /// Whether any live snapshot has been delivered yet. The arrival
   /// check needs this beside the newest-message id: before the first
@@ -1046,27 +1046,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _listenToSystemMessages() {
-    _systemSubscription = _messages
-        .watchSystemMessages(widget.conversationId)
-        .listen(
-          (snapshot) {
-            if (!mounted) return;
-            if (!_historyVisible) {
-              // The boundary has not resolved yet: hold the system lines
-              // with the rest of the history instead of rendering them.
-              _pendingSystemDocs = snapshot.docs.toList(growable: false);
-              return;
-            }
-            setState(() {
-              _systemDocs = snapshot.docs.toList(growable: false);
-            });
-          },
-          onError: (_) {
-            // System lines are additive: a failed read never takes the
-            // text conversation down with it.
-          },
-          cancelOnError: false,
-        );
+    _systemSubscription =
+        _messages.watchSystemMessages(widget.conversationId).listen(
+      (snapshot) {
+        if (!mounted) return;
+        if (!_historyVisible) {
+          // The boundary has not resolved yet: hold the system lines
+          // with the rest of the history instead of rendering them.
+          _pendingSystemDocs = snapshot.docs.toList(growable: false);
+          return;
+        }
+        setState(() {
+          _systemDocs = snapshot.docs.toList(growable: false);
+        });
+      },
+      onError: (_) {
+        // System lines are additive: a failed read never takes the
+        // text conversation down with it.
+      },
+      cancelOnError: false,
+    );
   }
 
   void _onLiveSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) {
@@ -1081,8 +1080,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final hasPreviousSnapshot = _hasLiveSnapshot;
     final previousLastId = _liveDocs.isEmpty ? null : _liveDocs.last.id;
-    final wasNearBottom =
-        _scrollController.hasClients &&
+    final wasNearBottom = _scrollController.hasClients &&
         _scrollController.position.maxScrollExtent -
                 _scrollController.position.pixels <=
             80;
@@ -1097,8 +1095,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       latestSenderUid: latestSenderUid,
     );
     if (followOwnSend) _awaitingOwnSentMessage = false;
-    final followLatest =
-        followOwnSend ||
+    final followLatest = followOwnSend ||
         chatShouldFollowLatest(
           didInitialScroll: _didInitialScroll,
           wasNearBottom: wasNearBottom,
@@ -1325,12 +1322,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
 
       final hadScrollPosition = _scrollController.hasClients;
-      final oldPixels = hadScrollPosition
-          ? _scrollController.position.pixels
-          : 0.0;
-      final oldMaxExtent = hadScrollPosition
-          ? _scrollController.position.maxScrollExtent
-          : 0.0;
+      final oldPixels =
+          hadScrollPosition ? _scrollController.position.pixels : 0.0;
+      final oldMaxExtent =
+          hadScrollPosition ? _scrollController.position.maxScrollExtent : 0.0;
       final pageDocs = snapshot.docs.toList(growable: false);
       final liveIds = _liveDocs.map((doc) => doc.id).toSet();
       // Only the in-session part of the page may be retained; a page
@@ -1366,9 +1361,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (!mounted || !_scrollController.hasClients) return;
           final newMaxExtent = _scrollController.position.maxScrollExtent;
           final addedExtent = newMaxExtent - oldMaxExtent;
-          final target = (oldPixels + addedExtent)
-              .clamp(0.0, newMaxExtent)
-              .toDouble();
+          final target =
+              (oldPixels + addedExtent).clamp(0.0, newMaxExtent).toDouble();
           _scrollController.jumpTo(target);
         });
       }
@@ -1763,35 +1757,34 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         otherDisplayName: widget.otherDisplayName,
         conversationId: widget.conversationId,
         messageId: messageId,
-        reportUser:
-            ({
-              required String reportedUid,
-              required String reason,
-              required String details,
-              required String contentType,
-              String? contentId,
-              String? conversationId,
-            }) {
-              final injectedReport = widget.reportAction;
-              if (injectedReport != null) {
-                return injectedReport(
-                  reportedUid: reportedUid,
-                  reason: reason,
-                  details: details,
-                  contentType: contentType,
-                  contentId: contentId,
-                  conversationId: conversationId,
-                );
-              }
-              return _safety.reportUser(
-                reportedUid: reportedUid,
-                reason: reason,
-                details: details,
-                contentType: contentType,
-                contentId: contentId,
-                conversationId: conversationId,
-              );
-            },
+        reportUser: ({
+          required String reportedUid,
+          required String reason,
+          required String details,
+          required String contentType,
+          String? contentId,
+          String? conversationId,
+        }) {
+          final injectedReport = widget.reportAction;
+          if (injectedReport != null) {
+            return injectedReport(
+              reportedUid: reportedUid,
+              reason: reason,
+              details: details,
+              contentType: contentType,
+              contentId: contentId,
+              conversationId: conversationId,
+            );
+          }
+          return _safety.reportUser(
+            reportedUid: reportedUid,
+            reason: reason,
+            details: details,
+            contentType: contentType,
+            contentId: contentId,
+            conversationId: conversationId,
+          );
+        },
       );
     } finally {
       if (mounted) {
@@ -1806,8 +1799,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final hour = value.hour == 0
         ? 12
         : value.hour > 12
-        ? value.hour - 12
-        : value.hour;
+            ? value.hour - 12
+            : value.hour;
     final minute = value.minute.toString().padLeft(2, '0');
     final period = value.hour >= 12 ? 'PM' : 'AM';
     return '$hour:$minute $period';
@@ -1822,7 +1815,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return _ChatStateView(
         icon: Icons.cloud_off_outlined,
         title: 'Could not load messages',
-        message: 'Your conversation is still here. Check your connection and try again.',
+        message:
+            'Your conversation is still here. Check your connection and try again.',
         action: FilledButton.tonalIcon(
           onPressed: () => unawaited(_retrySessionBoundary()),
           icon: const Icon(Icons.refresh_rounded),
@@ -1842,7 +1836,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return _ChatStateView(
         icon: Icons.cloud_off_outlined,
         title: 'Could not load messages',
-        message: 'Your conversation is still here. Check your connection and try again.',
+        message:
+            'Your conversation is still here. Check your connection and try again.',
         action: FilledButton.tonalIcon(
           onPressed: _retryMessages,
           icon: const Icon(Icons.refresh_rounded),
@@ -1856,7 +1851,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return const _ChatStateView(
         icon: Icons.waving_hand_outlined,
         title: 'Start your conversation',
-        message: 'Start with something genuine. Your connection does not have to fit a traditional script.',
+        message:
+            'Start with something genuine. Your connection does not have to fit a traditional script.',
       );
     }
 
@@ -1899,9 +1895,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         final senderUid = data['senderUid'] as String? ?? '';
         final isMine = senderUid == uid;
         final isDeleted = data['isDeleted'] == true;
-        final text = isDeleted
-            ? 'Message removed'
-            : (data['text'] as String? ?? '');
+        final text =
+            isDeleted ? 'Message removed' : (data['text'] as String? ?? '');
         if (!isMine && !isDeleted) {
           _queueMarkRead(doc.id);
         }
@@ -1927,9 +1922,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 _latestSentStatusLabel(doc.id),
                 key: const Key('latest-sent-message-status'),
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: PolycircleColors.of(context).textSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
+                      color: PolycircleColors.of(context).textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
               ),
             ),
           ],
@@ -2104,7 +2099,9 @@ class _HistoryStatusRow extends StatelessWidget {
               const SizedBox(width: AppSpacing.xs),
               Text(
                 'Loading earlier messages…',
-                style: Theme.of(context).textTheme.bodySmall
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
                     ?.copyWith(color: semantic.textSecondary),
               ),
             ],
@@ -2126,7 +2123,9 @@ class _HistoryStatusRow extends StatelessWidget {
           Expanded(
             child: Text(
               'Couldn’t load earlier messages.',
-              style: Theme.of(context).textTheme.bodySmall
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
                   ?.copyWith(color: semantic.textSecondary),
             ),
           ),
@@ -2302,12 +2301,10 @@ class _MessageComposer extends StatelessWidget {
                     style: IconButton.styleFrom(
                       backgroundColor: Theme.of(context).colorScheme.primary,
                       foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                      disabledBackgroundColor: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest,
-                      disabledForegroundColor: Theme.of(context)
-                          .colorScheme
-                          .onSurfaceVariant,
+                      disabledBackgroundColor:
+                          Theme.of(context).colorScheme.surfaceContainerHighest,
+                      disabledForegroundColor:
+                          Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                     icon: sending
                         ? const SizedBox.square(
@@ -2348,8 +2345,8 @@ class _ChatLoadingState extends StatelessWidget {
           _LoadingBubble(
             alignment: Alignment.centerRight,
             width: 230,
-            color: Theme.of(context).colorScheme.primary
-                .withValues(alpha: 0.18),
+            color:
+                Theme.of(context).colorScheme.primary.withValues(alpha: 0.18),
           ),
           const SizedBox(height: AppSpacing.sm),
           _LoadingBubble(

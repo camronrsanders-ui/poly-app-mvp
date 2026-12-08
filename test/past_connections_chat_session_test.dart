@@ -90,7 +90,8 @@ void main() {
   group('text pagination cursor (Codex P1 on PR #117)', () {
     final sessionStart = Timestamp.fromDate(DateTime.utc(2026, 12, 1, 12));
 
-    test('cursor is the earliest text message, not the system line, when '
+    test(
+        'cursor is the earliest text message, not the system line, when '
         'the current session holds more than 100 text messages', () {
       // The current session holds 150 text messages; the live text
       // window carries only the latest 100 (m51..m150). The
@@ -226,7 +227,8 @@ void main() {
       }
     });
 
-    test('a snapshot arriving before the boundary resolves renders nothing, '
+    test(
+        'a snapshot arriving before the boundary resolves renders nothing, '
         'and after it resolves only the current session renders', () {
       final before = _Msg(
         'old-1',
