@@ -65,7 +65,7 @@ test('as-of cue is stamped on load, rendered, and kept current', () => {
 test('chat screen refreshes the card on app resume (H-4)', () => {
   assert.match(chat, /with WidgetsBindingObserver/);
   assert.match(chat, /void didChangeAppLifecycleState/);
-  assert.match(chat, /AppLifecycleState\.resumed\) _bumpCheckInRefresh\(\)/);
+  assert.match(chat, /AppLifecycleState\.resumed\) \{\s*_bumpCheckInRefresh\(\);/);
 });
 
 test('chat screen refreshes the card after a pushed route returns', () => {

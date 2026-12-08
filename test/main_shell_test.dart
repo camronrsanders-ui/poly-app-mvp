@@ -584,4 +584,44 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'My Circle wears the dark navigation treatment under its own key',
+    (tester) async {
+      final builds = <int, int>{};
+
+      await pumpShell(
+        tester,
+        buildCounts: builds,
+      );
+
+      await selectTab(tester, 'My Circle');
+      expect(find.text('Test page 1'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('circle-dark-navigation')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('discover-dark-navigation')),
+        findsNothing,
+      );
+
+      // Messages keeps the plain themed bar: neither dark key.
+      await selectTab(tester, 'Messages');
+      expect(
+        find.byKey(const ValueKey('circle-dark-navigation')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('discover-dark-navigation')),
+        findsNothing,
+      );
+
+      // Discover keeps its established key.
+      await selectTab(tester, 'Discover');
+      expect(
+        find.byKey(const ValueKey('discover-dark-navigation')),
+        findsOneWidget,
+      );
+    },
+  );
 }

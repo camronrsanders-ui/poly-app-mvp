@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
@@ -1956,6 +1958,309 @@ void main() {
           find.text('In Friends with you · Not connected to you'),
           findsOneWidget,
         );
+      },
+    );
+  });
+  group('orbit composition polish', () {
+    List<Rect> portraitRects(WidgetTester tester) {
+      return [
+        for (final element in find.byType(CelestialPortrait).evaluate())
+          () {
+            final box = element.renderObject! as RenderBox;
+            return box.localToGlobal(Offset.zero) & box.size;
+          }(),
+      ];
+    }
+
+    void expectNoPortraitOverlap(WidgetTester tester, String phase) {
+      final rects = portraitRects(tester);
+      expect(rects.length, greaterThan(1), reason: phase);
+      for (var i = 0; i < rects.length; i++) {
+        for (var j = i + 1; j < rects.length; j++) {
+          final a = rects[i];
+          final b = rects[j];
+          final distance = (a.center - b.center).distance;
+          expect(
+            distance,
+            greaterThanOrEqualTo(a.width / 2 + b.width / 2 - 1),
+            reason: 'portraits $i and $j overlap at $phase: '
+                '$a vs $b',
+          );
+        }
+      }
+    }
+
+    Future<void> sampleDraggedRevolution(
+      WidgetTester tester,
+    ) async {
+      final owner = find.byWidgetPredicate(
+        (widget) => widget is CelestialPortrait && widget.isOwner,
+      );
+      final planet = find.byWidgetPredicate(
+        (widget) => widget is CelestialPortrait && !widget.isOwner,
+      );
+      final sceneCenter = tester.getCenter(owner);
+      final start = tester.getCenter(planet);
+      final radius = (start - sceneCenter).distance;
+      final startAngle = math.atan2(
+        start.dy - sceneCenter.dy,
+        start.dx - sceneCenter.dx,
+      );
+      final gesture = await tester.startGesture(start);
+      for (var step = 1; step <= 24; step++) {
+        final angle = startAngle + step * 2 * math.pi / 24;
+        await gesture.moveTo(
+          sceneCenter +
+              Offset(math.cos(angle) * radius, math.sin(angle) * radius),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expectNoPortraitOverlap(tester, 'drag phase $step');
+      }
+      await gesture.up();
+      await tester.pump();
+    }
+
+    for (final count in [1, 2, 5, 12]) {
+      testWidgets(
+        'planets never overlap the center or each other at count $count',
+        (tester) async {
+          for (final size in [const Size(375, 812), const Size(360, 740)]) {
+            await pumpCircle(
+              tester,
+              size: size,
+              enableIdleOrbit: count > 1,
+              loadConnections: () async => [
+                for (var i = 0; i < count; i++)
+                  connection('person-$i', 'Person $i'),
+              ],
+            );
+            expectNoPortraitOverlap(tester, 'at rest ($size)');
+            if (count == 1) {
+              await sampleDraggedRevolution(tester);
+            } else {
+              // Idle drift carries the focused person around the
+              // whole ring without changing focus: a full lap in
+              // 76s, sampled every 3s of fake time.
+              for (var step = 1; step <= 25; step++) {
+                await tester.pump(const Duration(seconds: 3));
+                expectNoPortraitOverlap(tester, 'drift step $step ($size)');
+              }
+            }
+            expect(tester.takeException(), isNull);
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      'the focused name pill never overlaps the Everyone control',
+      (tester) async {
+        for (final size in [const Size(375, 812), const Size(375, 667)]) {
+          for (final count in [1, 5]) {
+            // Each configuration needs a fresh screen: the
+            // harness re-pumps the same widget type in the same
+            // slot, so the mounted screen's State survives and
+            // keeps the FIRST configuration's roster (its loaders
+            // are read once, in initState) — without the unmount
+            // the count-5 configurations would still be showing
+            // 'Everyone · 1' from the count-1 configuration.
+            await tester.pumpWidget(const SizedBox());
+            await pumpCircle(
+              tester,
+              size: size,
+              loadConnections: () async => [
+                for (var i = 0; i < count; i++)
+                  connection('person-$i', 'Person $i'),
+              ],
+            );
+            final pill = find.ancestor(
+              of: find.text('Person 0'),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Container && widget.constraints?.maxWidth == 112,
+              ),
+            );
+            expect(pill, findsOneWidget, reason: '$size count $count');
+            final pillRect = tester.getRect(pill);
+            final everyoneRect = tester.getRect(
+              find.text('Everyone · $count'),
+            );
+            expect(
+              pillRect.overlaps(everyoneRect),
+              isFalse,
+              reason: 'pill $pillRect overlaps Everyone $everyoneRect '
+                  'at $size with $count people',
+            );
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'focus panel fits a short landscape viewport without overflow',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          size: const Size(820, 330),
+          loadConnections: () async => [
+            for (var i = 0; i < 5; i++) connection('person-$i', 'Person $i'),
+          ],
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('Connected to you'), findsOneWidget);
+        final view = find.text('View');
+        await tester.ensureVisible(view);
+        await tester.pumpAndSettle();
+        expect(view.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'focus panel fits an 844 by 390 landscape viewport',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          size: const Size(844, 390),
+          loadConnections: () async => [
+            for (var i = 0; i < 5; i++) connection('person-$i', 'Person $i'),
+          ],
+        );
+        expect(tester.takeException(), isNull);
+        final view = find.text('View');
+        await tester.ensureVisible(view);
+        await tester.pumpAndSettle();
+        expect(find.text('Connected to you').hitTestable(), findsOneWidget);
+        expect(view.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'focus panel fits a shared Circle world at 200 percent text',
+      (tester) async {
+        await pumpCircle(
+          tester,
+          size: const Size(375, 812),
+          textScale: 2,
+          reduceMotion: true,
+          loadConnections: () async => <Map<String, dynamic>>[],
+          loadSnapshot: () async => snapshot(
+            circles: <CircleSummary>[
+              sharedCircle(
+                name: 'Friends',
+                members: <Map<String, dynamic>>[
+                  for (var i = 0; i < 5; i++)
+                    <String, dynamic>{
+                      'uid': 'member-$i',
+                      'displayName': 'Member $i',
+                    },
+                ],
+              ),
+            ],
+          ),
+        );
+        await openWorld(tester, 'Friends');
+        expect(tester.takeException(), isNull);
+        final basis = find.text(
+          'In Friends with you · Not connected to you',
+        );
+        expect(basis, findsOneWidget);
+        final view = find.text('View');
+        await tester.ensureVisible(view);
+        await tester.pumpAndSettle();
+        expect(basis.hitTestable(), findsOneWidget);
+        expect(view.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'planet photo states: loaded, failed, and no photo are distinct',
+      (tester) async {
+        final photo = Uri.parse('https://fixture.invalid/pam.jpg');
+        await pumpCircle(
+          tester,
+          reduceMotion: true,
+          loadConnections: () async => <Map<String, dynamic>>[],
+          loadSnapshot: () async => snapshot(
+            circles: <CircleSummary>[
+              sharedCircle(
+                name: 'Friends',
+                members: <Map<String, dynamic>>[
+                  <String, dynamic>{'uid': 'pam', 'displayName': 'Pam'},
+                  <String, dynamic>{'uid': 'fay', 'displayName': 'Fay'},
+                  <String, dynamic>{'uid': 'ned', 'displayName': 'Ned'},
+                  <String, dynamic>{'uid': 'uma', 'displayName': 'Uma'},
+                  <String, dynamic>{'uid': 'ola', 'displayName': 'Ola'},
+                ],
+              ),
+            ],
+          ),
+          loadVisiblePhotos: (id) async {
+            if (id == 'fay') {
+              throw StateError('photo listing failed');
+            }
+            if (id == 'pam') {
+              return [VisibleProfilePhoto(photoId: 'pam-photo', url: photo)];
+            }
+            return const <VisibleProfilePhoto>[];
+          },
+        );
+        await openWorld(tester, 'Friends');
+        await tester.pumpAndSettle();
+
+        Finder planet(String uid) => find.byKey(ValueKey<String>(uid));
+
+        // Loaded: Pam's planet carries an Image. (In the test
+        // environment the fixture URL cannot actually decode, so
+        // this asserts the Image is mounted in her planet; the
+        // crossfade wrapper itself is exercised on device.)
+        expect(
+          find.descendant(of: planet('pam'), matching: find.byType(Image)),
+          findsOneWidget,
+        );
+
+        // Failed: Fay's planet is the distinct failed tile — the
+        // broken-image icon under its key — and NOT her initial.
+        expect(
+          find.descendant(
+            of: planet('fay'),
+            matching: find.byKey(
+              const ValueKey<String>('person-photo-load-failed'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: planet('fay'),
+            matching: find.byIcon(Icons.broken_image_outlined),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: planet('fay'), matching: find.text('F')),
+          findsNothing,
+        );
+
+        // No photo: Ned's initial remains the terminal state.
+        expect(
+          find.descendant(of: planet('ned'), matching: find.text('N')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: planet('ned'), matching: find.byType(Image)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: planet('ned'),
+            matching: find.byIcon(Icons.broken_image_outlined),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

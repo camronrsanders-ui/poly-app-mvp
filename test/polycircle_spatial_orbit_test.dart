@@ -75,7 +75,12 @@ Offset _orbitCenter(WidgetTester tester) {
     ),
   );
 
-  return topLeft + const Offset(200, 172);
+  // The composition budget centers the ring in the space left
+  // after the back planets' headroom and the front planet plus
+  // its pill: for the four-person, non-cinematic 400x400 stage
+  // used by the gesture tests below that is y = 134, not the
+  // old height * .43 = 172.
+  return topLeft + const Offset(200, 134);
 }
 
 Offset _pointAt(

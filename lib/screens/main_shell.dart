@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
 import '../services/circle_membership_service.dart';
+import '../services/message_state_service.dart';
 import '../widgets/learn_entry_button.dart';
 import '../widgets/orbit_night_sky.dart';
 import '../widgets/safety_entry_button.dart';
@@ -21,6 +24,8 @@ typedef MainShellSafetyAction = Future<void> Function();
 
 typedef MainShellInvitationCountLoader = Future<int> Function();
 
+typedef MainShellPresenceHeartbeat = Future<void> Function();
+
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -28,11 +33,17 @@ class MainShell extends StatefulWidget {
     this.openSafety,
     this.loadInvitationCount,
     this.initialRoute,
+    this.presenceHeartbeat,
   });
 
   final MainShellPageBuilder? pageBuilder;
   final MainShellSafetyAction? openSafety;
   final MainShellInvitationCountLoader? loadInvitationCount;
+
+  /// Cycle 4 §4.1 foreground heartbeat seam. Production defaults to
+  /// [MessageStateService.touchPresence]; tests inject a counter (or
+  /// leave it null with a page builder, which disables heartbeats).
+  final MainShellPresenceHeartbeat? presenceHeartbeat;
 
   /// A route the app was opened with. The removed Connections route
   /// (and any deep link to it) resolves to My Circle — see
@@ -58,11 +69,14 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   late int _index;
   int _entryRevision = 0;
   int _invitationCount = 0;
   late final List<Widget?> _pages;
+
+  Timer? _presenceTimer;
+  bool _appForegrounded = true;
 
   static const _titles = [
     'Discover',
@@ -71,6 +85,12 @@ class _MainShellState extends State<MainShell> {
     'Profile',
   ];
 
+  /// Heartbeats run in production and when a test injects one. An
+  /// injected page builder without a heartbeat stands in for the whole
+  /// backend in tests, so Firebase stays out of those trees.
+  bool get _heartbeatEnabled =>
+      widget.presenceHeartbeat != null || widget.pageBuilder == null;
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +98,47 @@ class _MainShellState extends State<MainShell> {
     _pages = List<Widget?>.filled(_titles.length, null, growable: false);
     _pages[_index] = _buildPage(_index);
     _refreshInvitationCount();
+    if (_heartbeatEnabled) {
+      WidgetsBinding.instance.addObserver(this);
+      _touchPresence();
+      // While the app stays foregrounded, re-stamp once a minute so the
+      // backend's five-minute "Active now" window reflects reality. The
+      // stamp is server time in a functions-only collection; nothing
+      // about it is ever shown to anyone but entitled connections, and
+      // only as the binary "Active now" (§4.1).
+      _presenceTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (_appForegrounded) _touchPresence();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _presenceTimer?.cancel();
+    if (_heartbeatEnabled) WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appForegrounded = state == AppLifecycleState.resumed;
+    if (_appForegrounded) _touchPresence();
+  }
+
+  void _touchPresence() {
+    unawaited(() async {
+      try {
+        final injected = widget.presenceHeartbeat;
+        if (injected != null) {
+          await injected();
+        } else {
+          await MessageStateService().touchPresence();
+        }
+      } catch (_) {
+        // Presence is best-effort: a failed heartbeat only means this
+        // member does not appear active, the absence-of-signal state.
+      }
+    }());
   }
 
   Future<void> _refreshInvitationCount() async {
@@ -247,7 +308,7 @@ class _MainShellState extends State<MainShell> {
       ),
       bottomNavigationBar: _MainNavigation(
         selectedIndex: _index,
-        immersive: discoverSelected,
+        immersive: discoverSelected || _index == 1,
         invitationCount: _invitationCount,
         onDestinationSelected: _selectTab,
       ),
@@ -319,7 +380,13 @@ class _MainNavigation extends StatelessWidget {
     final baseTheme = Theme.of(context);
 
     return DecoratedBox(
-      key: const ValueKey('discover-dark-navigation'),
+      // Discover keeps its established key; My Circle wears the
+      // same dark treatment under its own key.
+      key: ValueKey(
+        selectedIndex == 1
+            ? 'circle-dark-navigation'
+            : 'discover-dark-navigation',
+      ),
       decoration: const BoxDecoration(
         color: Color(0xFF0A0712),
         border: Border(

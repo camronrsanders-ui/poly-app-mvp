@@ -19,6 +19,7 @@ import '../../widgets/orbit_night_sky.dart';
 import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
+import '../messages/circle_conversation_screen.dart';
 import '../profile/profile_detail_screen.dart';
 import '../learn/learn_screen.dart';
 import '../safety/safety_center_screen.dart';
@@ -60,6 +61,11 @@ typedef MyCircleCircleAction = Future<void> Function(
   String circleId,
 );
 
+typedef MyCircleConversationAction = Future<void> Function({
+  required String circleId,
+  required String circleName,
+});
+
 class MyCircleScreen extends StatefulWidget {
   const MyCircleScreen({
     super.key,
@@ -78,6 +84,7 @@ class MyCircleScreen extends StatefulWidget {
     this.leaveCircleAction,
     this.archiveCircleAction,
     this.unarchiveCircleAction,
+    this.openCircleConversationAction,
     this.onFindPeople,
     this.enableIdleOrbit = true,
   });
@@ -97,6 +104,7 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? leaveCircleAction;
   final MyCircleCircleAction? archiveCircleAction;
   final MyCircleCircleAction? unarchiveCircleAction;
+  final MyCircleConversationAction? openCircleConversationAction;
   final VoidCallback? onFindPeople;
 
   /// Enables the ambient drift and its pause control for this view.
@@ -137,6 +145,41 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   bool _rosterAllConnections = false;
   bool _worldTravelSwapped = false;
   bool _orbitPaused = false;
+
+  /// Set once the measured orbit stage has come up shorter than
+  /// the orbit's viability height in the plain layout: the
+  /// screen then takes the scroll layout (300px stage) at that
+  /// viewport height, so the orbit always gets a stage tall
+  /// enough for real, disjoint portraits. Reset when the
+  /// viewport height changes, so the plain layout is measured
+  /// again at the new size.
+  bool _shortStage = false;
+  double? _shortStageViewportHeight;
+
+  /// The scroll-layout stage height chosen when the short-stage
+  /// latch engaged, sized so the focus panel's action stays on
+  /// screen: the body's content height minus everything above
+  /// the stage (header, world dock), the controls row, and half
+  /// the focused-person glass — the glass's View action sits at
+  /// its vertical center — less a small margin, measured in the
+  /// latch frame; capped at the usual 300, and it yields to
+  /// zero before it would push a control off screen. A fixed
+  /// 300px stage can push the
+  /// controls row — and the Everyone chip in it — and then the
+  /// glass entirely past the bottom of a short body (on the
+  /// 320x640 Android acceptance emulator the chip's center
+  /// landed at y=573 with the body ending at y=560, underneath
+  /// the shell's navigation bar, so the journey's tap hit the
+  /// navigation bar and the roster sheet never opened). Null
+  /// when the layout could not be measured; the fixed 300 is
+  /// used then, as before.
+  double? _shortStageOrbitHeight;
+
+  /// Measure the focus-controls row and the focused-person
+  /// glass in the frame the short-stage latch engages, while
+  /// the plain layout is still on screen.
+  final _focusControlsKey = GlobalKey();
+  final _focusedGlassKey = GlobalKey();
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -359,6 +402,83 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     final next = people[((from + delta) % count + count) % count];
 
     _orbitController.focusItem(_uidOf(next));
+  }
+
+  void _toggleSceneMotion() {
+    setState(() {
+      _orbitPaused = !_orbitPaused;
+    });
+  }
+
+  /// Records a measured orbit-stage height from the plain
+  /// (non-scrolling) layout. Below the orbit's viability height
+  /// the composition cannot paint viable portraits, so the
+  /// screen switches to the scroll layout instead; the verdict
+  /// is latched per viewport height and re-measured when the
+  /// viewport changes size.
+  ///
+  /// The scroll stage is NOT a fixed 300. In the scroll layout
+  /// the glass's View action sits at (header + dock + stage +
+  /// controls + half the glass) from the content's top, so the
+  /// stage that keeps it inside the body — with the controls
+  /// row, and the Everyone roster chip in it, fully above it —
+  /// is: body content height − (header + dock) − controls
+  /// height − half the glass height − a 12px margin, all
+  /// measured in this same post-frame moment, while the plain
+  /// layout is still on screen. That is the stage height
+  /// latched here (capped at the usual 300, floored at zero —
+  /// the stage yields before a control does): only the
+  /// glass's lower half scrolls
+  /// below the fold, and every control stays on screen and
+  /// tappable at the initial scroll offset. The formula uses
+  /// positions, not the measured stage height, so it stays
+  /// exact even when the plain column overflowed and the
+  /// stage was clamped to zero.
+  void _reportStageHeight(BuildContext stageContext, double height) {
+    if (_shortStage || height >= OrbitComposition.minViableHeight) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _shortStage) {
+        return;
+      }
+      double? orbitHeight;
+      final rootObject = context.findRenderObject();
+      final stageObject = stageContext.findRenderObject();
+      final controlsObject =
+          _focusControlsKey.currentContext?.findRenderObject();
+      final glassObject = _focusedGlassKey.currentContext?.findRenderObject();
+      if (rootObject is RenderBox &&
+          rootObject.hasSize &&
+          stageObject is RenderBox &&
+          stageObject.hasSize &&
+          controlsObject is RenderBox &&
+          controlsObject.hasSize &&
+          glassObject is RenderBox &&
+          glassObject.hasSize) {
+        final safeTop = MediaQuery.paddingOf(context).top;
+        final contentHeight = rootObject.size.height - safeTop;
+        final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
+        final headerDock =
+            stageObject.localToGlobal(Offset.zero).dy - contentTop;
+        orbitHeight = contentHeight -
+            headerDock -
+            controlsObject.size.height -
+            glassObject.size.height / 2 -
+            12.0;
+        if (orbitHeight < 0) {
+          orbitHeight = 0;
+        }
+        if (orbitHeight > 300.0) {
+          orbitHeight = 300.0;
+        }
+      }
+      setState(() {
+        _shortStage = true;
+        _shortStageViewportHeight = MediaQuery.sizeOf(context).height;
+        _shortStageOrbitHeight = orbitHeight;
+      });
+    });
   }
 
   Future<void> _openWorldPeople(
@@ -1044,8 +1164,10 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     VoidCallback? invite;
     VoidCallback? leave;
     VoidCallback? archive;
+    VoidCallback? conversation;
 
     if (circle != null) {
+      conversation = () => _openCircleConversation(circle);
       if (circle.isOwner) {
         invite = () => _inviteToCircle(
               circle: circle,
@@ -1063,12 +1185,33 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       onSafety: _openSafety,
       onLearn: _openLearn,
       onManage: _openManager,
+      onOpenCircleConversation: conversation,
       onInviteToCircle: invite,
       onLeaveCircle: leave,
       onArchiveCircle: archive,
       onShowArchivedCircles: model.archivedCircles.isNotEmpty
           ? () => _openArchivedCircles(model)
           : null,
+    );
+  }
+
+  Future<void> _openCircleConversation(CircleSummary circle) async {
+    final injectedAction = widget.openCircleConversationAction;
+    if (injectedAction != null) {
+      await injectedAction(
+        circleId: circle.circleId,
+        circleName: circle.name,
+      );
+      return;
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CircleConversationScreen(
+          circleId: circle.circleId,
+          circleName: circle.name,
+        ),
+      ),
     );
   }
 
@@ -1382,6 +1525,15 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     return FutureBuilder<List<VisibleProfilePhoto>>(
       future: _photosFor(uid),
       builder: (context, snapshot) {
+        // A failed listing is a failed photo, not a person with no
+        // photo: it gets the distinct failed tile below, never the
+        // person's initial. Waiting and genuinely-empty listings
+        // keep the initial tile — as the loading visual in the
+        // first case and as the terminal state in the second.
+        if (snapshot.hasError) {
+          return _personPhotoFailed(Theme.of(context));
+        }
+
         final photos = snapshot.data ?? const <VisibleProfilePhoto>[];
 
         if (photos.isNotEmpty) {
@@ -1395,13 +1547,51 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context))
                 .ceil()
                 .clamp(128, 512),
-            errorBuilder: (_, __, ___) =>
-                _personFallback(person, Theme.of(context)),
+            // The initial stays underneath until the first frame
+            // arrives, then the photo crossfades over it: no hard
+            // pop on load, and once a frame exists the fallback
+            // never comes back during rotation or depth crossings.
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              final loaded = wasSynchronouslyLoaded || frame != null;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  _personFallback(person, Theme.of(context)),
+                  AnimatedOpacity(
+                    opacity: loaded ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: child,
+                  ),
+                ],
+              );
+            },
+            errorBuilder: (_, __, ___) => _personPhotoFailed(Theme.of(context)),
           );
         }
 
         return _personFallback(person, Theme.of(context));
       },
+    );
+  }
+
+  /// The distinct failed-photo tile (spec §6.1): an icon on the
+  /// error container, deliberately unlike the initial tile, and
+  /// with no retry control on the planet itself.
+  Widget _personPhotoFailed(
+    ThemeData theme,
+  ) {
+    final colors = theme.colorScheme;
+
+    return ColoredBox(
+      key: const ValueKey<String>('person-photo-load-failed'),
+      color: colors.errorContainer,
+      child: Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: colors.onErrorContainer,
+          semanticLabel: 'Photo could not be loaded',
+        ),
+      ),
     );
   }
 
@@ -1544,12 +1734,51 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     // Give text and controls their natural height at accessibility sizes.
     // Use a bounded orbital stage so the scroll view never owns the layout
     // of the nodes or the world-switch flight.
-    final scrollForLargeText = MediaQuery.textScalerOf(context).scale(16) > 22;
-    final orbitHeight = scrollForLargeText ? 330.0 : 430.0;
+    //
+    // Scrolling is by measured need, not text scale alone: a short
+    // viewport (landscape phones, split screen) cannot fit the
+    // fixed chrome plus the focused-person panel even at default
+    // text, and the non-scrolling Column overflowed across the
+    // panel there. When the viewport is short the page scrolls
+    // and the orbit keeps a minimum stage height instead.
+    //
+    // The stage itself is measured too (see _reportStageHeight):
+    // tall chrome can leave the Expanded stage shorter than the
+    // orbit's viability height at any viewport height, and then
+    // the page scrolls the same way, so the orbit's 300px stage
+    // replaces a stage too short for viable portraits.
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final shortViewport = viewportHeight < 500;
+    if (_shortStage &&
+        _shortStageViewportHeight != null &&
+        viewportHeight != _shortStageViewportHeight) {
+      _shortStage = false;
+      _shortStageViewportHeight = null;
+      _shortStageOrbitHeight = null;
+    }
+    final scrollForLargeText = largeText || shortViewport || _shortStage;
+    var orbitHeight = 430.0;
+    if (scrollForLargeText) {
+      orbitHeight = largeText ? 330.0 : 300.0;
+      if (_shortStage && !largeText) {
+        // Short-stage scroll: use the stage height computed when
+        // the latch engaged, which keeps the focus-controls row
+        // inside the body (see _reportStageHeight).
+        orbitHeight = _shortStageOrbitHeight ?? 300.0;
+      }
+    }
 
     Widget stage(Widget child) => scrollForLargeText
         ? SizedBox(height: orbitHeight, child: child)
-        : Expanded(child: child);
+        : Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _reportStageHeight(context, constraints.maxHeight);
+                return child;
+              },
+            ),
+          );
 
     Widget layout(Widget child) =>
         scrollForLargeText ? SingleChildScrollView(child: child) : child;
@@ -1662,30 +1891,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                           ),
                         ),
                       ),
-                    if (widget.enableIdleOrbit &&
-                        !_reduceMotion &&
-                        _pendingWorldId == null)
-                      Positioned(
-                        top: 8,
-                        right: 14,
-                        child: IconButton.filledTonal(
-                          tooltip: _orbitPaused
-                              ? 'Resume scene motion'
-                              : 'Pause scene motion',
-                          onPressed: () => setState(() {
-                            _orbitPaused = !_orbitPaused;
-                          }),
-                          icon: Icon(
-                            _orbitPaused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
               _OrbitFocusControls(
+                key: _focusControlsKey,
                 totalCount: active.people.length,
                 canStep: active.people.length > 1 && _pendingWorldId == null,
                 canOpenRoster: _pendingWorldId == null,
@@ -1693,8 +1903,18 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 onNext: () => _stepFocus(active, 1),
                 onShowEveryone: () =>
                     _openWorldPeople(active, connectedUids, model),
+                // The scene-motion pause lives in this strip, in
+                // flow at its trailing end — never floating over
+                // the scene. During world travel it stays visible
+                // but disabled, so the strip does not shift.
+                onToggleSceneMotion: widget.enableIdleOrbit && !_reduceMotion
+                    ? _toggleSceneMotion
+                    : null,
+                sceneMotionPaused: _orbitPaused,
+                sceneMotionControlEnabled: _pendingWorldId == null,
               ),
               _FocusedPersonGlass(
+                key: _focusedGlassKey,
                 person: selected,
                 name: _displayName(selected, connectedUids),
                 basis: _basisLine(selected, active, connectedUids),
@@ -3083,6 +3303,7 @@ class _SpatialHeader extends StatelessWidget {
     required this.onSafety,
     required this.onLearn,
     required this.onManage,
+    this.onOpenCircleConversation,
     this.onInviteToCircle,
     this.onLeaveCircle,
     this.onArchiveCircle,
@@ -3094,6 +3315,7 @@ class _SpatialHeader extends StatelessWidget {
   final VoidCallback onSafety;
   final VoidCallback onLearn;
   final VoidCallback onManage;
+  final VoidCallback? onOpenCircleConversation;
   final VoidCallback? onInviteToCircle;
   final VoidCallback? onLeaveCircle;
   final VoidCallback? onArchiveCircle;
@@ -3175,6 +3397,10 @@ class _SpatialHeader extends StatelessWidget {
           PopupMenuButton<String>(
             tooltip: 'Circle options',
             onSelected: (value) {
+              if (value == 'conversation') {
+                onOpenCircleConversation?.call();
+              }
+
               if (value == 'invite') {
                 onInviteToCircle?.call();
               }
@@ -3196,6 +3422,19 @@ class _SpatialHeader extends StatelessWidget {
               }
             },
             itemBuilder: (_) => [
+              if (onOpenCircleConversation != null)
+                const PopupMenuItem(
+                  value: 'conversation',
+                  child: Row(
+                    children: [
+                      Icon(Icons.forum_outlined),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('Circle conversation'),
+                      ),
+                    ],
+                  ),
+                ),
               if (onInviteToCircle != null)
                 const PopupMenuItem(
                   value: 'invite',
@@ -3486,9 +3725,9 @@ class _OwnerWorld extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        const SizedBox.square(dimension: 110),
+        const SizedBox.square(dimension: 88),
         CelestialPortrait(
-          diameter: 91,
+          diameter: 76,
           isOwner: true,
           child: FutureBuilder<List<VisibleProfilePhoto>>(
             future: photoFuture,
@@ -3565,6 +3804,7 @@ class _OwnerWorld extends StatelessWidget {
 
 class _FocusedPersonGlass extends StatelessWidget {
   const _FocusedPersonGlass({
+    super.key,
     required this.person,
     required this.name,
     required this.basis,
@@ -3689,12 +3929,16 @@ class _FocusedPersonGlass extends StatelessWidget {
 /// orbit's render cap must never silently decide who exists.
 class _OrbitFocusControls extends StatelessWidget {
   const _OrbitFocusControls({
+    super.key,
     required this.totalCount,
     required this.canStep,
     required this.canOpenRoster,
     required this.onPrevious,
     required this.onNext,
     required this.onShowEveryone,
+    this.onToggleSceneMotion,
+    this.sceneMotionPaused = false,
+    this.sceneMotionControlEnabled = true,
   });
 
   final int totalCount;
@@ -3704,35 +3948,65 @@ class _OrbitFocusControls extends StatelessWidget {
   final VoidCallback onNext;
   final VoidCallback onShowEveryone;
 
+  /// The scene-motion pause, when the scene offers one at all.
+  /// Null removes the control entirely (idle orbit off, or
+  /// reduced motion); a non-null callback with
+  /// [sceneMotionControlEnabled] false renders it visible but
+  /// disabled, so the strip never shifts during world travel.
+  final VoidCallback? onToggleSceneMotion;
+  final bool sceneMotionPaused;
+  final bool sceneMotionControlEnabled;
+
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Row(
       children: [
-        IconButton(
-          tooltip: 'Previous person',
-          onPressed: canStep ? onPrevious : null,
-          icon: const Icon(
-            Icons.arrow_back_ios_new_rounded,
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Previous person',
+                onPressed: canStep ? onPrevious : null,
+                icon: const Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: canOpenRoster ? onShowEveryone : null,
+                icon: const Icon(
+                  Icons.people_alt_rounded,
+                ),
+                label: Text(
+                  'Everyone · $totalCount',
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next person',
+                onPressed: canStep ? onNext : null,
+                icon: const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                ),
+              ),
+            ],
           ),
         ),
-        TextButton.icon(
-          onPressed: canOpenRoster ? onShowEveryone : null,
-          icon: const Icon(
-            Icons.people_alt_rounded,
+        if (onToggleSceneMotion != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: IconButton.filledTonal(
+              tooltip: sceneMotionPaused
+                  ? 'Resume scene motion'
+                  : 'Pause scene motion',
+              onPressed: sceneMotionControlEnabled ? onToggleSceneMotion : null,
+              icon: Icon(
+                sceneMotionPaused
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+              ),
+            ),
           ),
-          label: Text(
-            'Everyone · $totalCount',
-          ),
-        ),
-        IconButton(
-          tooltip: 'Next person',
-          onPressed: canStep ? onNext : null,
-          icon: const Icon(
-            Icons.arrow_forward_ios_rounded,
-          ),
-        ),
       ],
     );
   }
