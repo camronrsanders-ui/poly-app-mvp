@@ -195,6 +195,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// the plain layout is still on screen.
   final _focusControlsKey = GlobalKey();
   final _focusedGlassKey = GlobalKey();
+  final _viewActionKey = GlobalKey();
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -433,19 +434,33 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// viewport changes size.
   ///
   /// The scroll stage is NOT a fixed 300. In the scroll layout
-  /// the glass's View action sits at (header + dock + stage +
-  /// controls + half the glass) from the content's top, so the
-  /// stage that keeps it inside the body — with the controls
-  /// row, and the Everyone roster chip in it, fully above it —
-  /// is: body content height − (header + dock) − controls
-  /// height − half the glass height − a 12px margin, all
-  /// measured in this same post-frame moment, while the plain
-  /// layout is still on screen. That is the stage height
-  /// latched here (capped at the usual 300, floored at zero —
-  /// the stage yields before a control does): only the
-  /// glass's lower half scrolls
-  /// below the fold, and every control stays on screen and
-  /// tappable at the initial scroll offset. The formula uses
+  /// the glass's View action sits at the BOTTOM of the glass:
+  /// for a confirmed connection the panel's actions are the
+  /// Message + View pair stacked in a width-capped Wrap, so
+  /// View occupies the Wrap's lower row, below the glass's
+  /// vertical center. (The half-glass version of this formula
+  /// dated from the single-action panel, whose View sat at the
+  /// center; with View in the lower row its center landed
+  /// below the fold at the initial scroll offset — present in
+  /// the tree but never hit-testable, which is exactly what
+  /// the live acceptance journey waits for at checkpoint 04.)
+  /// So the stage that keeps View inside the body — with the
+  /// controls row, and the Everyone roster chip in it, fully
+  /// above it — is: body content height − (header + dock) −
+  /// controls height − the measured distance from the glass's
+  /// top to View's bottom edge − a 12px margin, all measured
+  /// in this same post-frame moment, while the plain layout
+  /// is still on screen. The clearance is measured on the
+  /// rendered action, not derived from the glass's height:
+  /// clearing the full glass starves the stage below the
+  /// composition's viability height at marginal sizes, and
+  /// clearing half of it leaves View below the fold. When
+  /// the action cannot be measured in this frame the
+  /// clearance falls back to the full glass height — the
+  /// stage yields before a control does. That is the stage
+  /// height latched here (capped at the usual 300, floored
+  /// at zero): every control stays on screen and tappable
+  /// at the initial scroll offset. The formula uses
   /// positions, not the measured stage height, so it stays
   /// exact even when the plain column overflowed and the
   /// stage was clamped to zero.
@@ -476,10 +491,31 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
         final headerDock =
             stageObject.localToGlobal(Offset.zero).dy - contentTop;
+        // The distance from the glass's top to the View
+        // action's bottom, measured on the rendered panel:
+        // the stage must clear exactly that much glass, no
+        // more (a taller allowance starves the stage below
+        // the composition's viability height) and no less
+        // (View would sit below the fold). Falls back to the
+        // full glass height when the action is not measurable
+        // in this frame — the stage yields first, always.
+        var glassClearance = glassObject.size.height;
+        final viewObject = _viewActionKey.currentContext?.findRenderObject();
+        if (viewObject is RenderBox && viewObject.hasSize) {
+          final viewBottom = viewObject
+                  .localToGlobal(
+                    Offset(0, viewObject.size.height),
+                  )
+                  .dy -
+              glassObject.localToGlobal(Offset.zero).dy;
+          if (viewBottom > 0 && viewBottom < glassClearance) {
+            glassClearance = viewBottom;
+          }
+        }
         orbitHeight = contentHeight -
             headerDock -
             controlsObject.size.height -
-            glassObject.size.height / 2 -
+            glassClearance -
             12.0;
         if (orbitHeight < 0) {
           orbitHeight = 0;
@@ -2045,6 +2081,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
               ),
               _FocusedPersonGlass(
                 key: _focusedGlassKey,
+                viewActionKey: _viewActionKey,
                 person: selected,
                 name: _displayName(selected, connectedUids),
                 basis: _basisLine(selected, active, connectedUids),
@@ -3928,6 +3965,7 @@ class _FocusedPersonGlass extends StatelessWidget {
     required this.isConfirmedConnection,
     required this.onOpen,
     required this.onMessage,
+    this.viewActionKey,
   });
 
   final Map<String, dynamic> person;
@@ -3944,6 +3982,11 @@ class _FocusedPersonGlass extends StatelessWidget {
   final bool isConfirmedConnection;
   final VoidCallback onOpen;
   final VoidCallback? onMessage;
+
+  /// Key on the View action itself, so the screen's
+  /// measured-scroll formula can clear exactly the glass
+  /// height above View's bottom edge (see _reportStageHeight).
+  final GlobalKey? viewActionKey;
 
   @override
   Widget build(BuildContext context) {
@@ -4017,6 +4060,7 @@ class _FocusedPersonGlass extends StatelessWidget {
       ],
     );
     final view = FilledButton.tonalIcon(
+      key: viewActionKey,
       onPressed: onOpen,
       icon: const Icon(
         Icons.arrow_outward_rounded,
