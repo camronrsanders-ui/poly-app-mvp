@@ -221,25 +221,27 @@ test('read gate: a viewer whose profile is no longer visible is not shown', () =
 // Coarse recency — the only temporal fact that leaves the backend
 // ---------------------------------------------------------------------------
 
+test('recency windows are pinned to their literal values', () => {
+  // The ruling fixes the coarseness itself: "today" means 24 hours
+  // and "this week" means 7 days. These literals are the pin — the
+  // boundary test below also uses literal offsets, so a widened or
+  // narrowed window fails here even if it is edited consistently.
+  assert.equal(PROFILE_VIEW_TODAY_WINDOW_MS, 24 * 60 * 60_000);
+  assert.equal(PROFILE_VIEW_THIS_WEEK_WINDOW_MS, 7 * 24 * 60 * 60_000);
+});
+
 test('recency buckets are coarse rolling windows', () => {
   assert.equal(recencyBucketFor(NOW, NOW), 'today');
   assert.equal(recencyBucketFor(NOW - 60_000, NOW), 'today');
+  // Literal offsets, not the constants: this test is an independent
+  // oracle for the window sizes, not a restatement of them.
+  assert.equal(recencyBucketFor(NOW - (24 * 60 * 60_000 - 1), NOW), 'today');
+  assert.equal(recencyBucketFor(NOW - 24 * 60 * 60_000, NOW), 'this_week');
   assert.equal(
-    recencyBucketFor(NOW - PROFILE_VIEW_TODAY_WINDOW_MS + 1, NOW),
-    'today',
-  );
-  assert.equal(
-    recencyBucketFor(NOW - PROFILE_VIEW_TODAY_WINDOW_MS, NOW),
+    recencyBucketFor(NOW - (7 * 24 * 60 * 60_000 - 1), NOW),
     'this_week',
   );
-  assert.equal(
-    recencyBucketFor(NOW - PROFILE_VIEW_THIS_WEEK_WINDOW_MS + 1, NOW),
-    'this_week',
-  );
-  assert.equal(
-    recencyBucketFor(NOW - PROFILE_VIEW_THIS_WEEK_WINDOW_MS, NOW),
-    'earlier',
-  );
+  assert.equal(recencyBucketFor(NOW - 7 * 24 * 60 * 60_000, NOW), 'earlier');
   assert.equal(recencyBucketFor(NOW - 90 * 24 * 60 * 60_000, NOW), 'earlier');
 });
 
