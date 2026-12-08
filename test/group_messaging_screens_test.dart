@@ -185,8 +185,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // The failure is surfaced and the draft survives it untouched.
-    expect(find.text('Could not send your message. Try again.'),
-        findsOneWidget);
+    expect(
+        find.text('Could not send your message. Try again.'), findsOneWidget);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller!.text, 'Do not lose this');
   });
