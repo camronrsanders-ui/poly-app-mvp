@@ -66,3 +66,49 @@ test('Circle account cleanup removes every user-scoped Circle rate limit', () =>
 
   assert.match(cleanup, /`circle_\$\{action\}_\$\{uid\}`/);
 });
+
+test('Circle sweep is two-phase, gated on write outcomes, and the trigger retries failed events', () => {
+  // A transient failure has no later user update to retrigger the
+  // work once deleteMyAccount finishes, so the platform must retry.
+  assert.match(cleanup, /retry:\s*true/);
+  // BulkWriter.close() never rejects in the Firestore client: a
+  // permanently failed write rejects only its own promise. The
+  // handler must collect those outcomes and fail the invocation
+  // before any owned Circle document (the rediscovery anchor for
+  // the Circle-scoped sweep) is deleted.
+  assert.match(cleanup, /sweepOutcomes/);
+  assert.match(cleanup, /Promise\.all\(sweepOutcomes\)/);
+  assert.match(cleanup, /sweep write\(s\) failed permanently/);
+  assert.match(cleanup, /metadataOutcomes/);
+  assert.match(cleanup, /Promise\.all\(metadataOutcomes\)/);
+  assert.match(cleanup, /conversation metadata/);
+  assert.match(cleanup, /deletion\(s\) failed permanently/);
+  assert.match(cleanup, /finalOutcomes/);
+  assert.match(cleanup, /Promise\.all\(finalOutcomes\)/);
+  const sweepGate = cleanup.indexOf('sweepFailures.length > 0');
+  const metadataDelete = cleanup.indexOf(
+    "collection('circle_conversations').doc(",
+    sweepGate,
+  );
+  const metadataGate = cleanup.indexOf(
+    'metadataFailures.length > 0',
+    sweepGate,
+  );
+  const circleDelete = cleanup.indexOf(
+    "collection('circles').doc(",
+    metadataGate,
+  );
+  assert.ok(sweepGate >= 0, 'the sweep failure gate must exist');
+  assert.ok(
+    metadataDelete > sweepGate,
+    'no Circle metadata may be deleted before the sweep outcomes check',
+  );
+  assert.ok(
+    metadataGate > metadataDelete,
+    'the metadata outcomes check must follow the metadata deletions',
+  );
+  assert.ok(
+    circleDelete > metadataGate,
+    'no Circle document may be deleted before the metadata outcomes check',
+  );
+});

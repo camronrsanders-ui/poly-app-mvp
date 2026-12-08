@@ -592,6 +592,51 @@ export const listCircleConversationMessages = onCall(
   },
 );
 
+// ---------------------------------------------------------------------------
+// Idempotent sends.
+//
+// The client mints one idempotency id per composer draft, shaped
+// 'cm_' + a random suffix, and reuses it when a send's outcome was
+// ambiguous — the write landed but the response was lost, so the
+// member taps send again. When an id is supplied it becomes the
+// message document id, and the write runs in a transaction: if that
+// exact message (same sender, same conversation, same text) is
+// already stored, the retry is a no-op success instead of a
+// duplicate. A malformed id is rejected outright so it can never
+// become a document id by accident, and an id already taken by a
+// different message is a conflict, never an overwrite.
+// ---------------------------------------------------------------------------
+
+function parseClientMessageId(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  const value = String(raw);
+  if (!/^cm_[A-Za-z0-9_-]{8,96}$/.test(value)) {
+    throw new HttpsError('invalid-argument', 'Invalid client message id.');
+  }
+  return value;
+}
+
+// If [existing] is exactly the message this send is trying to write,
+// returns its stored creation time so the retry can succeed as a
+// no-op; a different message under the same id is a conflict.
+function dedupedCreatedAtMs(
+  existing: FirebaseFirestore.DocumentSnapshot,
+  expected: {senderUid: string; conversationId: string; text: string},
+): number {
+  if (
+    existing.get('senderUid') !== expected.senderUid ||
+    existing.get('conversationId') !== expected.conversationId ||
+    existing.get('text') !== expected.text
+  ) {
+    throw new HttpsError(
+      'already-exists',
+      'That message id is already in use.',
+    );
+  }
+  const createdAt = existing.get('createdAt');
+  return createdAt instanceof Timestamp ? createdAt.toMillis() : Date.now();
+}
+
 export const sendCircleConversationMessage = onCall(
   {enforceAppCheck: true, maxInstances: 20},
   async (request) => {
@@ -617,10 +662,9 @@ export const sendCircleConversationMessage = onCall(
     // send, so leaving the Circle ends sending immediately.
     await loadCircleConversationContext(uid, circleId);
 
-    const messageRef = db.collection('group_messages').doc();
+    const clientMessageId = parseClientMessageId(data['clientMessageId']);
     const metadataRef = db.collection('circle_conversations').doc(circleId);
-    const batch = db.batch();
-    batch.set(messageRef, {
+    const messageFields = {
       conversationId: circleId,
       conversationKind: 'circle',
       senderUid: uid,
@@ -628,24 +672,43 @@ export const sendCircleConversationMessage = onCall(
       createdAt: FieldValue.serverTimestamp(),
       isDeleted: false,
       messageType: 'text',
-    });
+    };
     // The shared metadata doc carries no message text: previews are
     // derived per viewer by listMyGroupConversations, because what a
     // viewer may see depends on their join time and blocked set.
-    batch.set(
-      metadataRef,
-      {
-        circleId,
-        lastMessageAt: FieldValue.serverTimestamp(),
-        lastMessageSenderUid: uid,
-        // Scrub the pre-fix fields that could retain message text or
-        // a stale shared preview on docs written by older builds.
-        lastMessagePreview: FieldValue.delete(),
-        lastMessageId: FieldValue.delete(),
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      {merge: true},
-    );
+    const metadataFields = {
+      circleId,
+      lastMessageAt: FieldValue.serverTimestamp(),
+      lastMessageSenderUid: uid,
+      // Scrub the pre-fix fields that could retain message text or
+      // a stale shared preview on docs written by older builds.
+      lastMessagePreview: FieldValue.delete(),
+      lastMessageId: FieldValue.delete(),
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    if (clientMessageId) {
+      const messageRef = db.collection('group_messages').doc(clientMessageId);
+      const createdAtMs = await db.runTransaction(async (tx) => {
+        const existing = await tx.get(messageRef);
+        if (existing.exists) {
+          return dedupedCreatedAtMs(existing, {
+            senderUid: uid,
+            conversationId: circleId,
+            text,
+          });
+        }
+        tx.set(messageRef, messageFields);
+        tx.set(metadataRef, metadataFields, {merge: true});
+        return Date.now();
+      });
+      return {messageId: messageRef.id, createdAtMs};
+    }
+
+    const messageRef = db.collection('group_messages').doc();
+    const batch = db.batch();
+    batch.set(messageRef, messageFields);
+    batch.set(metadataRef, metadataFields, {merge: true});
     await batch.commit();
 
     return {messageId: messageRef.id, createdAtMs: Date.now()};
@@ -1074,10 +1137,9 @@ export const sendGroupChatMessage = onCall(
     // every send, so leaving the group ends sending immediately.
     await loadGroupChatContext(uid, groupId);
 
-    const messageRef = db.collection('group_messages').doc();
+    const clientMessageId = parseClientMessageId(data['clientMessageId']);
     const groupRef = db.collection('group_chats').doc(groupId);
-    const batch = db.batch();
-    batch.set(messageRef, {
+    const messageFields = {
       conversationId: groupId,
       conversationKind: 'group',
       senderUid: uid,
@@ -1085,13 +1147,36 @@ export const sendGroupChatMessage = onCall(
       createdAt: FieldValue.serverTimestamp(),
       isDeleted: false,
       messageType: 'text',
-    });
+    };
     // No preview text is stored on the shared group doc: previews
     // are derived per viewer by listMyGroupConversations, because
     // what a viewer may see depends on their join time and blocks.
-    batch.update(groupRef, {
+    const groupTouch = {
       updatedAt: FieldValue.serverTimestamp(),
-    });
+    };
+
+    if (clientMessageId) {
+      const messageRef = db.collection('group_messages').doc(clientMessageId);
+      const createdAtMs = await db.runTransaction(async (tx) => {
+        const existing = await tx.get(messageRef);
+        if (existing.exists) {
+          return dedupedCreatedAtMs(existing, {
+            senderUid: uid,
+            conversationId: groupId,
+            text,
+          });
+        }
+        tx.set(messageRef, messageFields);
+        tx.update(groupRef, groupTouch);
+        return Date.now();
+      });
+      return {messageId: messageRef.id, createdAtMs};
+    }
+
+    const messageRef = db.collection('group_messages').doc();
+    const batch = db.batch();
+    batch.set(messageRef, messageFields);
+    batch.update(groupRef, groupTouch);
     await batch.commit();
 
     return {messageId: messageRef.id, createdAtMs: Date.now()};
