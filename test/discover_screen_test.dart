@@ -631,6 +631,70 @@ void main() {
     });
   }
 
+  testWidgets(
+      'Discover limit banner clears once a decision succeeds again',
+      (tester) async {
+    final repository = _FakeDiscoverRepository();
+    final location = _FakeLocationProvider(_readyLocation());
+    var attempts = 0;
+    await tester.pumpWidget(
+      _app(
+        repository,
+        location,
+        passUser: (uid) async {
+          attempts += 1;
+          if (attempts == 1) {
+            throw const DiscoverDecisionLimitException(50);
+          }
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tapPass() async {
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, -500),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('discovery-pass')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discovery-pass')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> backToTop() async {
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, 500),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tapPass();
+    await backToTop();
+    expect(
+      find.byKey(const ValueKey('discover-decision-limit')),
+      findsOneWidget,
+    );
+    expect(find.text('Profile 0, 25'), findsOneWidget);
+
+    // The window has room again: the next Pass succeeds, removes the
+    // profile, and the limit state clears with it.
+    await tapPass();
+    await backToTop();
+    expect(attempts, 2);
+    expect(
+      find.byKey(const ValueKey('discover-decision-limit')),
+      findsNothing,
+    );
+    expect(find.text('Profile 1, 26'), findsOneWidget);
+    expect(find.text('1 / 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final action in ['Pass', 'Connect']) {
     testWidgets('$action at the first batch edge keeps the next profile stable',
         (tester) async {

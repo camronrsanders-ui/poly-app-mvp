@@ -225,6 +225,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _hasMore = false;
       _pageError = null;
       _setupError = null;
+      _decisionLimitReached = false;
     });
 
     try {
@@ -406,6 +407,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       final matched = await _likeUser(uid);
       if (!mounted) return;
+      // A decision just succeeded, so any earlier limit state is over.
+      if (_decisionLimitReached) {
+        setState(() => _decisionLimitReached = false);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(matched ? 'You connected 🎉' : 'Interest sent.'),
@@ -443,6 +448,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       await _passUser(uid);
       if (!mounted) return;
+      // A decision just succeeded, so any earlier limit state is over.
+      if (_decisionLimitReached) {
+        setState(() => _decisionLimitReached = false);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Passed. This profile will stay out of Discover.'),

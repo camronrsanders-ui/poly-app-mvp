@@ -174,6 +174,16 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       final matched = await _connections.likeUser(_uid);
       if (!mounted) return;
       Navigator.of(context).pop(matched ? 'matched' : 'liked');
+    } on DiscoverDecisionLimitException {
+      // The decision limit is a plan state, not a failure: name it
+      // plainly instead of the generic send error.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You have reached the free Discover limit for now.'),
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

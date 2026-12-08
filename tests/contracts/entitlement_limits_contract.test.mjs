@@ -15,6 +15,9 @@ const circleService = read('lib/services/circle_membership_service.dart');
 const myCircleScreen = read('lib/screens/circle/my_circle_screen.dart');
 const connectionService = read('lib/services/connection_service.dart');
 const discoverScreen = read('lib/screens/discover/discover_screen.dart');
+const profileDetailScreen = read(
+  'lib/screens/profile/profile_detail_screen.dart',
+);
 
 const srcDir = 'functions/src';
 const srcFiles = fs
@@ -118,4 +121,20 @@ test('clients render both limit states as limits, not errors or purchases', () =
   assert.match(discoverScreen, /DiscoverDecisionLimitException/);
   assert.match(discoverScreen, /discover-decision-limit/);
   assert.match(discoverScreen, /free Discover limit/);
+
+  // The limit state recovers: the banner flag is cleared on a fresh
+  // session and after any successful decision, not only ever set.
+  const clears = discoverScreen.match(/_decisionLimitReached = false/g) ?? [];
+  assert.ok(
+    clears.length >= 3,
+    'Discover clears the decision-limit state when it no longer applies',
+  );
+
+  // The profile-detail Connect flow names the same limit instead of
+  // hiding it behind the generic send error.
+  assert.match(profileDetailScreen, /on DiscoverDecisionLimitException/);
+  assert.match(
+    profileDetailScreen,
+    /You have reached the free Discover limit for now\./,
+  );
 });
