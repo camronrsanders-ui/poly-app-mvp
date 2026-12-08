@@ -176,10 +176,10 @@ class _CheckInCardState extends State<CheckInCard> {
     final current = _snapshot?.currentMine(nowMs);
     final result = await showDialog<({String state, String note})>(
       context: context,
-      builder: (_) => _StatePickerDialog(
+      builder: (_) => AppTheme.darkModal(_StatePickerDialog(
         initialState: current?.state ?? checkInStateOptions.first.id,
         initialNote: current?.note ?? '',
-      ),
+      )),
     );
     if (result == null) return;
     await _run(
@@ -191,10 +191,10 @@ class _CheckInCardState extends State<CheckInCard> {
     final existing = _snapshot?.sharedNote;
     final text = await showDialog<String>(
       context: context,
-      builder: (_) => _SharedNoteDialog(
+      builder: (_) => AppTheme.darkModal(_SharedNoteDialog(
         initialText: existing?.text ?? '',
         isNew: existing == null,
-      ),
+      )),
     );
     if (text == null || text.isEmpty) return;
     await _run(() => widget.actions.setSharedNote(text));
@@ -206,7 +206,7 @@ class _CheckInCardState extends State<CheckInCard> {
   Future<void> _confirmClearSharedNote() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppTheme.darkModal(AlertDialog(
         title: const Text('Clear the shared note?'),
         content: const Text(
           'This clears the note for both of you, and it cannot be undone.',
@@ -222,7 +222,7 @@ class _CheckInCardState extends State<CheckInCard> {
             child: const Text('Clear note'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true) return;
     await _run(widget.actions.clearSharedNote);

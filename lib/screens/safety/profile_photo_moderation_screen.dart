@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/profile_photo_moderation_service.dart';
+import '../../theme/app_theme.dart';
 
 class ProfilePhotoModerationScreen extends StatefulWidget {
   const ProfilePhotoModerationScreen({super.key});
@@ -42,7 +43,7 @@ class _ProfilePhotoModerationScreenState
     if (approving) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => AppTheme.darkModal(AlertDialog(
           title: const Text('Approve this photo?'),
           content: const Text(
             'This makes the processed profile photo eligible for protected profile viewing.',
@@ -57,13 +58,13 @@ class _ProfilePhotoModerationScreenState
               child: const Text('Approve'),
             ),
           ],
-        ),
+        )),
       );
       if (confirmed != true || !mounted) return;
     } else {
       reason = await showDialog<String>(
         context: context,
-        builder: (context) => const _RejectPhotoDialog(),
+        builder: (context) => AppTheme.darkModal(const _RejectPhotoDialog()),
       );
       if (reason == null || !mounted) return;
     }
