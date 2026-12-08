@@ -275,6 +275,42 @@ export function toCircleConversationListItem(input: {
   };
 }
 
+export interface ConversationPreview {
+  lastMessageAtMs: number;
+  lastMessagePreview: string;
+}
+
+// Derives one viewer's conversation-list preview from the messages
+// themselves: the latest message inside the viewer's join-forward
+// window whose author is not in the viewer's blocked set. Shared
+// conversation metadata must never supply preview text — it cannot
+// know what a given viewer is allowed to see — so the list path
+// always derives the preview through this visibility-filtered path.
+// No visible message yields an empty preview and a zero timestamp.
+export function selectVisibleConversationPreview(
+  messages: readonly GroupMessageView[],
+  joinedAtMs: number,
+  blockedUids: ReadonlySet<string>,
+): ConversationPreview {
+  const visible = filterBlockedMessages(
+    filterMessagesFromJoinForward(messages, joinedAtMs),
+    blockedUids,
+  );
+  let latest: GroupMessageView | null = null;
+  for (const message of visible) {
+    if (latest === null || message.createdAtMs >= latest.createdAtMs) {
+      latest = message;
+    }
+  }
+  if (latest === null) {
+    return {lastMessageAtMs: 0, lastMessagePreview: ''};
+  }
+  return {
+    lastMessageAtMs: latest.createdAtMs,
+    lastMessagePreview: groupMessagePreview(latest.text),
+  };
+}
+
 export function groupMessagePreview(text: string): string {
   const trimmed = text.trim().replace(/\s+/g, ' ');
   return trimmed.length > GROUP_MESSAGE_PREVIEW_MAX_LENGTH

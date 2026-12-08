@@ -27,10 +27,9 @@ import {
   filterBlockedMembers,
   filterBlockedMessages,
   filterMessagesFromJoinForward,
-  groupMessagePreview,
   membershipJoinedAtMs,
+  selectVisibleConversationPreview,
   normalizeGroupMessageText,
-  timestampToMs,
   toCircleConversationListItem,
   toGroupMemberView,
   toGroupMessageView,
@@ -102,9 +101,32 @@ interface CircleConversationContext {
   blockedUids: Set<string>;
 }
 
+// Loads the viewer's COMPLETE bilateral block set: every blocks doc
+// where the viewer is the blocker or the blocked party (the two-query
+// shape deleteMyAccount uses for its blocks sweep). The set is loaded
+// independently of Circle membership on purpose: a blocked person's
+// messages must stay hidden after they leave the Circle, and blocking
+// someone who already left must still hide their past messages.
+async function loadViewerBlockedUids(
+  db: FirebaseFirestore.Firestore,
+  uid: string,
+): Promise<Set<string>> {
+  const [outgoingSnap, incomingSnap] = await Promise.all([
+    db.collection('blocks').where('blockerUid', '==', uid).get(),
+    db.collection('blocks').where('blockedUid', '==', uid).get(),
+  ]);
+  return blockedUidsForViewer(
+    uid,
+    [...outgoingSnap.docs, ...incomingSnap.docs].map((doc) => ({
+      blockerUid: doc.get('blockerUid'),
+      blockedUid: doc.get('blockedUid'),
+    })),
+  );
+}
+
 // Loads the caller's active Circle membership, the Circle itself, the
-// active member roster, and the caller's blocked set within that
-// roster. Membership is the source of truth and is re-read on every
+// active member roster, and the caller's complete blocked set.
+// Membership is the source of truth and is re-read on every
 // call: a departed member fails here immediately.
 async function loadCircleConversationContext(
   uid: string,
@@ -161,23 +183,7 @@ async function loadCircleConversationContext(
     memberRoles.set(memberUid, String(doc.get('role') ?? 'member'));
   }
 
-  const blockRefs = memberUids
-    .filter((memberUid) => memberUid !== uid)
-    .flatMap((memberUid) => [
-      db.collection('blocks').doc(`${uid}_${memberUid}`),
-      db.collection('blocks').doc(`${memberUid}_${uid}`),
-    ]);
-  const blockSnaps =
-    blockRefs.length > 0 ? await db.getAll(...blockRefs) : [];
-  const blockedUids = blockedUidsForViewer(
-    uid,
-    blockSnaps
-      .filter((snap) => snap.exists)
-      .map((snap) => ({
-        blockerUid: snap.get('blockerUid'),
-        blockedUid: snap.get('blockedUid'),
-      })),
-  );
+  const blockedUids = await loadViewerBlockedUids(db, uid);
 
   return {
     circleName: String(circleSnap.get('name') ?? ''),
@@ -203,11 +209,13 @@ export const listMyGroupConversations = onCall(
       .get();
 
     const circleIds: string[] = [];
+    const joinedAtMsByCircle = new Map<string, number>();
     for (const doc of membershipsSnap.docs) {
       if (doc.get('status') !== 'active') continue;
       const circleId = String(doc.get('circleId') ?? '');
-      if (circleId && !circleIds.includes(circleId)) {
+      if (circleId && !joinedAtMsByCircle.has(circleId)) {
         circleIds.push(circleId);
+        joinedAtMsByCircle.set(circleId, membershipJoinedAtMs(doc.data()));
       }
     }
 
@@ -215,36 +223,56 @@ export const listMyGroupConversations = onCall(
       return {conversations: [], groupInvites: []};
     }
 
-    const [circleSnaps, metadataSnaps] = await Promise.all([
+    const [circleSnaps, blockedUids] = await Promise.all([
       db.getAll(...circleIds.map((id) => db.collection('circles').doc(id))),
-      db.getAll(
-        ...circleIds.map((id) =>
-          db.collection('circle_conversations').doc(id),
-        ),
-      ),
+      loadViewerBlockedUids(db, uid),
     ]);
 
-    const conversations = circleIds
-      .map((circleId, index) => {
-        const circle = circleSnaps[index];
-        // Archived Circles have closed conversations; they do not
-        // appear in the conversation list.
-        if (!circle.exists || circle.get('status') !== 'active') {
-          return null;
-        }
-        const metadata = metadataSnaps[index];
-        return toCircleConversationListItem({
-          circleId,
-          circleName: circle.get('name'),
-          memberCount: circle.get('memberCount'),
-          lastMessageAtMs: metadata.exists
-            ? timestampToMs(metadata.get('lastMessageAt'))
-            : 0,
-          lastMessagePreview: metadata.exists
-            ? metadata.get('lastMessagePreview')
-            : '',
-        });
-      })
+    // Previews are derived per viewer from the messages themselves,
+    // never read from a shared per-Circle summary doc: a
+    // message sent before the viewer joined, or by someone in the
+    // viewer's blocked set, must not leak its text into this list.
+    // Cost per Circle: one indexed query (conversationId + createdAt
+    // desc) bounded to a page of post-join candidates; in the common
+    // case the first candidate is the visible preview.
+    const conversations = (
+      await Promise.all(
+        circleIds.map(async (circleId, index) => {
+          const circle = circleSnaps[index];
+          // Archived Circles have closed conversations; they do not
+          // appear in the conversation list.
+          if (!circle.exists || circle.get('status') !== 'active') {
+            return null;
+          }
+          const joinedAtMs = joinedAtMsByCircle.get(circleId) ?? 0;
+          const messagesSnap = await db
+            .collection('group_messages')
+            .where('conversationId', '==', circleId)
+            .where(
+              'createdAt',
+              '>=',
+              Timestamp.fromMillis(joinedAtMs),
+            )
+            .orderBy('createdAt', 'desc')
+            .limit(GROUP_MESSAGES_MAX_PAGE)
+            .get();
+          const preview = selectVisibleConversationPreview(
+            messagesSnap.docs
+              .map((doc) => toGroupMessageView(doc.id, doc.data()))
+              .filter((view) => view.senderUid !== ''),
+            joinedAtMs,
+            blockedUids,
+          );
+          return toCircleConversationListItem({
+            circleId,
+            circleName: circle.get('name'),
+            memberCount: circle.get('memberCount'),
+            lastMessageAtMs: preview.lastMessageAtMs,
+            lastMessagePreview: preview.lastMessagePreview,
+          });
+        }),
+      )
+    )
       .filter((item) => item !== null)
       .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
 
@@ -371,13 +399,19 @@ export const sendCircleConversationMessage = onCall(
       isDeleted: false,
       messageType: 'text',
     });
+    // The shared metadata doc carries no message text: previews are
+    // derived per viewer by listMyGroupConversations, because what a
+    // viewer may see depends on their join time and blocked set.
     batch.set(
       metadataRef,
       {
         circleId,
         lastMessageAt: FieldValue.serverTimestamp(),
-        lastMessageId: messageRef.id,
-        lastMessagePreview: groupMessagePreview(text),
+        lastMessageSenderUid: uid,
+        // Scrub the pre-fix fields that could retain message text or
+        // a stale shared preview on docs written by older builds.
+        lastMessagePreview: FieldValue.delete(),
+        lastMessageId: FieldValue.delete(),
         updatedAt: FieldValue.serverTimestamp(),
       },
       {merge: true},

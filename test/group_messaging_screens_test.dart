@@ -171,6 +171,61 @@ void main() {
     },
   );
 
+  testWidgets('composer keeps the draft when a send fails', (tester) async {
+    await pumpCircleScreen(
+      tester,
+      loader: (_) async => thread(),
+      sender: ({required String circleId, required String text}) async {
+        throw Exception('callable unavailable');
+      },
+    );
+
+    await tester.enterText(find.byType(TextField), 'Do not lose this');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+
+    // The failure is surfaced and the draft survives it untouched.
+    expect(find.text('Could not send your message. Try again.'),
+        findsOneWidget);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, 'Do not lose this');
+  });
+
+  testWidgets('composer clears the draft after a successful send',
+      (tester) async {
+    final sent = <String>[];
+    var loadCount = 0;
+
+    await pumpCircleScreen(
+      tester,
+      loader: (_) async {
+        loadCount++;
+        return thread(
+          messages: [
+            if (loadCount > 1)
+              const GroupMessage(
+                messageId: 'm1',
+                senderUid: 'alice',
+                text: 'Sent and cleared',
+                createdAtMs: 1000,
+              ),
+          ],
+        );
+      },
+      sender: ({required String circleId, required String text}) async {
+        sent.add(text);
+      },
+    );
+
+    await tester.enterText(find.byType(TextField), 'Sent and cleared');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+
+    expect(sent, ['Sent and cleared']);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, isEmpty);
+  });
+
   testWidgets('circle conversation shows the honest empty state',
       (tester) async {
     await pumpCircleScreen(

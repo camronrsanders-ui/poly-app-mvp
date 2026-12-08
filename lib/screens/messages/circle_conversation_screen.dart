@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -50,11 +52,20 @@ class CircleConversationScreen extends StatefulWidget {
       _CircleConversationScreenState();
 }
 
-class _CircleConversationScreenState extends State<CircleConversationScreen> {
+class _CircleConversationScreenState extends State<CircleConversationScreen>
+    with WidgetsBindingObserver {
+  /// Bounded foreground refresh for the open thread. Group messages
+  /// are backend-only, so the client cannot stream them the way the
+  /// 1:1 chat streams Firestore; mirroring the chat screen's
+  /// peer-state pattern instead, the thread is re-read on this
+  /// interval while the screen is open and the app is foregrounded.
+  static const Duration threadRefreshInterval = Duration(seconds: 20);
+
   GroupMessagingService? _service;
   SafetyService? _safety;
   late Future<CircleConversationThread> _future;
   CircleConversationThread? _thread;
+  Timer? _refreshTimer;
 
   // Services are built lazily so injected test doubles never touch
   // Firebase, and the defaults are created only on first real use.
@@ -68,7 +79,49 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _future = _load();
+    _startRefreshTimer();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopRefreshTimer();
+    super.dispose();
+  }
+
+  /// Starts (or restarts) the bounded foreground thread refresh. The
+  /// timer only ever runs while this screen is mounted and the app
+  /// is in the foreground: [didChangeAppLifecycleState] cancels it
+  /// when the app leaves the foreground and restarts it on resume.
+  void _startRefreshTimer() {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer.periodic(threadRefreshInterval, (_) {
+      if (mounted) unawaited(_refresh());
+    });
+  }
+
+  void _stopRefreshTimer() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Whatever was posted while the app was away should be visible
+      // without leaving and re-entering the conversation.
+      if (mounted) unawaited(_refresh());
+      _startRefreshTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // No thread polling while the app is backgrounded; resume
+      // restarts the timer and refreshes immediately (above).
+      _stopRefreshTimer();
+    }
   }
 
   Future<CircleConversationThread> _load() async {
@@ -96,18 +149,22 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
     await next;
   }
 
-  Future<void> _send(String text) async {
+  /// Sends [text] and reports whether the send was confirmed. The
+  /// composer clears its draft only on a true result, so a failed
+  /// send — a callable error or a local UGC rejection alike — keeps
+  /// the member's draft intact alongside the error message.
+  Future<bool> _send(String text) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return false;
     if (trimmed.length > 2000) {
       _showMessage('Message is too long.');
-      return;
+      return false;
     }
     try {
       UgcTextPolicy.ensureAllowed(trimmed);
     } on UgcPolicyViolation catch (violation) {
       _showMessage(violation.userMessage);
-      return;
+      return false;
     }
     try {
       if (widget.sender != null) {
@@ -120,9 +177,10 @@ class _CircleConversationScreenState extends State<CircleConversationScreen> {
       }
     } catch (_) {
       _showMessage('Could not send your message. Try again.');
-      return;
+      return false;
     }
     await _refresh();
+    return true;
   }
 
   void _showMessage(String message) {

@@ -134,7 +134,10 @@ class GroupMessageComposer extends StatefulWidget {
     this.sending = false,
   });
 
-  final Future<void> Function(String text) onSend;
+  /// Sends the draft and reports whether the backend accepted it.
+  /// The composer clears the draft only on a confirmed success, so a
+  /// failed send never destroys what the member typed.
+  final Future<bool> Function(String text) onSend;
   final bool sending;
 
   @override
@@ -156,8 +159,8 @@ class _GroupMessageComposerState extends State<GroupMessageComposer> {
     if (text.isEmpty || _sendingLocal || widget.sending) return;
     setState(() => _sendingLocal = true);
     try {
-      await widget.onSend(text);
-      _controller.clear();
+      final sent = await widget.onSend(text);
+      if (sent) _controller.clear();
     } finally {
       if (mounted) setState(() => _sendingLocal = false);
     }

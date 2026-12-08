@@ -16,6 +16,7 @@ const {
   membershipJoinedAtMs,
   normalizeGroupMessageText,
   normalizeGroupName,
+  selectVisibleConversationPreview,
   timestampToMs,
   toCircleConversationListItem,
   toGroupMemberView,
@@ -210,6 +211,103 @@ test('circle conversation list items default the preview honestly', () => {
 test('groupMessagePreview collapses whitespace and truncates', () => {
   assert.equal(groupMessagePreview('  hi\n\nthere  '), 'hi there');
   assert.equal(groupMessagePreview('x'.repeat(500)).length, 140);
+});
+
+test('preview derivation ignores pre-join messages and picks the latest visible one', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: BOB, text: 'before you joined', createdAtMs: 50},
+    {messageId: 'm2', senderUid: CAROL, text: 'first visible', createdAtMs: 150},
+    {messageId: 'm3', senderUid: BOB, text: 'latest overall', createdAtMs: 300},
+  ];
+  // Viewer joined at 100: m1 is outside the window; the preview is
+  // the latest message inside it, not the shared latest.
+  assert.deepEqual(selectVisibleConversationPreview(messages, 100, new Set()), {
+    lastMessageAtMs: 300,
+    lastMessagePreview: 'latest overall',
+  });
+  // A viewer who joined at 250 sees only m3.
+  assert.deepEqual(selectVisibleConversationPreview(messages, 250, new Set()), {
+    lastMessageAtMs: 300,
+    lastMessagePreview: 'latest overall',
+  });
+  // A viewer who joined at 100 but in a thread whose only in-window
+  // message predates the newest overall still gets the in-window one:
+  const inWindowOnly = [
+    {messageId: 'm1', senderUid: BOB, text: 'before you joined', createdAtMs: 50},
+    {messageId: 'm2', senderUid: CAROL, text: 'first visible', createdAtMs: 150},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(inWindowOnly, 100, new Set()),
+    {lastMessageAtMs: 150, lastMessagePreview: 'first visible'},
+  );
+});
+
+test('preview derivation skips a blocked author\'s latest message', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: CAROL, text: 'visible one', createdAtMs: 150},
+    {messageId: 'm2', senderUid: BOB, text: 'blocked latest', createdAtMs: 300},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(messages, 100, new Set([BOB])),
+    {lastMessageAtMs: 150, lastMessagePreview: 'visible one'},
+  );
+});
+
+test('preview derivation is empty when no message is visible to the viewer', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: BOB, text: 'pre-join', createdAtMs: 50},
+    {messageId: 'm2', senderUid: BOB, text: 'blocked', createdAtMs: 300},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(messages, 100, new Set([BOB])),
+    {lastMessageAtMs: 0, lastMessagePreview: ''},
+  );
+  assert.deepEqual(selectVisibleConversationPreview([], 0, new Set()), {
+    lastMessageAtMs: 0,
+    lastMessagePreview: '',
+  });
+});
+
+test('a departed author in the block set is filtered from messages and previews', () => {
+  // Dave has left the Circle, so he is not in the current member set;
+  // the viewer's complete block set still contains him, and his past
+  // messages must stay hidden.
+  const currentMemberUids = [ALICE, CAROL];
+  const blocked = blockedUidsForViewer(ALICE, [
+    {blockerUid: ALICE, blockedUid: 'dave'},
+    {blockerUid: 'erin', blockedUid: ALICE},
+  ]);
+  assert.ok(blocked.has('dave'));
+  assert.ok(!currentMemberUids.includes('dave'));
+  const messages = [
+    {messageId: 'm1', senderUid: CAROL, text: 'still here', createdAtMs: 120},
+    {messageId: 'm2', senderUid: 'dave', text: 'departed words', createdAtMs: 400},
+    {messageId: 'm3', senderUid: 'erin', text: 'blocked the viewer', createdAtMs: 500},
+  ];
+  assert.deepEqual(
+    filterBlockedMessages(messages, blocked).map((m) => m.text),
+    ['still here'],
+  );
+  assert.deepEqual(selectVisibleConversationPreview(messages, 100, blocked), {
+    lastMessageAtMs: 120,
+    lastMessagePreview: 'still here',
+  });
+});
+
+test('blockedUidsForViewer shapes the full bilateral set from both query directions', () => {
+  // The callable loads every blocks doc where the viewer is blocker
+  // (outgoing query) plus every doc where the viewer is blocked
+  // (incoming query); the shaped set must cover both directions and
+  // ignore pairs that do not involve the viewer.
+  const outgoing = [{blockerUid: ALICE, blockedUid: BOB}];
+  const incoming = [{blockerUid: CAROL, blockedUid: ALICE}];
+  const unrelated = [{blockerUid: BOB, blockedUid: CAROL}];
+  const blocked = blockedUidsForViewer(ALICE, [
+    ...outgoing,
+    ...incoming,
+    ...unrelated,
+  ]);
+  assert.deepEqual([...blocked].sort(), [BOB, CAROL]);
 });
 
 test('page cap constant matches the design contract', () => {
