@@ -65,12 +65,22 @@ test('chat exposes confirmation and action only for non-deleted messages', () =>
   assert.match(chatScreen, /isDeleted\s*\?\s*'Message removed'/);
 });
 
-test('direct client mutation stays locked to read receipts', () => {
-  assert.match(
-    firestoreRules,
+test('direct client mutation of messages is fully locked (Cycle 4 §4)', () => {
+  // Before Cycle 4 the only client mutation was the readBy receipt
+  // update. Receipt markers now live in the functions-only
+  // conversation_receipts collection behind ackConversationReceipt, so
+  // the messages rule denies client updates outright — a client-writable
+  // readBy would leak read state past the §4.3 reciprocal matrix.
+  const messagesMatch = firestoreRules.match(
+    /match \/messages\/\{messageId\} \{([\s\S]*?)\n    \}/,
+  );
+  assert.ok(messagesMatch, 'messages rule block exists');
+  assert.match(messagesMatch[1], /allow update:\s*if false;/);
+  assert.match(messagesMatch[1], /allow delete:\s*if false;/);
+  assert.doesNotMatch(
+    messagesMatch[1],
     /affectedKeys\(\)\.hasOnly\(\s*\[\s*'readBy'\s*\]\s*\)/,
   );
-  assert.match(firestoreRules, /allow delete:\s*if false;/);
 });
 
 test('saved-message preview fails closed after source message is unsent', () => {

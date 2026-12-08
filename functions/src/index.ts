@@ -743,6 +743,16 @@ export const deleteMyAccount = onCall(
         writer.delete(db.collection('connection_check_ins').doc(checkInDocId));
       }
 
+      // Cycle 4 §4 state is backend-only and dies with the account: the
+      // member's messaging settings and presence heartbeat, plus the
+      // receipt markers of every conversation they belonged to, so no
+      // delivery/read state outlives the account either.
+      writer.delete(db.collection('messaging_settings').doc(uid));
+      writer.delete(db.collection('presence_heartbeats').doc(uid));
+      for (const doc of conversations.docs) {
+        writer.delete(db.collection('conversation_receipts').doc(doc.id));
+      }
+
       for (const doc of [...matchesA.docs, ...matchesB.docs]) {
         if (doc.get('active') !== true) continue;
         writer.set(doc.ref, {
@@ -789,6 +799,8 @@ export const deleteMyAccount = onCall(
         'shared_plan_create', 'shared_plan_list', 'shared_plan_update', 'shared_plan_cancel',
         'check_in_get', 'check_in_state_set', 'check_in_state_clear',
         'check_in_note_set', 'check_in_note_clear',
+        'message_settings_get', 'message_settings_update', 'presence_touch',
+        'presence_peers', 'message_peer_state', 'message_receipt_ack',
         'moderation_list', 'moderation_review', 'moderation_account',
         'private_media_request', 'private_media_request_response', 'private_media_request_cancel',
         'private_media_preference_clear',

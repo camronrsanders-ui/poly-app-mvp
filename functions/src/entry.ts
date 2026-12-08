@@ -19,6 +19,14 @@ export {
   clearSharedCheckInNote,
 } from './connection_check_ins';
 export {
+  getMyMessagingSettings,
+  updateMyMessagingSettings,
+  touchPresence,
+  getActiveNowPeers,
+  getConversationPeerState,
+  ackConversationReceipt,
+} from './message_state';
+export {
   listMyPastConnections,
   returnPassedProfile,
   dismissPassedProfile,
