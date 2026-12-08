@@ -214,8 +214,7 @@ test('previews are fully generic: no personal name can enter a payload', () => {
   assert.doesNotMatch(plumbing, /collection\('profiles'\)/);
 });
 
-test('token ownership is exclusive and re-verified at send time', () => {
-  // Registration writes the binding and rebinds away from any
+test('token ownership is exclusive and re-verified at send time', () => {  // Registration writes the binding and rebinds away from any
   // previous account in the same transaction.
   assert.match(plumbing, /push_token_owners/);
   assert.match(plumbing, /pushTokenOwnerDocId\(token\)/);
@@ -234,4 +233,28 @@ test('permission is requested from the settings screen, never at service init', 
   // ...and the settings screen is what invokes the enable flow.
   assert.match(settingsScreen, /onEnableNotifications/);
   assert.match(settingsScreen, /requestPermissionAndSync/);
+});
+
+test('a Shooting Star push requires the inbox visibility authorization', () => {
+  // listMyShootingStars withholds senders the recipient may not
+  // view; the push wrapper must apply the same recipient-to-sender
+  // authorization before sending, so a push never announces a star
+  // the inbox will not show (Codex P1, PR #123).
+  assert.match(
+    plumbing,
+    /canViewOwnerProfile\(db, input\.toUid, input\.fromUid\)/,
+  );
+});
+
+test('the denied permission state keeps the request action (Android 13+)', () => {
+  // Android 13+ reports denied for the never-asked state too; the
+  // settings screen must retain its Enable action in that state or
+  // a fresh Android install can never be prompted (Codex P1,
+  // PR #123). The denied branch and the not-determined branch both
+  // render the Enable button.
+  const enableButtons = settingsScreen.match(/Enable notifications/g);
+  assert.ok(
+    enableButtons && enableButtons.length >= 2,
+    'both permission-card branches must offer the request action',
+  );
 });

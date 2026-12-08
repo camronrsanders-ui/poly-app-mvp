@@ -200,18 +200,27 @@ void main() {
       );
     });
 
-    testWidgets('a denied permission shows guidance, not a button',
+    testWidgets(
+        'a denied permission shows guidance AND keeps the request action',
         (tester) async {
+      // Android 13+ reports denied for the never-asked state too, so
+      // the Enable action must survive in this state — it is the only
+      // way a fresh Android install can ever be prompted.
+      var enableCalls = 0;
       await pumpScreen(
         tester,
         savedPatches: [],
         permission: AuthorizationStatus.denied,
+        onEnable: () => enableCalls += 1,
       );
-      expect(find.text('Enable notifications'), findsNothing);
       expect(
         find.text('Notifications are off for Polycircle'),
         findsOneWidget,
       );
+      expect(find.text('Enable notifications'), findsOneWidget);
+      await tester.tap(find.text('Enable notifications'));
+      await tester.pumpAndSettle();
+      expect(enableCalls, 1);
     });
   });
 }

@@ -6,6 +6,7 @@ import {
   assertActiveCompliantMember,
   isActiveCompliantMember,
 } from './account_compliance';
+import {canViewOwnerProfile} from './profile_access';
 import {
   NotificationSettings,
   PushCategory,
@@ -470,6 +471,15 @@ export async function notifyShootingStarReceived(
   input: {fromUid: string; toUid: string; starId: string},
 ): Promise<void> {
   try {
+    // The recipient's Shooting Star inbox withholds senders the
+    // recipient may not view (a hidden profile, or matches-only
+    // without an active match — listMyShootingStars applies
+    // canViewOwnerProfile to every row). The push must not announce
+    // what the inbox will not show, so the same recipient-to-sender
+    // visibility authorization runs before anything is sent.
+    if (!(await canViewOwnerProfile(db, input.toUid, input.fromUid))) {
+      return;
+    }
     const payload = buildShootingStarReceivedPayload({
       starId: input.starId,
       fromUid: input.fromUid,

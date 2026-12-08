@@ -238,14 +238,36 @@ class _NotificationSettingsScreenState
       );
     }
     if (permission == AuthorizationStatus.denied) {
-      return const Card(
-        child: ListTile(
-          leading: Icon(Icons.notifications_off_outlined),
-          title: Text('Notifications are off for Polycircle'),
-          subtitle: Text(
-            'They were turned off in your device settings. Turn them '
-            'on there to receive pushes; the categories below still '
-            'record your choices.',
+      // Android 13+ reports `denied` both when the member refused
+      // AND when they were never asked (unlike iOS, it has no
+      // separate not-determined state once the app can prompt). The
+      // request action therefore stays available in this state: on a
+      // never-asked Android install it shows the system prompt; on a
+      // truly refused install the request returns denied at once and
+      // the guidance below is what the member needs.
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Notifications are off for Polycircle',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'If you have never been asked, Enable will ask now. '
+                'If you turned notifications off before, turn them on '
+                'in your device Settings; the categories below still '
+                'record your choices either way.',
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _enabling ? null : _enableNotifications,
+                child: const Text('Enable notifications'),
+              ),
+            ],
           ),
         ),
       );
