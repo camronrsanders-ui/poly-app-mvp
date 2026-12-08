@@ -1189,11 +1189,19 @@ void main() {
         description: 'self profile before sign-out',
       );
       final logOutTile = find.widgetWithText(ListTile, 'Log out');
+      // The Profile list grew (Past Connections entry above Log out), so
+      // the list's resting offset when this segment starts is no longer
+      // the one the old upward (-200) scroll assumed, and on the Android
+      // emulator the lazily-built tile never entered the tree. Reset the
+      // list to the top, then scroll down toward the tile.
+      final profileScroll = find.byType(Scrollable).first;
+      tester.state<ScrollableState>(profileScroll).position.jumpTo(0);
+      await pumpBounded(tester);
       await tester.scrollUntilVisible(
         logOutTile,
-        -200,
-        scrollable: find.byType(Scrollable).first,
-        maxScrolls: 20,
+        200,
+        scrollable: profileScroll,
+        maxScrolls: 40,
       );
       await tester.ensureVisible(logOutTile);
       await pumpBounded(tester);

@@ -8,6 +8,7 @@ import '../../config/discovery_options.dart';
 import '../../services/connection_service.dart';
 import '../../services/discover_location_service.dart';
 import '../../services/discovery_service.dart';
+import '../../services/past_connections_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
@@ -26,6 +27,7 @@ class DiscoverScreen extends StatefulWidget {
     this.locationSession,
     this.likeUser,
     this.passUser,
+    this.returnPassedProfile,
     this.onViewProfile,
     this.profileImageBuilder,
     this.profilePhotosLoader,
@@ -37,6 +39,11 @@ class DiscoverScreen extends StatefulWidget {
   final DiscoverLocationSession? locationSession;
   final Future<bool> Function(String uid)? likeUser;
   final Future<void> Function(String uid)? passUser;
+
+  /// Undo seam for a Pass (spec §5b.4): returns a passed profile to
+  /// the queue through the Past Connections callable. Defaults to
+  /// [PastConnectionsService.returnPassedProfile].
+  final Future<void> Function(String uid)? returnPassedProfile;
   final ValueChanged<Map<String, dynamic>>? onViewProfile;
 
   /// Overrides the header Learn entry's action in tests. Production
@@ -63,6 +70,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   late final DiscoverLocationSession _locationSession;
   late final Future<bool> Function(String uid) _likeUser;
   late final Future<void> Function(String uid) _passUser;
+  late final Future<void> Function(String uid) _returnPassedProfile;
   late final Future<List<VisibleProfilePhoto>> Function(String uid)?
       _profilePhotosLoader;
   final Set<String> _actingOn = {};
@@ -103,6 +111,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _likeUser = widget.likeUser ?? connections.likeUser;
       _passUser = widget.passUser ?? connections.passUser;
     }
+    // Lazy: constructing the service touches Firebase singletons, so
+    // the default is a closure that builds it only when an Undo is
+    // actually tapped (tests inject the seam or never tap Undo).
+    _returnPassedProfile = widget.returnPassedProfile ??
+        ((uid) => PastConnectionsService().returnPassedProfile(uid));
     _profilePhotosLoader = widget.profileImageBuilder == null
         ? widget.profilePhotosLoader ?? ProfileMediaService().listVisiblePhotos
         : null;
@@ -406,6 +419,46 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
+  /// Puts a profile removed by a Pass back where it was (Pass Undo,
+  /// spec §5b.4). The profile map is the one this session already
+  /// delivered — nothing about it is fabricated or re-fetched.
+  void _restoreProfile(Map<String, dynamic> profile, int index) {
+    final uid = _profileUid(profile);
+    if (uid == null) return;
+    if (_profiles.any((candidate) => _profileUid(candidate) == uid)) return;
+    setState(() {
+      final nextProfiles = List<Map<String, dynamic>>.of(_profiles);
+      final at = index.clamp(0, nextProfiles.length);
+      nextProfiles.insert(at, profile);
+      _profiles = nextProfiles;
+      final ordinal = _sessionOrdinals[uid];
+      if (ordinal != null) _removedSessionOrdinals.remove(ordinal);
+      _focusedIndex = at;
+    });
+  }
+
+  Future<void> _undoPass(
+    Map<String, dynamic> profile,
+    int index,
+    String uid,
+  ) async {
+    try {
+      await _returnPassedProfile(uid);
+      if (!mounted) return;
+      _restoreProfile(profile, index);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Back in your Discover')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not undo that Pass right now.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _like(Map<String, dynamic> profile) async {
     final uid = profile['uid'] as String?;
     if (uid == null || _actingOn.contains(uid)) return;
@@ -442,12 +495,24 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       await _passUser(uid);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Passed. This profile will stay out of Discover.'),
-        ),
+      final removedIndex = _profiles.indexWhere(
+        (candidate) => _profileUid(candidate) == uid,
       );
       _removeProfile(uid);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content:
+              const Text('Passed. This profile will stay out of Discover.'),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => unawaited(
+              _undoPass(profile, removedIndex < 0 ? 0 : removedIndex, uid),
+            ),
+          ),
+        ),
+      );
     } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('Discover pass failed: $error');
