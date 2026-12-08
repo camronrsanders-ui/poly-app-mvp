@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../config/firebase_runtime.dart';
 import '../../services/connection_service.dart';
 import '../../services/circle_membership_service.dart';
+import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
 import '../../theme/app_theme.dart';
@@ -16,9 +17,11 @@ import '../../widgets/celestial_portrait.dart';
 import '../../widgets/learn_entry_button.dart';
 import '../../widgets/safety_entry_button.dart';
 import '../../widgets/orbit_night_sky.dart';
+import '../../widgets/orbit_peek.dart';
 import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
+import '../messages/chat_screen.dart';
 import '../messages/circle_conversation_screen.dart';
 import '../profile/profile_detail_screen.dart';
 import '../learn/learn_screen.dart';
@@ -61,6 +64,16 @@ typedef MyCircleCircleAction = Future<void> Function(
   String circleId,
 );
 
+typedef MyCircleEnsureConversation = Future<String> Function(
+  String otherUid,
+);
+
+typedef MyCircleOpenConversationAction = Future<void> Function({
+  required String conversationId,
+  required String otherUid,
+  required String otherDisplayName,
+});
+
 typedef MyCircleConversationAction = Future<void> Function({
   required String circleId,
   required String circleName,
@@ -86,6 +99,8 @@ class MyCircleScreen extends StatefulWidget {
     this.unarchiveCircleAction,
     this.openCircleConversationAction,
     this.onFindPeople,
+    this.ensureConversationAction,
+    this.openConversationAction,
     this.enableIdleOrbit = true,
   });
 
@@ -106,6 +121,8 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleCircleAction? unarchiveCircleAction;
   final MyCircleConversationAction? openCircleConversationAction;
   final VoidCallback? onFindPeople;
+  final MyCircleEnsureConversation? ensureConversationAction;
+  final MyCircleOpenConversationAction? openConversationAction;
 
   /// Enables the ambient drift and its pause control for this view.
   final bool enableIdleOrbit;
@@ -120,6 +137,9 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   CircleMembershipService? _circleMembership;
   ProfileService? _profiles;
   ProfileMediaService? _media;
+  MessagingService? _messaging;
+
+  bool _messagingFocusedPerson = false;
 
   final _orbitController = PolycircleSpatialOrbitController();
 
@@ -180,6 +200,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// the plain layout is still on screen.
   final _focusControlsKey = GlobalKey();
   final _focusedGlassKey = GlobalKey();
+  final _viewActionKey = GlobalKey();
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -418,22 +439,38 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// viewport changes size.
   ///
   /// The scroll stage is NOT a fixed 300. In the scroll layout
-  /// the glass's View action sits at (header + dock + stage +
-  /// controls + half the glass) from the content's top, so the
-  /// stage that keeps it inside the body — with the controls
-  /// row, and the Everyone roster chip in it, fully above it —
-  /// is: body content height − (header + dock) − controls
-  /// height − half the glass height − a 12px margin, all
-  /// measured in this same post-frame moment, while the plain
-  /// layout is still on screen. That is the stage height
-  /// latched here (capped at the usual 300, floored at zero —
-  /// the stage yields before a control does): only the
-  /// glass's lower half scrolls
-  /// below the fold, and every control stays on screen and
-  /// tappable at the initial scroll offset. The formula uses
-  /// positions, not the measured stage height, so it stays
-  /// exact even when the plain column overflowed and the
-  /// stage was clamped to zero.
+  /// the glass's View action sits at the BOTTOM of the glass:
+  /// for a confirmed connection the panel's actions are the
+  /// Message + View pair stacked in a width-capped Wrap, so
+  /// View occupies the Wrap's lower row, below the glass's
+  /// vertical center. (The half-glass version of this formula
+  /// dated from the single-action panel, whose View sat at the
+  /// center; with View in the lower row its center landed
+  /// below the fold at the initial scroll offset — present in
+  /// the tree but never hit-testable, which is exactly what
+  /// the live acceptance journey waits for at checkpoint 04.)
+  /// So the stage that keeps View's tap point inside the
+  /// body — with the controls row, and the Everyone roster
+  /// chip in it, fully above it — is: body content height −
+  /// (header + dock) − controls height − the measured
+  /// distance from the glass's top to View's center − a 12px
+  /// margin, all measured in this same post-frame moment,
+  /// while the plain layout is still on screen. The
+  /// clearance is measured on the rendered action, not
+  /// derived from the glass's height: clearing to View's
+  /// bottom edge (or the full glass) starves the stage
+  /// below the composition's viability height at marginal
+  /// sizes, and clearing half the glass leaves View's tap
+  /// point below the fold. When the action cannot be
+  /// measured in this frame the clearance falls back to
+  /// half the glass height — the original formula. That is
+  /// the stage height latched here (capped at the usual
+  /// 300, floored at zero — the stage yields before a
+  /// control does): every control stays on screen and
+  /// tappable at the initial scroll offset. The formula
+  /// uses positions, not the measured stage height, so it
+  /// stays exact even when the plain column overflowed and
+  /// the stage was clamped to zero.
   void _reportStageHeight(BuildContext stageContext, double height) {
     if (_shortStage || height >= OrbitComposition.minViableHeight) {
       return;
@@ -461,10 +498,38 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
         final headerDock =
             stageObject.localToGlobal(Offset.zero).dy - contentTop;
+        // The distance from the glass's top to the View
+        // action's CENTER, measured on the rendered panel:
+        // the stage must clear exactly that much glass, no
+        // more (a taller allowance — the full glass, or the
+        // distance to View's bottom edge — starves the stage
+        // below the composition's viability height at
+        // marginal sizes) and no less (View's tap point would
+        // sit below the fold, which is exactly the live
+        // acceptance failure: a tap lands on the center, and
+        // hit-testability is judged there). This is the
+        // measured form of the original half-glass formula,
+        // which was exact only while View sat at the glass's
+        // center. Falls back to half the glass height — the
+        // original formula — when the action is not
+        // measurable in this frame.
+        var glassClearance = glassObject.size.height / 2;
+        final viewObject = _viewActionKey.currentContext?.findRenderObject();
+        if (viewObject is RenderBox && viewObject.hasSize) {
+          final viewCenter = viewObject
+                  .localToGlobal(
+                    Offset(0, viewObject.size.height / 2),
+                  )
+                  .dy -
+              glassObject.localToGlobal(Offset.zero).dy;
+          if (viewCenter > 0) {
+            glassClearance = viewCenter;
+          }
+        }
         orbitHeight = contentHeight -
             headerDock -
             controlsObject.size.height -
-            glassObject.size.height / 2 -
+            glassClearance -
             12.0;
         if (orbitHeight < 0) {
           orbitHeight = 0;
@@ -1307,6 +1372,132 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     return result;
   }
 
+  /// Opens (or creates) the conversation with a confirmed
+  /// connection from the focus panel — the same
+  /// [MessagingService.ensureConversation] path the profile's
+  /// Message action uses (§1.7). The caller gates this on the
+  /// confirmed-connection signal from the topology set (the same
+  /// source as the basis lines); connection status is never
+  /// guessed from a conversationId, and a co-member who is not
+  /// connected never reaches this method.
+  Future<void> _messagePerson(
+    Map<String, dynamic> person, {
+    required Set<String> connectedUids,
+  }) async {
+    final uid = _uidOf(person);
+    if (uid.isEmpty ||
+        _messagingFocusedPerson ||
+        !connectedUids.contains(uid)) {
+      return;
+    }
+
+    setState(() {
+      _messagingFocusedPerson = true;
+    });
+
+    try {
+      final injectedEnsure = widget.ensureConversationAction;
+      final conversationId = injectedEnsure != null
+          ? await injectedEnsure(uid)
+          : await (_messaging ??= MessagingService()).ensureConversation(uid);
+
+      if (!mounted) return;
+
+      final displayName = _displayName(person, connectedUids);
+      final injectedOpen = widget.openConversationAction;
+      if (injectedOpen != null) {
+        await injectedOpen(
+          conversationId: conversationId,
+          otherUid: uid,
+          otherDisplayName: displayName,
+        );
+      } else {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              conversationId: conversationId,
+              otherUid: uid,
+              otherDisplayName: displayName,
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open this conversation right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _messagingFocusedPerson = false;
+        });
+      }
+    }
+  }
+
+  /// The hold-to-peek quick-look content for [person] (§1.6): a
+  /// strict subset of the focus panel — large three-state photo,
+  /// full name, the basis line, and their attributed relationship
+  /// style when present. No actions, nothing tappable; retry for a
+  /// failed photo lives in the focus panel and the profile, never
+  /// here. The orbit renders this non-interactive and excluded
+  /// from semantics.
+  Widget _peekContent(
+    Map<String, dynamic> person,
+    _CircleWorld world,
+    Set<String> connectedUids,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final name = _displayName(person, connectedUids);
+    final relationship = _relationshipStyle(person);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox.square(
+          dimension: 132,
+          child: ClipOval(
+            child: ThreeStatePersonPhoto(
+              photoFuture: _photosFor(_uidOf(person)),
+              displayName: name,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _basisLine(person, world, connectedUids),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+        if (relationship.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            relationship,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   List<_CircleWorld> _worlds(
     _UniverseModel model,
   ) {
@@ -1875,6 +2066,11 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                             isConfirmedConnection:
                                 connectedUids.contains(_uidOf(person)),
                           ),
+                          peekContentBuilder: (context, person) => _peekContent(
+                            person,
+                            active,
+                            connectedUids,
+                          ),
                           height: orbitHeight,
                           centerBuilder: (_) => _OwnerWorld(
                             displayName:
@@ -1926,16 +2122,24 @@ class _MyCircleScreenState extends State<MyCircleScreen>
               ),
               _FocusedPersonGlass(
                 key: _focusedGlassKey,
+                viewActionKey: _viewActionKey,
                 person: selected,
                 name: _displayName(selected, connectedUids),
                 basis: _basisLine(selected, active, connectedUids),
                 relationship: _relationshipStyle(selected),
                 location: _location(selected),
+                isConfirmedConnection: connectedUids.contains(_uidOf(selected)),
                 onOpen: () => _openProfile(
                   selected,
                   isConfirmedConnection:
                       connectedUids.contains(_uidOf(selected)),
                 ),
+                onMessage: _messagingFocusedPerson
+                    ? null
+                    : () => _messagePerson(
+                          selected,
+                          connectedUids: connectedUids,
+                        ),
               ),
               const SizedBox(height: 10),
             ],
@@ -3336,183 +3540,237 @@ class _SpatialHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final titleText = Text(
+      world.id == 'mine' ? 'MY CIRCLE' : world.name.toUpperCase(),
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.8,
+          ),
+    );
+    final subtitleText = Text(
+      world.subtitle,
+      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+    );
+    final titleColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        titleText,
+        const SizedBox(height: 3),
+        subtitleText,
+      ],
+    );
+    // The trailing controls wrap instead of overflowing:
+    // with both entries labeled (founder, 2026-12-07) the
+    // row no longer fits a 320px phone at 200% text scale
+    // on one line.
+    final countChip = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 6,
+      ),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '$count',
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+      ),
+    );
+    // Founder direction + refinement, 2026-12-07: the
+    // labeled Learn and Safety entries sit in this
+    // header too, high-contrast in the scene theme's
+    // onSurface (near-white) on the night sky — never
+    // muted purple-on-purple.
+    final learnEntry = LearnEntryButton(
+      onPressed: onLearn,
+      foregroundColor: colors.onSurface,
+    );
+    final safetyEntry = SafetyEntryButton(
+      onPressed: onSafety,
+      foregroundColor: colors.onSurface,
+    );
+    final entries = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        countChip,
+        learnEntry,
+        safetyEntry,
+      ],
+    );
+    // The narrow arrangement's right-hand stack: the same
+    // three entries in a column beside the title, so the
+    // subtitle below gets the full width on one or two
+    // lines instead of wrapping beside a horizontal strip.
+    final entriesColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        countChip,
+        learnEntry,
+        safetyEntry,
+      ],
+    );
+    final menu = PopupMenuButton<String>(
+      tooltip: 'Circle options',
+      onSelected: (value) {
+        if (value == 'conversation') {
+          onOpenCircleConversation?.call();
+        }
+
+        if (value == 'invite') {
+          onInviteToCircle?.call();
+        }
+
+        if (value == 'leave') {
+          onLeaveCircle?.call();
+        }
+
+        if (value == 'archive') {
+          onArchiveCircle?.call();
+        }
+
+        if (value == 'archived') {
+          onShowArchivedCircles?.call();
+        }
+
+        if (value == 'manage') {
+          onManage();
+        }
+      },
+      itemBuilder: (_) => [
+        if (onOpenCircleConversation != null)
+          const PopupMenuItem(
+            value: 'conversation',
+            child: Row(
               children: [
-                Text(
-                  world.id == 'mine' ? 'MY CIRCLE' : world.name.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.8,
-                      ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  world.subtitle,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                Icon(Icons.forum_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Circle conversation'),
                 ),
               ],
             ),
           ),
-          Flexible(
-            // The trailing controls wrap instead of overflowing:
-            // with both entries labeled (founder, 2026-12-07) the
-            // row no longer fits a 320px phone at 200% text scale
-            // on one line.
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 4,
-              runSpacing: 4,
+        if (onInviteToCircle != null)
+          const PopupMenuItem(
+            value: 'invite',
+            child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                ),
-                // Founder direction + refinement, 2026-12-07: the
-                // labeled Learn and Safety entries sit in this
-                // header too, high-contrast in the scene theme's
-                // onSurface (near-white) on the night sky — never
-                // muted purple-on-purple.
-                LearnEntryButton(
-                  onPressed: onLearn,
-                  foregroundColor: colors.onSurface,
-                ),
-                SafetyEntryButton(
-                  onPressed: onSafety,
-                  foregroundColor: colors.onSurface,
+                Icon(Icons.person_add_rounded),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Invite to this Circle'),
                 ),
               ],
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'Circle options',
-            onSelected: (value) {
-              if (value == 'conversation') {
-                onOpenCircleConversation?.call();
-              }
-
-              if (value == 'invite') {
-                onInviteToCircle?.call();
-              }
-
-              if (value == 'leave') {
-                onLeaveCircle?.call();
-              }
-
-              if (value == 'archive') {
-                onArchiveCircle?.call();
-              }
-
-              if (value == 'archived') {
-                onShowArchivedCircles?.call();
-              }
-
-              if (value == 'manage') {
-                onManage();
-              }
-            },
-            itemBuilder: (_) => [
-              if (onOpenCircleConversation != null)
-                const PopupMenuItem(
-                  value: 'conversation',
-                  child: Row(
-                    children: [
-                      Icon(Icons.forum_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Circle conversation'),
-                      ),
-                    ],
-                  ),
+        if (onLeaveCircle != null)
+          const PopupMenuItem(
+            value: 'leave',
+            child: Row(
+              children: [
+                Icon(Icons.logout_rounded),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Leave this Circle'),
                 ),
-              if (onInviteToCircle != null)
-                const PopupMenuItem(
-                  value: 'invite',
-                  child: Row(
-                    children: [
-                      Icon(Icons.person_add_rounded),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Invite to this Circle'),
-                      ),
-                    ],
-                  ),
+              ],
+            ),
+          ),
+        if (onArchiveCircle != null)
+          const PopupMenuItem(
+            value: 'archive',
+            child: Row(
+              children: [
+                Icon(Icons.archive_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Archive this Circle'),
                 ),
-              if (onLeaveCircle != null)
-                const PopupMenuItem(
-                  value: 'leave',
-                  child: Row(
-                    children: [
-                      Icon(Icons.logout_rounded),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Leave this Circle'),
-                      ),
-                    ],
-                  ),
+              ],
+            ),
+          ),
+        if (onShowArchivedCircles != null)
+          const PopupMenuItem(
+            value: 'archived',
+            child: Row(
+              children: [
+                Icon(Icons.inventory_2_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Archived Circles'),
                 ),
-              if (onArchiveCircle != null)
-                const PopupMenuItem(
-                  value: 'archive',
-                  child: Row(
-                    children: [
-                      Icon(Icons.archive_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Archive this Circle'),
-                      ),
-                    ],
-                  ),
-                ),
-              if (onShowArchivedCircles != null)
-                const PopupMenuItem(
-                  value: 'archived',
-                  child: Row(
-                    children: [
-                      Icon(Icons.inventory_2_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Archived Circles'),
-                      ),
-                    ],
-                  ),
-                ),
-              const PopupMenuItem(
-                value: 'manage',
-                child: Row(
-                  children: [
-                    Icon(Icons.tune_rounded),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text('Manage relationships'),
-                    ),
-                  ],
-                ),
+              ],
+            ),
+          ),
+        const PopupMenuItem(
+          value: 'manage',
+          child: Row(
+            children: [
+              Icon(Icons.tune_rounded),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text('Manage relationships'),
               ),
             ],
           ),
-        ],
+        ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The compact switch keys off the SCREEN width, not
+          // this padded box: at a 360px screen the padding would
+          // otherwise read ~328 and take the stacked path,
+          // growing the header and starving the stage.
+          if (MediaQuery.sizeOf(context).width >= 360) {
+            return Row(
+              children: [
+                Expanded(child: titleColumn),
+                Flexible(child: entries),
+                menu,
+              ],
+            );
+          }
+          // Narrow phones: in the Row layout the entries and
+          // the menu squeeze the title column until the
+          // subtitle wraps to many lines, and the header alone
+          // eats the body — at 320px wide inside the app shell
+          // the header, controls and focus glass together are
+          // taller than the body before any stage is counted,
+          // so the focus panel's View action cannot fit above
+          // the fold at any stage height (the checkpoint-04
+          // failure at the Android acceptance geometry).
+          // Stack instead: the title beside the entries
+          // column and the menu, the subtitle at full width
+          // beneath. Every element is unchanged; only the
+          // arrangement below 360px differs.
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: titleText),
+                  entriesColumn,
+                  menu,
+                ],
+              ),
+              const SizedBox(height: 3),
+              subtitleText,
+            ],
+          );
+        },
       ),
     );
   }
@@ -3821,7 +4079,10 @@ class _FocusedPersonGlass extends StatelessWidget {
     required this.basis,
     required this.relationship,
     required this.location,
+    required this.isConfirmedConnection,
     required this.onOpen,
+    required this.onMessage,
+    this.viewActionKey,
   });
 
   final Map<String, dynamic> person;
@@ -3829,7 +4090,20 @@ class _FocusedPersonGlass extends StatelessWidget {
   final String basis;
   final String relationship;
   final String location;
+
+  /// The caller-supplied confirmed-connection signal, derived
+  /// from the same topology set as the basis line (§1.7). Only a
+  /// confirmed connection gets the Message action; a co-member
+  /// who is not connected gets View and nothing else — no route
+  /// into chat from this panel.
+  final bool isConfirmedConnection;
   final VoidCallback onOpen;
+  final VoidCallback? onMessage;
+
+  /// Key on the View action itself, so the screen's
+  /// measured-scroll formula can clear exactly the glass
+  /// height above View's bottom edge (see _reportStageHeight).
+  final GlobalKey? viewActionKey;
 
   @override
   Widget build(BuildContext context) {
@@ -3840,12 +4114,30 @@ class _FocusedPersonGlass extends StatelessWidget {
     final headline = person['headline']?.toString().trim() ?? '';
 
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 22;
+    // In the side-by-side layout the details column shares the
+    // panel with the actions, so the wrapping lines there are
+    // bounded: an unbounded relationship style wraps to as many
+    // lines as the narrowed column forces, and this panel — a
+    // non-flex child of the screen's non-scrollable column —
+    // grows until that column overflows (the Android live
+    // acceptance failure at checkpoint 04, where the seeded
+    // connection's panel carries the Message + View actions).
+    // The basis line is the one exception: it is pinned uncut
+    // (a long Circle name renders it in full), and for a
+    // confirmed connection it is the short fixed 'Connected to
+    // you', so bounding the remaining lines and capping the
+    // actions width (below) is what bounds this panel. The
+    // large-text layout stacks the actions below the details
+    // inside the screen's scroll view, so its lines stay
+    // unbounded there and keep wrapping in full.
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '$name'
           '${age != null ? ', $age' : ''}',
+          maxLines: largeText ? null : 2,
+          overflow: largeText ? null : TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w800,
               ),
@@ -3859,6 +4151,8 @@ class _FocusedPersonGlass extends StatelessWidget {
         if (relationship.isNotEmpty)
           Text(
             relationship,
+            maxLines: largeText ? null : 2,
+            overflow: largeText ? null : TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -3866,6 +4160,8 @@ class _FocusedPersonGlass extends StatelessWidget {
         if (location.isNotEmpty)
           Text(
             location,
+            maxLines: largeText ? null : 1,
+            overflow: largeText ? null : TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -3881,6 +4177,7 @@ class _FocusedPersonGlass extends StatelessWidget {
       ],
     );
     final view = FilledButton.tonalIcon(
+      key: viewActionKey,
       onPressed: onOpen,
       icon: const Icon(
         Icons.arrow_outward_rounded,
@@ -3888,6 +4185,28 @@ class _FocusedPersonGlass extends StatelessWidget {
       ),
       label: const Text('View'),
     );
+    // Message sits beside View for confirmed connections only
+    // (§1.7); it is absent — not disabled — for everyone else.
+    // A Wrap, not a Row: at 200% text the two buttons no longer
+    // fit on one line inside the panel, and the pair must wrap
+    // onto a second line instead of overflowing the glass.
+    final actions = isConfirmedConnection
+        ? Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: onMessage,
+                icon: const Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  size: 17,
+                ),
+                label: const Text('Message'),
+              ),
+              view,
+            ],
+          )
+        : view;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(15, 0, 15, 6),
@@ -3923,10 +4242,36 @@ class _FocusedPersonGlass extends StatelessWidget {
             child: largeText
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [details, const SizedBox(height: 8), view],
+                    children: [details, const SizedBox(height: 8), actions],
                   )
                 : Row(
-                    children: [Expanded(child: details), view],
+                    // Below 360px the details column runs tall
+                    // and centering the stacked actions against
+                    // it pushes View's tap point down by half
+                    // the height difference — at the Android
+                    // acceptance geometry (320px in the shell)
+                    // that alone puts View below the fold at
+                    // any stage height. Top-align the actions
+                    // there; the panel's content is unchanged.
+                    crossAxisAlignment: MediaQuery.sizeOf(context).width < 360
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: details),
+                      // The Wrap is a non-flex child of this Row,
+                      // so without a cap it is measured at
+                      // unbounded width and claims its full
+                      // one-line width (Message + View side by
+                      // side), starving the details column beside
+                      // it. Capped, the pair wraps onto two lines
+                      // — the same accommodation the large-text
+                      // layout already makes — and the details
+                      // keep the panel's remaining width.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 148),
+                        child: actions,
+                      ),
+                    ],
                   ),
           ),
         ),
@@ -3970,55 +4315,76 @@ class _OrbitFocusControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                tooltip: 'Previous person',
-                onPressed: canStep ? onPrevious : null,
-                icon: const Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: canOpenRoster ? onShowEveryone : null,
-                icon: const Icon(
-                  Icons.people_alt_rounded,
-                ),
-                label: Text(
-                  'Everyone · $totalCount',
-                ),
-              ),
-              IconButton(
-                tooltip: 'Next person',
-                onPressed: canStep ? onNext : null,
-                icon: const Icon(
-                  Icons.arrow_forward_ios_rounded,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (onToggleSceneMotion != null)
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: IconButton.filledTonal(
-              tooltip: sceneMotionPaused
-                  ? 'Resume scene motion'
-                  : 'Pause scene motion',
-              onPressed: sceneMotionControlEnabled ? onToggleSceneMotion : null,
-              icon: Icon(
-                sceneMotionPaused
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Below 360px the strip's three controls no longer
+        // fit on one line and the Wrap drops the Next button
+        // to a second row, doubling the strip's height —
+        // height the short-stage layout cannot spare at the
+        // Android acceptance geometry (320px in the shell).
+        // The Everyone chip takes compact horizontal padding
+        // there so the strip stays on one row; every control
+        // and label is unchanged.
+        final compact = MediaQuery.sizeOf(context).width < 360;
+        return Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: 'Previous person',
+                    onPressed: canStep ? onPrevious : null,
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: canOpenRoster ? onShowEveryone : null,
+                    style: compact
+                        ? TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                          )
+                        : null,
+                    icon: const Icon(
+                      Icons.people_alt_rounded,
+                    ),
+                    label: Text(
+                      'Everyone · $totalCount',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Next person',
+                    onPressed: canStep ? onNext : null,
+                    icon: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-      ],
+            if (onToggleSceneMotion != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: IconButton.filledTonal(
+                  tooltip: sceneMotionPaused
+                      ? 'Resume scene motion'
+                      : 'Pause scene motion',
+                  onPressed:
+                      sceneMotionControlEnabled ? onToggleSceneMotion : null,
+                  icon: Icon(
+                    sceneMotionPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
