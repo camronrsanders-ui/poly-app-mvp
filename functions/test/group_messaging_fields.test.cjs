@@ -321,6 +321,7 @@ const {
   applyLeaveGroup,
   buildGroupChatDoc,
   buildGroupChatInviteDoc,
+  filterGroupInvitesForViewer,
   groupInviteId,
   groupMemberJoinedAtMs,
   normalizeInviteeUids,
@@ -476,5 +477,43 @@ test('invite view shaping covers member-visible and invitee-facing shapes', () =
       inviterDisplayName: 'Alice',
       createdAtMs: 99,
     },
+  );
+});
+
+test('filterGroupInvitesForViewer omits invites from inviters blocked with the viewer', () => {
+  const invites = [
+    {inviteId: 'g1_bob', inviterUid: BOB},
+    {inviteId: 'g2_carol', inviterUid: CAROL},
+    {inviteId: 'g3_dave', inviterUid: DAVE},
+  ];
+  // Viewer blocked the inviter: the bilateral set built from the
+  // outgoing blocks doc contains the inviter, so the invite is
+  // omitted — group name and inviter name never surface.
+  const viewerBlockedInviter = blockedUidsForViewer(ALICE, [
+    {blockerUid: ALICE, blockedUid: BOB},
+  ]);
+  assert.deepEqual(
+    filterGroupInvitesForViewer(invites, viewerBlockedInviter).map(
+      (invite) => invite.inviteId,
+    ),
+    ['g2_carol', 'g3_dave'],
+  );
+  // Inviter blocked the viewer: the incoming blocks doc lands the
+  // inviter in the same bilateral set, so the invite is omitted too.
+  const inviterBlockedViewer = blockedUidsForViewer(ALICE, [
+    {blockerUid: CAROL, blockedUid: ALICE},
+  ]);
+  assert.deepEqual(
+    filterGroupInvitesForViewer(invites, inviterBlockedViewer).map(
+      (invite) => invite.inviteId,
+    ),
+    ['g1_bob', 'g3_dave'],
+  );
+  // Unrelated invites are kept, in order, when the set is empty or
+  // names someone who is not an inviter here.
+  assert.deepEqual(filterGroupInvitesForViewer(invites, new Set()), invites);
+  assert.deepEqual(
+    filterGroupInvitesForViewer(invites, new Set(['someone-else'])),
+    invites,
   );
 });

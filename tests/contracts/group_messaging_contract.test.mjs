@@ -387,6 +387,75 @@ test('listMyGroupConversations merges group rows and pending invites per viewer'
   assert.doesNotMatch(section, /groupInvites: \[\]/);
 });
 
+test('the GROUP preview derivation receives joinedAtMs and the viewer block set (group-slice pin)', () => {
+  const section =
+    groupMessaging.match(
+      /export const listMyGroupConversations[\s\S]*?export const listCircleConversationMessages/,
+    )?.[0] ?? '';
+  assert.ok(section.length > 0, 'listMyGroupConversations section must be found');
+  // Slice from the GROUP branch only: the earlier Circle preview
+  // call in the same section must not be able to satisfy this pin
+  // (the whole-section pin above was mutation-verified to survive
+  // an empty-set mutation at the group call site, 2026-12-07).
+  const groupStart = section.indexOf("collection('group_chats')");
+  assert.ok(groupStart > 0, 'group branch must be found in the section');
+  const groupSlice = section.slice(groupStart);
+  // Anchor: this slice is the group branch (per-member join map).
+  assert.match(groupSlice, /groupMemberJoinedAtMs\(doc\.data\(\), uid\)/);
+  assert.match(
+    groupSlice,
+    /selectVisibleConversationPreview\([\s\S]*?joinedAtMs,\s*blockedUids,?\s*\)/,
+  );
+});
+
+test('pending group invites are block-filtered for the viewer before shaping', () => {
+  const section =
+    groupMessaging.match(
+      /export const listMyGroupConversations[\s\S]*?export const listCircleConversationMessages/,
+    )?.[0] ?? '';
+  assert.match(
+    section,
+    /filterGroupInvitesForViewer\([\s\S]*?blockedUids,?\s*\)/,
+  );
+  assert.match(groupFields, /export function filterGroupInvitesForViewer/);
+});
+
+test('respondToGroupChatInvite accept is transactional over invite and group docs', () => {
+  const section = callableSection('respondToGroupChatInvite', [
+    'inviteToGroupChat',
+  ]);
+  assert.ok(section.length > 0, 'respond section must be found');
+  // Mutation pin: reverting the accept path to a non-transactional
+  // batch over a stale roster read must fail this contract.
+  assert.match(section, /runTransaction\(/);
+  assert.match(section, /tx\.get\(inviteRef\)/);
+  assert.match(section, /tx\.get\(groupRef\)/);
+  // The roster-dependent group write happens inside the transaction,
+  // after the transactional re-reads.
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*tx\.get\(groupRef\)[\s\S]*memberUids: FieldValue\.arrayUnion\(uid\)/,
+  );
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*hasAnyBlockedPair\(\[uid, \.\.\.memberUids\], blockedPairs\)/,
+  );
+});
+
+test('leaveGroupChat recomputes the roster inside a transaction', () => {
+  const section = callableSection('leaveGroupChat', GROUP_CALLABLES);
+  assert.ok(section.length > 0, 'leave section must be found');
+  // Mutation pin: reverting leave to a get-then-overwrite outside a
+  // transaction must fail this contract.
+  assert.match(section, /runTransaction\(/);
+  assert.match(section, /tx\.get\(groupRef\)/);
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*applyLeaveGroup\(memberUids, joinedNumbers, uid\)/,
+  );
+  assert.match(section, /runTransaction\([\s\S]*tx\.update\(groupRef,/);
+});
+
 test('group chat screens contain no check-in references and never claim delivery', () => {
   for (const [label, source] of [
     ['group_chat_screen.dart', groupChatScreen],

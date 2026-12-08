@@ -30,6 +30,7 @@ import {
   buildGroupChatInviteDoc,
   filterBlockedMembers,
   filterBlockedMessages,
+  filterGroupInvitesForViewer,
   filterMessagesFromJoinForward,
   groupInviteId,
   groupMemberJoinedAtMs,
@@ -462,13 +463,18 @@ export const listMyGroupConversations = onCall(
       .where('inviteeUid', '==', uid)
       .limit(200)
       .get();
-    const pendingInvites = invitesSnap.docs.filter(
-      (doc) => doc.get('status') === 'pending',
+    // Block-filter BEFORE shaping: if the inviter and the invitee
+    // have blocked each other (either direction) since the invite
+    // was sent, the pair is mutually invisible, so neither the
+    // group name nor the inviter's display name may surface here.
+    const pendingInviteViews = filterGroupInvitesForViewer(
+      invitesSnap.docs
+        .filter((doc) => doc.get('status') === 'pending')
+        .map((doc) => toGroupChatInviteView(doc.id, doc.data())),
+      blockedUids,
     );
     const inviteGroupIds = [
-      ...new Set(
-        pendingInvites.map((doc) => String(doc.get('groupId') ?? '')),
-      ),
+      ...new Set(pendingInviteViews.map((view) => view.groupId)),
     ].filter((groupId) => groupId);
     const inviteGroupSnaps =
       inviteGroupIds.length > 0
@@ -483,24 +489,21 @@ export const listMyGroupConversations = onCall(
     );
     const inviterNames = await loadProfileDisplayNames(
       db,
-      pendingInvites.map((doc) => String(doc.get('inviterUid') ?? '')),
+      pendingInviteViews.map((view) => view.inviterUid),
     );
-    const groupInvites = pendingInvites
-      .filter((doc) => {
-        const group = inviteGroupById.get(String(doc.get('groupId') ?? ''));
+    const groupInvites = pendingInviteViews
+      .filter((view) => {
+        const group = inviteGroupById.get(view.groupId);
         return group?.exists === true && group.get('active') === true;
       })
-      .map((doc) => {
-        const groupId = String(doc.get('groupId') ?? '');
-        const group = inviteGroupById.get(groupId);
+      .map((view) => {
+        const group = inviteGroupById.get(view.groupId);
         return toPendingGroupInviteView({
-          inviteId: doc.id,
-          groupId,
+          inviteId: view.inviteId,
+          groupId: view.groupId,
           groupName: group?.get('name'),
-          inviterDisplayName: inviterNames.get(
-            String(doc.get('inviterUid') ?? ''),
-          ),
-          createdAtMs: toGroupChatInviteView(doc.id, doc.data()).createdAtMs,
+          inviterDisplayName: inviterNames.get(view.inviterUid),
+          createdAtMs: view.createdAtMs,
         });
       })
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
@@ -783,39 +786,93 @@ export const respondToGroupChatInvite = onCall(
       );
     }
     await assertActiveCompliantMember(db, uid);
-    const memberUids = (groupSnap.get('memberUids') as unknown[])
+    const currentMemberUids = (groupSnap.get('memberUids') as unknown[])
       ?.map((value) => String(value ?? ''))
       .filter((value) => value) ?? [];
 
-    if (!memberUids.includes(uid)) {
-      // Accept re-checks the invitee against ALL current members,
-      // both directions: a block placed since the invite was sent
-      // still keeps the pair out of the same group.
-      const blockedPairs = await loadBlockPairSetForUids(db, [
+    // Block-pair facts are loaded OUTSIDE the transaction (blocks
+    // are append-only for this purpose), from the roster as last
+    // read plus every block that involves the invitee personally —
+    // the invitee-centric merge means a pair between the invitee
+    // and ANY member is covered even if that member joined after
+    // this pre-read. The roster those pairs are CHECKED against is
+    // re-read inside the transaction below, so two invitees who
+    // blocked each other after invitation cannot both validate
+    // against the same stale roster and end up as co-members.
+    let blockedPairs = new Set<string>();
+    if (!currentMemberUids.includes(uid)) {
+      blockedPairs = await loadBlockPairSetForUids(db, [
         uid,
-        ...memberUids,
+        ...currentMemberUids,
       ]);
-      if (hasAnyBlockedPair([uid, ...memberUids], blockedPairs)) {
-        throw new HttpsError(
-          'permission-denied',
-          'A blocked pair cannot share a group chat.',
-        );
+      const [inviteeOutgoingSnap, inviteeIncomingSnap] = await Promise.all([
+        db.collection('blocks').where('blockerUid', '==', uid).get(),
+        db.collection('blocks').where('blockedUid', '==', uid).get(),
+      ]);
+      for (const pair of blockPairSet(
+        [...inviteeOutgoingSnap.docs, ...inviteeIncomingSnap.docs].map(
+          (doc) => ({
+            blockerUid: doc.get('blockerUid'),
+            blockedUid: doc.get('blockedUid'),
+          }),
+        ),
+      )) {
+        blockedPairs.add(pair);
       }
     }
 
-    const batch = db.batch();
-    if (!memberUids.includes(uid)) {
-      batch.update(groupRef, {
-        memberUids: FieldValue.arrayUnion(uid),
-        [`memberJoinedAtMs.${uid}`]: Date.now(),
-        updatedAt: FieldValue.serverTimestamp(),
+    await db.runTransaction(async (tx) => {
+      const [freshInviteSnap, freshGroupSnap] = await Promise.all([
+        tx.get(inviteRef),
+        tx.get(groupRef),
+      ]);
+      if (!freshInviteSnap.exists) {
+        throw new HttpsError('not-found', 'Group invite not found.');
+      }
+      if (freshInviteSnap.get('inviteeUid') !== uid) {
+        throw new HttpsError(
+          'permission-denied',
+          'Only the invited member can respond to this invite.',
+        );
+      }
+      if (freshInviteSnap.get('status') !== 'pending') {
+        throw new HttpsError(
+          'failed-precondition',
+          'This invite has already been answered.',
+        );
+      }
+      if (!freshGroupSnap.exists || freshGroupSnap.get('active') !== true) {
+        throw new HttpsError(
+          'failed-precondition',
+          'This group chat is no longer active.',
+        );
+      }
+      const memberUids = (freshGroupSnap.get('memberUids') as unknown[])
+        ?.map((value) => String(value ?? ''))
+        .filter((value) => value) ?? [];
+
+      if (!memberUids.includes(uid)) {
+        // Accept re-checks the invitee against ALL current members,
+        // both directions, against the FRESH transactional roster:
+        // a block placed since the invite was sent still keeps the
+        // pair out of the same group.
+        if (hasAnyBlockedPair([uid, ...memberUids], blockedPairs)) {
+          throw new HttpsError(
+            'permission-denied',
+            'A blocked pair cannot share a group chat.',
+          );
+        }
+        tx.update(groupRef, {
+          memberUids: FieldValue.arrayUnion(uid),
+          [`memberJoinedAtMs.${uid}`]: Date.now(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      tx.update(inviteRef, {
+        status: 'accepted',
+        respondedAt: FieldValue.serverTimestamp(),
       });
-    }
-    batch.update(inviteRef, {
-      status: 'accepted',
-      respondedAt: FieldValue.serverTimestamp(),
     });
-    await batch.commit();
 
     return {groupId, accepted: true};
   },
@@ -1074,39 +1131,48 @@ export const leaveGroupChat = onCall(
     const groupId = requireId(data['groupId'], 'group id');
 
     const groupRef = db.collection('group_chats').doc(groupId);
-    const groupSnap = await groupRef.get();
-    if (!groupSnap.exists) {
-      throw new HttpsError('not-found', 'Group chat not found.');
-    }
-    const memberUids = (groupSnap.get('memberUids') as unknown[])
-      ?.map((value) => String(value ?? ''))
-      .filter((value) => value) ?? [];
-    if (!memberUids.includes(uid)) {
-      throw new HttpsError(
-        'permission-denied',
-        'Only current group members can leave this group chat.',
-      );
-    }
-    const joinedMap = (groupSnap.get('memberJoinedAtMs') ?? {}) as Record<
-      string,
-      unknown
-    >;
-    const joinedNumbers: Record<string, number> = {};
-    for (const [memberUid, value] of Object.entries(joinedMap)) {
-      if (typeof value === 'number') joinedNumbers[memberUid] = value;
-    }
-    const after = applyLeaveGroup(memberUids, joinedNumbers, uid);
 
-    // Quiet leave: no system message is written. The departed
-    // member loses all access immediately because every callable
-    // re-checks membership; the last member out closes the group.
-    await groupRef.update({
-      memberUids: after.memberUids,
-      [`memberJoinedAtMs.${uid}`]: FieldValue.delete(),
-      active: after.active,
-      updatedAt: FieldValue.serverTimestamp(),
+    // The leave is transactional: the post-leave roster is computed
+    // from the roster re-read INSIDE the transaction, so concurrent
+    // leaves cannot resurrect each other and a concurrent accept
+    // cannot be erased by a stale full-array overwrite.
+    let leaveActive = true;
+    await db.runTransaction(async (tx) => {
+      const groupSnap = await tx.get(groupRef);
+      if (!groupSnap.exists) {
+        throw new HttpsError('not-found', 'Group chat not found.');
+      }
+      const memberUids = (groupSnap.get('memberUids') as unknown[])
+        ?.map((value) => String(value ?? ''))
+        .filter((value) => value) ?? [];
+      if (!memberUids.includes(uid)) {
+        throw new HttpsError(
+          'permission-denied',
+          'Only current group members can leave this group chat.',
+        );
+      }
+      const joinedMap = (groupSnap.get('memberJoinedAtMs') ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const joinedNumbers: Record<string, number> = {};
+      for (const [memberUid, value] of Object.entries(joinedMap)) {
+        if (typeof value === 'number') joinedNumbers[memberUid] = value;
+      }
+      const after = applyLeaveGroup(memberUids, joinedNumbers, uid);
+
+      // Quiet leave: no system message is written. The departed
+      // member loses all access immediately because every callable
+      // re-checks membership; the last member out closes the group.
+      tx.update(groupRef, {
+        memberUids: after.memberUids,
+        [`memberJoinedAtMs.${uid}`]: FieldValue.delete(),
+        active: after.active,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      leaveActive = after.active;
     });
 
-    return {groupId, left: true, active: after.active};
+    return {groupId, left: true, active: leaveActive};
   },
 );

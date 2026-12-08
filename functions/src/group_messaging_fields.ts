@@ -388,8 +388,15 @@ export function groupInviteId(groupId: string, inviteeUid: string): string {
 }
 
 // A member's join time inside a group chat, from the group's
-// memberJoinedAtMs map. Missing entries fail closed at 0, so a
-// member with no recorded join time sees no history.
+// memberJoinedAtMs map. A missing entry yields 0, and 0 as a
+// join-forward cutoff does NOT fail closed: it admits all history
+// (every message is at or after epoch 0). That is safe only
+// because every membership-granting callable guarantees the entry
+// exists — createGroupChat writes the creator's entry via
+// buildGroupChatDoc, and the invite-accept path writes
+// memberJoinedAtMs.<uid> in the same transaction that adds the
+// member — so a current member always has an entry and the
+// missing-entry case is unreachable for members.
 export function groupMemberJoinedAtMs(
   group: Record<string, unknown> | null | undefined,
   uid: string,
@@ -492,6 +499,25 @@ export interface PendingGroupInviteView {
   groupName: string;
   inviterDisplayName: string;
   createdAtMs: number;
+}
+
+export interface GroupInviteShape {
+  inviterUid?: unknown;
+}
+
+// Drops pending group invites whose inviter is in the viewer's
+// blocked set. The set is bilateral (blockedUidsForViewer collects
+// both directions), so this one check covers "viewer blocked the
+// inviter" and "inviter blocked the viewer": in either case the pair
+// is mutually invisible, and the group's name plus the inviter's
+// display name must not surface to the invitee. Order is preserved.
+export function filterGroupInvitesForViewer<T extends GroupInviteShape>(
+  invites: readonly T[],
+  blockedUids: ReadonlySet<string>,
+): T[] {
+  return invites.filter(
+    (invite) => !blockedUids.has(String(invite.inviterUid ?? '')),
+  );
 }
 
 export function toPendingGroupInviteView(input: {
