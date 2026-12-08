@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/messages/chat_screen.dart';
@@ -302,6 +304,182 @@ void main() {
         find.byKey(const Key('conversation-presence-dot')),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('§4.4/§4.5 polling hygiene (observer audit, Dec 2026)', () {
+    // The observer audit's corrections to the §4 client: a transient
+    // refresh failure must NOT wipe the last good projection (only a
+    // confirmed authorization change may — the §4.4 group above), and
+    // the foreground timer may only poll while the chat route is the
+    // visible one, never stacking fetches.
+
+    Widget chatWithLoader(ChatPeerStateLoader loader) {
+      return ChatScreen.test(
+        conversationId: 'chat-alex',
+        otherUid: 'alex',
+        otherDisplayName: 'Alex',
+        currentUid: 'member-1',
+        sendAction: ({required conversationId, required text}) async {},
+        endConnectionAction: (otherUid) async {},
+        blockAction: (otherUid) async {},
+        reportAction: ({
+          required reportedUid,
+          required reason,
+          required details,
+          required contentType,
+          contentId,
+          conversationId,
+        }) async {},
+        peerStateLoader: loader,
+      );
+    }
+
+    Future<void> pumpChatWithLoader(
+      WidgetTester tester, {
+      required ChatPeerStateLoader loader,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(home: chatWithLoader(loader)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a transient failure keeps the last good projection',
+        (tester) async {
+      var loaderCalls = 0;
+      Future<ConversationPeerState> loader(String conversationId) async {
+        loaderCalls += 1;
+        if (loaderCalls == 1) {
+          return const ConversationPeerState(
+            peerActiveNow: true,
+            latestSentMessageId: 'own-message-1',
+            latestSentState: 'read',
+          );
+        }
+        // A network blip — not an authorization change.
+        throw StateError('unavailable: connection reset');
+      }
+
+      await pumpChatWithLoader(tester, loader: loader);
+      expect(loaderCalls, 1);
+      expect(find.text('Active now'), findsOneWidget);
+
+      // Sending triggers the next refresh (forced), which now fails
+      // transiently. The truthful projection from the successful
+      // read must survive it: no flicker of presence, no drop of a
+      // verified status back to the floor.
+      await tester.enterText(
+        find.byKey(const Key('conversation-message-composer')),
+        'Hello again',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send message'));
+      await tester.pumpAndSettle();
+
+      expect(loaderCalls, greaterThanOrEqualTo(2));
+      expect(find.text('Active now'), findsOneWidget);
+      expect(
+        find.byKey(const Key('conversation-presence-dot')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('polling pauses while the chat route is covered',
+        (tester) async {
+      var loaderCalls = 0;
+      Future<ConversationPeerState> loader(String conversationId) async {
+        loaderCalls += 1;
+        return ConversationPeerState(peerActiveNow: loaderCalls > 1);
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => chatWithLoader(loader),
+                    ),
+                  ),
+                  child: const Text('Open chat'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open chat'));
+      await tester.pumpAndSettle();
+
+      expect(loaderCalls, 1);
+      expect(find.text('Active now'), findsNothing);
+
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      final coverRoute = MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(
+          body: Center(child: Text('Cover')),
+        ),
+      );
+      unawaited(nav.push(coverRoute));
+      await tester.pumpAndSettle();
+      expect(find.text('Cover'), findsOneWidget);
+
+      // Two refresh intervals pass with the chat covered: the timer
+      // may tick, but no fetch may run for a screen nobody is
+      // looking at.
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(loaderCalls, 1);
+
+      // Back on the chat, the next interval fetches again.
+      nav.pop();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(loaderCalls, 2);
+      expect(find.text('Active now'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('peer-state fetches never overlap', (tester) async {
+      var loaderCalls = 0;
+      Completer<ConversationPeerState>? pending;
+      Future<ConversationPeerState> loader(String conversationId) {
+        loaderCalls += 1;
+        if (loaderCalls == 1) {
+          return Future.value(const ConversationPeerState());
+        }
+        pending = Completer<ConversationPeerState>();
+        return pending!.future;
+      }
+
+      await pumpChatWithLoader(tester, loader: loader);
+      expect(loaderCalls, 1);
+
+      // The interval starts a fetch that stays in flight.
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(loaderCalls, 2);
+
+      // Another interval while it is still running starts nothing.
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(loaderCalls, 2);
+
+      // Once it lands, the next interval may fetch again.
+      pending!.complete(const ConversationPeerState(peerActiveNow: true));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Active now'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      expect(loaderCalls, 3);
       expect(tester.takeException(), isNull);
     });
   });

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -267,6 +268,64 @@ String latestSentStatusWord(String? projectedState) {
     'read' => 'Read',
     _ => 'Sent',
   };
+}
+
+/// Bookkeeping for recipient-side read acks within one conversation
+/// visit. A message whose read ack has landed never needs a second
+/// one, however often its row is rebuilt, recycled, or scrolled past
+/// again; a message whose ack failed keeps its claim released, so a
+/// later visibility pass may retry. Public only as a narrow test seam
+/// for the read-truthfulness fix (observer audit, Dec 2026).
+@visibleForTesting
+class ReadAckLedger {
+  final Set<String> _inFlight = <String>{};
+  final Set<String> _acked = <String>{};
+
+  /// Claims the ack for [messageId]: true only for a claim that is
+  /// neither already acked nor already in flight.
+  bool tryClaim(String messageId) {
+    if (_acked.contains(messageId)) return false;
+    return _inFlight.add(messageId);
+  }
+
+  /// Settles a claimed ack. Success is remembered for the rest of
+  /// the visit; failure releases the claim for a later retry.
+  void settle(String messageId, {required bool success}) {
+    _inFlight.remove(messageId);
+    if (success) _acked.add(messageId);
+  }
+
+  bool isAcked(String messageId) => _acked.contains(messageId);
+
+  bool isInFlight(String messageId) => _inFlight.contains(messageId);
+}
+
+/// Whether a failed peer-state read is a confirmed authorization
+/// change — the ONLY failure that may clear the cached §4 projection.
+///
+/// §4.4 requires blocked people to be absent from caches too: when
+/// the server answers a read with permission-denied (the peer blocked
+/// this member, or this member's own access ended), stale presence
+/// and an elevated status word must come down at once. Every other
+/// failure — a network blip, a throttled or unavailable callable —
+/// is transient: the last good projection stays until the next
+/// bounded refresh, because wiping truthful state on a blip would
+/// flicker "Active now" and drop a verified "Read" back to "Sent"
+/// for no reason.
+///
+/// Production failures arrive as [FirebaseFunctionsException]s, whose
+/// code is the signal; the string forms are accepted too, so wrapped
+/// errors and test doubles carrying the same codes classify alike.
+@visibleForTesting
+bool peerStateFailureClearsProjection(Object error) {
+  if (error is FirebaseFunctionsException) {
+    return error.code == 'permission-denied' ||
+        error.code == 'unauthenticated';
+  }
+  final text = error.toString().toLowerCase();
+  return text.contains('permission-denied') ||
+      text.contains('permission_denied') ||
+      text.contains('unauthenticated');
 }
 
 /// A newly delivered message from the signed-in sender should be brought
@@ -583,6 +642,136 @@ Future<void> showChatReportFlow({
   }
 }
 
+/// Gates one incoming message row's read ack on the row being
+/// genuinely seen.
+///
+/// A list builder builds rows OUTSIDE the visible viewport (its
+/// cache extent), so "the row was built" must never be treated as
+/// "the recipient saw the message": the §4.2 honesty rule binds what
+/// the client reports exactly as much as what the server projects.
+/// This gate wraps one incoming message row and calls
+/// [onBecameVisible] exactly once — the first time the row's frame
+/// actually intersects the scroll viewport while this screen's route
+/// is the foreground route of a resumed app. A sheet or dialog over
+/// the chat, a pushed route, or a backgrounded app all hold the ack
+/// back; when the cover lifts, the route-status rebuild re-checks.
+///
+/// Public only as a narrow regression-test seam: the observer-shaped
+/// control tests (a built-but-offscreen row acks nothing; a row
+/// scrolled into view acks once) drive this widget directly.
+class MessageReadVisibilityGate extends StatefulWidget {
+  const MessageReadVisibilityGate({
+    super.key,
+    required this.onBecameVisible,
+    required this.child,
+  });
+
+  /// Called once, the first time the row is genuinely visible.
+  final VoidCallback onBecameVisible;
+
+  final Widget child;
+
+  @override
+  State<MessageReadVisibilityGate> createState() =>
+      _MessageReadVisibilityGateState();
+}
+
+class _MessageReadVisibilityGateState extends State<MessageReadVisibilityGate>
+    with WidgetsBindingObserver {
+  ModalRoute<dynamic>? _route;
+  ScrollableState? _scrollable;
+  ScrollPosition? _scrollPosition;
+  bool _reported = false;
+  bool _checkScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // ModalRoute.of and Scrollable.maybeOf are dependency reads,
+    // legal here; the cached objects then answer live (isCurrent,
+    // the viewport's render box) at any later moment, including
+    // from post-frame callbacks where dependency reads are not
+    // allowed.
+    _route = ModalRoute.of(context);
+    _scrollable = Scrollable.maybeOf(context);
+    final position = _scrollable?.position;
+    if (!identical(position, _scrollPosition)) {
+      _scrollPosition?.removeListener(_scheduleCheck);
+      _scrollPosition = position;
+      _scrollPosition?.addListener(_scheduleCheck);
+    }
+    _scheduleCheck();
+  }
+
+  @override
+  void didUpdateWidget(MessageReadVisibilityGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _scheduleCheck();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Returning to the foreground is a fresh chance to be seen.
+    if (state == AppLifecycleState.resumed) _scheduleCheck();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scrollPosition?.removeListener(_scheduleCheck);
+    super.dispose();
+  }
+
+  void _scheduleCheck() {
+    if (_reported || _checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      if (mounted && !_reported) _checkVisibility();
+    });
+  }
+
+  void _checkVisibility() {
+    // A covered route is not being looked at: sheets, dialogs, and
+    // pushed routes all leave this route not-current, and the ack
+    // waits until the member is actually back on this screen.
+    final route = _route;
+    if (route != null && !route.isCurrent) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final scrollable = _scrollable;
+    if (scrollable == null) return;
+    final viewportBox = scrollable.context.findRenderObject();
+    if (viewportBox is! RenderBox || !viewportBox.hasSize) return;
+    final rowRect = box.localToGlobal(Offset.zero) & box.size;
+    final viewportRect =
+        viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
+    if (!rowRect.overlaps(viewportRect)) return;
+    _reported = true;
+    widget.onBecameVisible();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Depending on the route rebuilds this gate when a covering
+    // route is pushed or popped, which re-runs the visibility check
+    // for a row that was held back while covered.
+    ModalRoute.of(context);
+    _scheduleCheck();
+    return widget.child;
+  }
+}
+
 /// Loads the server-projected peer state (presence + latest-sent state)
 /// for a conversation. Production reads it from [MessageStateService];
 /// tests inject a fixed projection.
@@ -715,7 +904,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   String? get _currentUid =>
       widget.currentUid ?? FirebaseAuth.instance.currentUser?.uid;
-  final Set<String> _readUpdatesInFlight = {};
+
+  /// Read-ack claims for this visit: a message is acked read at
+  /// most once, and only after its row has genuinely been seen (see
+  /// [MessageReadVisibilityGate] and [_queueMarkRead]).
+  final ReadAckLedger _readAckLedger = ReadAckLedger();
+
+  /// This screen's route, cached in [didChangeDependencies].
+  /// [ModalRoute.isCurrent] is a live property, so the cached route
+  /// answers correctly at any moment; it is null only before the
+  /// first dependency pass (initState), when the route is by
+  /// construction the one being created.
+  ModalRoute<dynamic>? _route;
+
+  /// Whether the app is in the foreground, tracked from
+  /// [didChangeAppLifecycleState]. Starts true: the screen cannot be
+  /// created by a backgrounded app.
+  bool _appInForeground = true;
 
   /// Cycle 4 §4 peer state, exactly as the backend projects it: whether
   /// the other participant may be shown as "Active now" to this viewer,
@@ -725,6 +930,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   ConversationPeerState _peerState = const ConversationPeerState();
   DateTime? _lastPeerStateFetch;
   Timer? _peerStateRefreshTimer;
+
+  /// Polling hygiene for the §4 projection: fetches never overlap,
+  /// and a result that lands after a newer fetch started is
+  /// discarded rather than applied over fresher state.
+  bool _peerStateFetchInFlight = false;
+  int _peerStateFetchGeneration = 0;
   final Set<String> _deliveredAcksInFlight = {};
   final Set<String> _momentSavesInFlight = {};
   final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
@@ -853,6 +1064,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _peerStateRefreshTimer = null;
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  /// Whether this screen's route is the foreground route — not
+  /// covered by a sheet, dialog, or pushed route, and not a stale
+  /// route instance underneath another screen.
+  bool get _isForegroundRoute => _route?.isCurrent ?? true;
+
   /// Whether peer state may be loaded at all in this configuration: an
   /// injected loader always may; the live service only when the message
   /// stream is live too (widget tests disable the stream precisely to
@@ -863,14 +1085,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// Reloads the §4 projection. Throttled: presence and receipt state
   /// change on human timescales, and the callable is rate-limited
   /// server-side, so refresh triggers are bounded by construction.
+  ///
+  /// Polling hygiene (observer audit, Dec 2026): a refresh runs only
+  /// while this chat is the foreground route of a foregrounded app —
+  /// a covered or backgrounded chat has no one looking at its
+  /// presence or status line, and its reads are wasted. Fetches never
+  /// overlap, and a result that lands after a newer fetch started is
+  /// discarded rather than applied over fresher state. A failed read
+  /// clears the cached projection ONLY on a confirmed authorization
+  /// change ([peerStateFailureClearsProjection]); a transient failure
+  /// keeps the last good projection until the next bounded refresh.
   Future<void> _refreshPeerState({bool force = false}) async {
     if (!_peerStateEnabled || _currentUid == null) return;
+    if (!_appInForeground || !_isForegroundRoute) return;
+    if (_peerStateFetchInFlight) return;
     final now = DateTime.now();
     final last = _lastPeerStateFetch;
     if (!force && last != null && now.difference(last).inSeconds < 10) {
       return;
     }
     _lastPeerStateFetch = now;
+    _peerStateFetchInFlight = true;
+    final generation = ++_peerStateFetchGeneration;
     try {
       final injected = widget.peerStateLoader;
       final state = injected != null
@@ -878,23 +1114,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           : await _messageState.loadConversationPeerState(
               widget.conversationId,
             );
-      if (mounted) setState(() => _peerState = state);
-    } catch (_) {
-      // A failed projection degrades to the floor: no presence shown and
-      // the latest sent message stays at "Sent". Never block the chat.
-      // The reset is load-bearing, not cosmetic: an earlier successful
-      // projection in this session may have shown presence or an
-      // elevated status, and a later failure — for example the peer
-      // blocking this member, which the server answers with
-      // permission-denied — must not leave that stale state rendered.
-      // §4.4 requires blocked people to be absent from caches too.
-      if (mounted) {
+      if (!mounted || generation != _peerStateFetchGeneration) return;
+      setState(() => _peerState = state);
+    } catch (error) {
+      if (!mounted || generation != _peerStateFetchGeneration) return;
+      if (peerStateFailureClearsProjection(error)) {
+        // A confirmed authorization change (§4.4): the server now
+        // refuses this member the peer projection — for example the
+        // peer blocking this member, which the callable answers with
+        // permission-denied. The reset is load-bearing, not cosmetic:
+        // an earlier successful projection in this session may have
+        // shown presence or an elevated status, and it must not
+        // leave that stale state rendered or cached. Blocked people
+        // are absent from caches too.
         setState(() => _peerState = const ConversationPeerState());
       }
+      // Any other failure is transient: keep the last good
+      // projection. It is re-read on the next bounded refresh, and
+      // presence and the status word stay truthful in the meantime.
+      // Never block the chat either way.
+    } finally {
+      _peerStateFetchInFlight = false;
     }
   }
 
-  Future<void> _ackReceipt(String messageId, String kind) async {
+  /// Sends one receipt ack and returns whether it landed. Callers
+  /// that must never repeat a successful ack (read — see
+  /// [ReadAckLedger]) settle their bookkeeping from this; a
+  /// transient failure is safe to retry on a later pass and never
+  /// blocks rendering.
+  Future<bool> _ackReceipt(String messageId, String kind) async {
     try {
       final injected = widget.receiptAck;
       if (injected != null) {
@@ -910,9 +1159,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           kind: kind,
         );
       }
+      return true;
     } catch (_) {
-      // A transient ack failure is safe: the marker simply stays where it
-      // was, and a later snapshot can ack again. Never block rendering.
+      // The marker simply stays where it was.
+      return false;
     }
   }
 
@@ -956,12 +1206,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // should be visible without leaving and re-entering the chat.
     if (state == AppLifecycleState.resumed) {
       _bumpCheckInRefresh();
+      _appInForeground = true;
       unawaited(_refreshPeerState(force: true));
       _startPeerStateRefreshTimer();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      _appInForeground = false;
       // No peer-state polling while the app is backgrounded; resume
       // restarts the timer and refreshes immediately (above).
       _stopPeerStateRefreshTimer();
@@ -1123,8 +1375,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     // This snapshot IS the recipient-side delivery event (§4.2): the
     // newest incoming message has reached this device, so ack delivery
-    // for it. Read is acked separately, when the message is built into
-    // the visible list (see _queueMarkRead).
+    // for it. Read is acked separately, and only once the message's
+    // row has actually been seen in the viewport (see
+    // MessageReadVisibilityGate and _queueMarkRead).
     _ackDeliveredForLatestIncoming(newLiveDocs);
 
     // A new message from the other participant is the strongest
@@ -1376,20 +1629,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Read ack for an incoming message that has been built into the
-  /// visible list — the recipient is looking at the conversation with
-  /// this message in it. The ack goes to the trusted callable, which
-  /// records the marker in the functions-only receipts collection; the
-  /// sender can only ever see it through the §4.3 reciprocal projection.
+  /// Read ack for an incoming message that has genuinely been seen:
+  /// [MessageReadVisibilityGate] invokes this only when the message's
+  /// row intersects the visible viewport on the foreground chat
+  /// route. Merely being BUILT by the list never acks read — the
+  /// builder also builds rows outside the viewport, and "Read" may
+  /// only be reported for a message the recipient actually saw
+  /// (§4.2). This corrects the build-triggered ack PR #114 shipped
+  /// with a disclosed "generous edge": the Dec 2026 observer audit
+  /// showed built-but-unseen rows were being reported read, which
+  /// crosses the same honesty rule the Sent/Delivered distinction
+  /// already follows.
+  ///
+  /// The ack goes to the trusted callable, which records the marker
+  /// in the functions-only receipts collection; the sender can only
+  /// ever see it through the §4.3 reciprocal projection. The ledger
+  /// claims each ack, so a message is acked at most once per visit
+  /// however often its row is rebuilt or scrolled past; a failed ack
+  /// releases the claim so a later visibility pass may retry.
   void _queueMarkRead(String messageId) {
-    if (!_readUpdatesInFlight.add(messageId)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        await _ackReceipt(messageId, 'read');
-      } finally {
-        _readUpdatesInFlight.remove(messageId);
-      }
-    });
+    if (!_readAckLedger.tryClaim(messageId)) return;
+    unawaited(() async {
+      final succeeded = await _ackReceipt(messageId, 'read');
+      _readAckLedger.settle(messageId, success: succeeded);
+    }());
   }
 
   Future<void> _openSharedMoments() async {
@@ -1898,9 +2161,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         final isDeleted = data['isDeleted'] == true;
         final text =
             isDeleted ? 'Message removed' : (data['text'] as String? ?? '');
-        if (!isMine && !isDeleted) {
-          _queueMarkRead(doc.id);
-        }
         final canLongPress = !isDeleted;
         final bubble = _MessageBubble(
           text: text,
@@ -1911,6 +2171,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ? () => _showMessageActions(messageId: doc.id, isMine: isMine)
               : null,
         );
+        if (!isMine && !isDeleted) {
+          // The read ack waits for the gate: the row must actually
+          // be seen in the viewport, not merely built (see
+          // _queueMarkRead).
+          return MessageReadVisibilityGate(
+            onBecameVisible: () => _queueMarkRead(doc.id),
+            child: bubble,
+          );
+        }
         if (doc.id != latestOwnMessageId) return bubble;
         return Column(
           mainAxisSize: MainAxisSize.min,
