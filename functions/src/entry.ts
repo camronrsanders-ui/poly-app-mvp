@@ -24,6 +24,14 @@ export {
   sendCircleConversationMessage,
 } from './group_messaging';
 export {
+  getMyMessagingSettings,
+  updateMyMessagingSettings,
+  touchPresence,
+  getActiveNowPeers,
+  getConversationPeerState,
+  ackConversationReceipt,
+} from './message_state';
+export {
   listMyPastConnections,
   returnPassedProfile,
   dismissPassedProfile,
