@@ -678,6 +678,17 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         _creatingCircle = false;
       });
 
+      // A tier limit is not an error: say plainly what the limit is.
+      // There is no upgrade or buy action to offer — billing is off.
+      if (error is CircleCreationLimitException) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.toString()),
+          ),
+        );
+        return;
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(

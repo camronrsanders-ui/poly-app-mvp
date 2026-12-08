@@ -4,6 +4,7 @@ import {
   assertActiveCompliantMember,
   isActiveCompliantMember,
 } from './account_compliance';
+import {consumeDiscoverDecision} from './entitlement_limits';
 
 function requireUid(auth: {uid: string} | undefined): string {
   if (!auth?.uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -61,6 +62,10 @@ export const passProfile = onCall(
     // Charge the caller before inspecting the target so arbitrary UID probing
     // cannot bypass the abuse budget.
     await consumeRateLimit(db, uid);
+    // Product limit, separate from the anti-abuse budget above: a Pass is a
+    // Discover decision and counts toward the caller's rolling-24-hour tier
+    // limit (D10). It is charged at the same point for the same reason.
+    await consumeDiscoverDecision(db, uid);
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);

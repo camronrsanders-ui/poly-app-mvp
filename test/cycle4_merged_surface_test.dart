@@ -539,7 +539,7 @@ void main() {
         tester,
         profile: person('target-1', 'Alex'),
         isConfirmedConnection: true,
-        endConnection: (uid) async {
+        endConnection: (uid, {farewellNote}) async {
           endedUid = uid;
         },
       );

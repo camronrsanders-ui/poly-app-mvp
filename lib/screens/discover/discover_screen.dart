@@ -8,6 +8,7 @@ import '../../config/discovery_options.dart';
 import '../../services/connection_service.dart';
 import '../../services/discover_location_service.dart';
 import '../../services/discovery_service.dart';
+import '../../services/past_connections_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
@@ -25,6 +26,7 @@ class DiscoverScreen extends StatefulWidget {
     this.locationSession,
     this.likeUser,
     this.passUser,
+    this.returnPassedProfile,
     this.onViewProfile,
     this.profileImageBuilder,
     this.profilePhotosLoader,
@@ -36,6 +38,11 @@ class DiscoverScreen extends StatefulWidget {
   final DiscoverLocationSession? locationSession;
   final Future<bool> Function(String uid)? likeUser;
   final Future<void> Function(String uid)? passUser;
+
+  /// Undo seam for a Pass (spec §5b.4): returns a passed profile to
+  /// the queue through the Past Connections callable. Defaults to
+  /// [PastConnectionsService.returnPassedProfile].
+  final Future<void> Function(String uid)? returnPassedProfile;
   final ValueChanged<Map<String, dynamic>>? onViewProfile;
   final Widget Function(String uid)? profileImageBuilder;
   final Future<List<VisibleProfilePhoto>> Function(String uid)?
@@ -58,6 +65,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   late final DiscoverLocationSession _locationSession;
   late final Future<bool> Function(String uid) _likeUser;
   late final Future<void> Function(String uid) _passUser;
+  late final Future<void> Function(String uid) _returnPassedProfile;
   late final Future<List<VisibleProfilePhoto>> Function(String uid)?
       _profilePhotosLoader;
   final Set<String> _actingOn = {};
@@ -83,6 +91,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   bool _savingDistance = false;
   Object? _setupError;
   Object? _pageError;
+  bool _decisionLimitReached = false;
   DiscoverLocationStatus? _locationProblem;
 
   @override
@@ -100,6 +109,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _likeUser = widget.likeUser ?? connections.likeUser;
       _passUser = widget.passUser ?? connections.passUser;
     }
+    // Lazy: constructing the service touches Firebase singletons, so
+    // the default is a closure that builds it only when an Undo is
+    // actually tapped (tests inject the seam or never tap Undo).
+    _returnPassedProfile = widget.returnPassedProfile ??
+        ((uid) => PastConnectionsService().returnPassedProfile(uid));
     _profilePhotosLoader = widget.profileImageBuilder == null
         ? widget.profilePhotosLoader ?? ProfileMediaService().listVisiblePhotos
         : null;
@@ -411,6 +425,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       _hasMore = false;
       _pageError = null;
       _setupError = null;
+      _decisionLimitReached = false;
     });
 
     try {
@@ -584,6 +599,46 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
   }
 
+  /// Puts a profile removed by a Pass back where it was (Pass Undo,
+  /// spec §5b.4). The profile map is the one this session already
+  /// delivered — nothing about it is fabricated or re-fetched.
+  void _restoreProfile(Map<String, dynamic> profile, int index) {
+    final uid = _profileUid(profile);
+    if (uid == null) return;
+    if (_profiles.any((candidate) => _profileUid(candidate) == uid)) return;
+    setState(() {
+      final nextProfiles = List<Map<String, dynamic>>.of(_profiles);
+      final at = index.clamp(0, nextProfiles.length);
+      nextProfiles.insert(at, profile);
+      _profiles = nextProfiles;
+      final ordinal = _sessionOrdinals[uid];
+      if (ordinal != null) _removedSessionOrdinals.remove(ordinal);
+      _focusedIndex = at;
+    });
+  }
+
+  Future<void> _undoPass(
+    Map<String, dynamic> profile,
+    int index,
+    String uid,
+  ) async {
+    try {
+      await _returnPassedProfile(uid);
+      if (!mounted) return;
+      _restoreProfile(profile, index);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Back in your Discover')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not undo that Pass right now.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _like(Map<String, dynamic> profile) async {
     final uid = profile['uid'] as String?;
     if (uid == null || _actingOn.contains(uid)) return;
@@ -592,6 +647,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       final matched = await _likeUser(uid);
       if (!mounted) return;
+      // A decision just succeeded, so any earlier limit state is over.
+      if (_decisionLimitReached) {
+        setState(() => _decisionLimitReached = false);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(matched ? 'You connected 🎉' : 'Interest sent.'),
@@ -604,6 +663,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         debugPrintStack(stackTrace: stackTrace);
       }
       if (!mounted) return;
+      if (error is DiscoverDecisionLimitException) {
+        setState(() => _decisionLimitReached = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You have reached the free Discover limit for now.'),
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not send interest right now.')),
       );
@@ -620,18 +688,43 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       await _passUser(uid);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Passed. This profile will stay out of Discover.'),
-        ),
+      // A decision just succeeded, so any earlier limit state is over.
+      if (_decisionLimitReached) {
+        setState(() => _decisionLimitReached = false);
+      }
+      final removedIndex = _profiles.indexWhere(
+        (candidate) => _profileUid(candidate) == uid,
       );
       _removeProfile(uid);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content:
+              const Text('Passed. This profile will stay out of Discover.'),
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () => unawaited(
+              _undoPass(profile, removedIndex < 0 ? 0 : removedIndex, uid),
+            ),
+          ),
+        ),
+      );
     } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('Discover pass failed: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
       if (!mounted) return;
+      if (error is DiscoverDecisionLimitException) {
+        setState(() => _decisionLimitReached = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You have reached the free Discover limit for now.'),
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not save that Pass right now.')),
       );
@@ -911,6 +1004,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(0, AppSpacing.xxs, 0, AppSpacing.xl),
         children: [
+          if (_decisionLimitReached)
+            const _DiscoverDecisionLimitBanner(
+              key: ValueKey('discover-decision-limit'),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
             child: DecoratedBox(
@@ -1105,6 +1202,70 @@ class _DiscoverPagingMessage extends StatelessWidget {
                     child: Text(secondaryLabel!),
                   ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The free-tier Discover decision limit state (D10). Plain and honest:
+/// it says what paused and when it opens again, and it carries no action
+/// button — there is nothing to buy and nothing to retry, because
+/// browsing itself is never blocked. Decisions unlock on their own as
+/// the rolling 24-hour window moves.
+class _DiscoverDecisionLimitBanner extends StatelessWidget {
+  const _DiscoverDecisionLimitBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = PolycircleColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: semantic.surfaceRaised.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          border: Border.all(color: semantic.border),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .primary
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.hourglass_top_rounded,
+                size: 20,
+                color: AppTheme.accentBlue,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                'You have reached the free Discover limit for now. '
+                'Passing and sending interest open up again as your '
+                '24-hour window moves — and you can keep browsing.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: semantic.textSecondary,
+                      height: 1.35,
+                    ),
+              ),
             ),
           ],
         ),

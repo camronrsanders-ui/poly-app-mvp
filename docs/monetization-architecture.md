@@ -105,6 +105,15 @@ Raw receipts, purchase tokens, original transaction IDs, billing history, and pr
 
 When a paid feature later changes trusted backend behavior, that backend operation must independently check the current entitlement. A client-visible `capabilities` array is **not authorization**.
 
+### Tier limits enforcement (added 2026-12-08)
+
+The founder directed free-tier product limits on 2026-12-08. They are enforced server-side today, while billing remains locked:
+
+- `functions/src/monetization_entitlements.ts` is the single source: `resolveTierLimits` applies the same store-verification trust rules as the public entitlement projection and returns the tier's limits from one table. Free: 1 shooting star per 7 days, **2 owned Circles**, and an **interim 50 Discover decisions per rolling 24 hours** (`INTERIM_FREE_DISCOVER_DECISIONS_PER_24H` — the founder has directed a swipe limit but has not chosen the number yet; see "Decisions intentionally deferred"). Plus and Premium limits are defined in the same table but **unreachable**: there is no payment code, purchase UI, or self-upgrade path, and no production writer for `_billing_entitlements`. Tier changes are ops-only.
+- `functions/src/entitlement_limits.ts` applies the limits. Circle creation counts Circles by `ownerUid` inside its transaction (invited memberships never count; Circles owned above the cap are grandfathered — the cap blocks new creation only). Pass and interest share one rolling counter in backend-only `_discover_decisions/{uid}`; browsing is never charged.
+- Safety is never tier-gated: blocking, reporting, the Safety Center, and account deletion consult no tier state, on any tier.
+- Refusals are honest product states (`failed-precondition` with a machine-readable `reason`), rendered by the client as plain limit messages — never as errors and never with a purchase prompt, because there is nothing to buy yet.
+
 ## Future purchase flow
 
 The intended flow is:

@@ -51,3 +51,9 @@ export {
   respondToShootingStar,
   listMyShootingStars,
 } from './shooting_stars';
+export {
+  getMyProfileViewSettings,
+  updateMyProfileViewSettings,
+  recordProfileView,
+  listMyProfileViewers,
+} from './profile_views';

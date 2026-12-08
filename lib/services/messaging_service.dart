@@ -50,6 +50,35 @@ class MessagingService {
         .snapshots();
   }
 
+  /// System messages for a conversation (spec §5b.5): the callable
+  /// that restores a connection writes exactly one, with
+  /// `senderUid == 'system'` and `messageType == 'system'`. They are
+  /// NOT part of the text stream above — clients can never create
+  /// them (the create rule requires messageType 'text') — so the chat
+  /// merges this stream into the timeline itself.
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchSystemMessages(
+      String conversationId) {
+    _requireUid();
+    return _firestore
+        .collection('messages')
+        .where('conversationId', isEqualTo: conversationId)
+        .where('messageType', isEqualTo: 'system')
+        .orderBy('createdAt')
+        .snapshots();
+  }
+
+  /// The conversation's current session start, when the backend has
+  /// set one (a restored connection carries a fresh `sessionStartedAt`
+  /// from the Accept). Null when the conversation has no session
+  /// boundary — the whole history is the current session.
+  Future<Timestamp?> loadSessionStartedAt(String conversationId) async {
+    _requireUid();
+    final doc =
+        await _firestore.collection('conversations').doc(conversationId).get();
+    final value = doc.data()?['sessionStartedAt'];
+    return value is Timestamp ? value : null;
+  }
+
   Future<QuerySnapshot<Map<String, dynamic>>> loadOlderMessages({
     required String conversationId,
     required DocumentSnapshot<Map<String, dynamic>> before,

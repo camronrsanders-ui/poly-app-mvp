@@ -411,6 +411,14 @@ service cloud.firestore {
     match /messaging_settings/{uid} { allow read, write: if false; }
     match /presence_heartbeats/{uid} { allow read, write: if false; }
     match /conversation_receipts/{conversationId} { allow read, write: if false; }
+    // Who-viewed-your-planet (P10) is backend-only for the same reason:
+    // the raw view records and the views-sharing setting are read and
+    // written exclusively by the profile_views callables, which record
+    // only under the viewer's opt-in and project the owner's list under
+    // both people's current settings. No client may read raw view
+    // records — their own included — through any other path.
+    match /profile_view_settings/{uid} { allow read, write: if false; }
+    match /profile_views/{viewId} { allow read, write: if false; }
     match /private_media/{mediaId} { allow read, write: if false; }
     match /private_media_grants/{grantId} { allow read, write: if false; }
     match /private_media_requests/{requestId} { allow read, write: if false; }
@@ -445,5 +453,10 @@ service cloud.firestore {
     // checks are enforced by the check-in callables, never by client access.
     match /connection_check_ins/{conversationId} { allow read, write: if false; }
     match /_rate_limits/{docId} { allow read, write: if false; }
+    // Tier state and the Discover decision counter are trusted-backend-only:
+    // tier changes are ops-only writes, and clients must never read or forge
+    // either document.
+    match /_billing_entitlements/{uid} { allow read, write: if false; }
+    match /_discover_decisions/{uid} { allow read, write: if false; }
   }
 }

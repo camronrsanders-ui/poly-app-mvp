@@ -10,6 +10,7 @@ import {
 import {assertCanReceiveNewConnection} from './connection_eligibility';
 import {checkInDocIdsForAccountDeletion} from './connection_check_in_fields';
 import {candidateMatchesPreferences} from './discovery_preferences';
+import {consumeDiscoverDecision} from './entitlement_limits';
 import {
   distanceMiles,
   normalizeDiscoveryRadius,
@@ -391,6 +392,11 @@ export const likeProfile = onCall(
     // Charge the caller before any target-specific lookup so invalid/inactive UID
     // probing cannot bypass the request budget.
     await consumeRateLimit(uid, 'like', 120, 60 * 60_000);
+    // Product limit, separate from the anti-abuse budget above: an interest
+    // is a Discover decision and counts toward the caller's rolling-24-hour
+    // tier limit (D10), shared with Pass so the two cannot each spend a
+    // separate allowance.
+    await consumeDiscoverDecision(db, uid);
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);
@@ -678,6 +684,7 @@ export const deleteMyAccount = onCall(
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
         discoverSessionsContainingMember, endedConnections, shootingStars,
+        profileViewsAsOwner, profileViewsAsViewer,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -705,6 +712,8 @@ export const deleteMyAccount = onCall(
         db.collection('_discover_sessions').where('candidateUids', 'array-contains', uid).get(),
         db.collection('ended_connections').where('participantUids', 'array-contains', uid).get(),
         db.collection('shooting_stars').where('participantUids', 'array-contains', uid).get(),
+        db.collection('profile_views').where('ownerUid', '==', uid).get(),
+        db.collection('profile_views').where('viewerUid', '==', uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -755,6 +764,11 @@ export const deleteMyAccount = onCall(
       // document must not outlive the account either.
       deleteDocs(shootingStars.docs);
       writer.delete(db.collection('shooting_star_senders').doc(uid));
+      // Who-viewed records (P10) are a private browsing history in
+      // both directions — views OF this member and views BY this
+      // member — and die with the account like everything else here.
+      deleteDocs(profileViewsAsOwner.docs);
+      deleteDocs(profileViewsAsViewer.docs);
 
       // Check-ins are present-tense only (Phase 2 spec §3.3): every
       // conversation this account belongs to loses its check-in doc in
@@ -771,6 +785,9 @@ export const deleteMyAccount = onCall(
       // delivery/read state outlives the account either.
       writer.delete(db.collection('messaging_settings').doc(uid));
       writer.delete(db.collection('presence_heartbeats').doc(uid));
+      // The who-viewed sharing setting (P10) is the same class of
+      // backend-only privacy state and dies with the account too.
+      writer.delete(db.collection('profile_view_settings').doc(uid));
       for (const doc of conversations.docs) {
         writer.delete(db.collection('conversation_receipts').doc(doc.id));
       }
@@ -814,6 +831,7 @@ export const deleteMyAccount = onCall(
       writer.delete(db.collection('profiles').doc(uid));
       writer.delete(db.collection('member_locations').doc(uid));
       writer.delete(db.collection('_discover_sessions').doc(uid));
+      writer.delete(db.collection('_discover_decisions').doc(uid));
       for (const action of [
         'discover', 'discover_location', 'like', 'pass', 'conversation', 'connections_list', 'circle_view', 'delete_account',
         'block', 'unblock', 'block_list', 'unmatch', 'report', 'data_snapshot',
@@ -823,6 +841,8 @@ export const deleteMyAccount = onCall(
         'check_in_note_set', 'check_in_note_clear',
         'message_settings_get', 'message_settings_update', 'presence_touch',
         'presence_peers', 'message_peer_state', 'message_receipt_ack',
+        'profile_view_settings_get', 'profile_view_settings_update',
+        'profile_view_record', 'profile_view_list',
         'moderation_list', 'moderation_review', 'moderation_account',
         'private_media_request', 'private_media_request_response', 'private_media_request_cancel',
         'private_media_preference_clear',

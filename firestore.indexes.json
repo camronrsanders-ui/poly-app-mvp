@@ -153,6 +153,14 @@
       ]
     },
     {
+      "collectionGroup": "profile_views",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "ownerUid", "order": "ASCENDING"},
+        {"fieldPath": "lastViewedAt", "order": "DESCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "shooting_stars",
       "queryScope": "COLLECTION",
       "fields": [
