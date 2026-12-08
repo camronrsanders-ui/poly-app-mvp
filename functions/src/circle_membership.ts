@@ -20,6 +20,11 @@ import {
   shouldExpireInviteOnArchive,
 } from './circle_lifecycle';
 
+import {
+  assertOwnedCircleCountWithinLimit,
+  loadCallerTierLimits,
+} from './entitlement_limits';
+
 function requireUid(
   auth: {uid: string} | undefined,
 ): string {
@@ -243,6 +248,17 @@ export const createCircle = onCall(
       ),
     ]);
 
+    // Tier cap on OWNED Circles (C14): the free tier may own 2. Joining a
+    // Circle by invitation never counts — only Circles whose ownerUid is
+    // the caller do. The count runs inside the creation transaction so
+    // concurrent creates cannot slip past it together. Circles already
+    // owned above the cap are grandfathered: this refuses NEW creation
+    // only and never deletes or locks an existing Circle.
+    const tierLimits = await loadCallerTierLimits(
+      db,
+      uid,
+    );
+
     const circleRef =
       db.collection('circles').doc();
 
@@ -257,6 +273,19 @@ export const createCircle = onCall(
 
     await db.runTransaction(
       async (tx) => {
+        if (tierLimits.limits.maxOwnedCircles !== null) {
+          const ownedSnap = await tx.get(
+            db
+              .collection('circles')
+              .where('ownerUid', '==', uid),
+          );
+
+          assertOwnedCircleCountWithinLimit(
+            ownedSnap.size,
+            tierLimits,
+          );
+        }
+
         tx.set(circleRef, {
           circleId: circleRef.id,
           ownerUid: uid,

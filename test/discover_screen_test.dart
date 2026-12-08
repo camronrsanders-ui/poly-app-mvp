@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/discover/discover_screen.dart';
+import 'package:polycircle/services/connection_service.dart';
 import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
@@ -689,6 +690,130 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final action in ['Pass', 'Connect']) {
+    testWidgets(
+        '$action at the decision limit shows the plain limit state '
+        'and keeps browsing', (tester) async {
+      final repository = _FakeDiscoverRepository();
+      final location = _FakeLocationProvider(_readyLocation());
+      await tester.pumpWidget(
+        _app(
+          repository,
+          location,
+          passUser: (uid) async =>
+              throw const DiscoverDecisionLimitException(50),
+          likeUser: (uid) async =>
+              throw const DiscoverDecisionLimitException(50),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final actionKey = action == 'Pass'
+          ? const ValueKey('discovery-pass')
+          : const ValueKey('discovery-connect');
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, -500),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(actionKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(actionKey));
+      await tester.pumpAndSettle();
+
+      // The limit banner sits at the top of Discover; scroll back up to
+      // where a person sees it (the ListView only builds it on screen).
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, 500),
+      );
+      await tester.pumpAndSettle();
+
+      // The limit state is on the page, in plain words, with no error
+      // copy and no purchase prompt.
+      expect(
+        find.byKey(const ValueKey('discover-decision-limit')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('free Discover limit'),
+        findsWidgets,
+      );
+      expect(find.text('Could not save that Pass right now.'), findsNothing);
+      expect(find.text('Could not send interest right now.'), findsNothing);
+      expect(find.textContaining('Upgrade'), findsNothing);
+
+      // Browsing is not blocked: the focused profile is still on screen
+      // and the count is unchanged — the refused decision removed nobody.
+      expect(find.text('Profile 0, 25'), findsOneWidget);
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Discover limit banner clears once a decision succeeds again',
+      (tester) async {
+    final repository = _FakeDiscoverRepository();
+    final location = _FakeLocationProvider(_readyLocation());
+    var attempts = 0;
+    await tester.pumpWidget(
+      _app(
+        repository,
+        location,
+        passUser: (uid) async {
+          attempts += 1;
+          if (attempts == 1) {
+            throw const DiscoverDecisionLimitException(50);
+          }
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> tapPass() async {
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, -500),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('discovery-pass')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discovery-pass')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> backToTop() async {
+      await tester.drag(
+        find.byKey(const ValueKey('discover-world-scroll-view')),
+        const Offset(0, 500),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tapPass();
+    await backToTop();
+    expect(
+      find.byKey(const ValueKey('discover-decision-limit')),
+      findsOneWidget,
+    );
+    expect(find.text('Profile 0, 25'), findsOneWidget);
+
+    // The window has room again: the next Pass succeeds, removes the
+    // profile, and the limit state clears with it.
+    await tapPass();
+    await backToTop();
+    expect(attempts, 2);
+    expect(
+      find.byKey(const ValueKey('discover-decision-limit')),
+      findsNothing,
+    );
+    expect(find.text('Profile 1, 26'), findsOneWidget);
+    expect(find.text('1 / 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final action in ['Pass', 'Connect']) {
     testWidgets('$action at the first batch edge keeps the next profile stable',
