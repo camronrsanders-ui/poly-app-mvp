@@ -394,16 +394,47 @@ test('a permanently failed Circle document deletion fails the invocation and a r
 
   await assert.rejects(() => handler(userEvent('alice')));
 
-  // The sweep committed before the final phase ran.
+  // The sweep and the metadata phase committed before the Circle
+  // phase ran.
   assert.deepEqual(allIds('circle_invites'), []);
   assert.deepEqual(allIds('circle_memberships'), ['mSurvBob']);
   assert.deepEqual(allIds('group_messages'), ['gmBob']);
+  assert.equal(getDoc('circle_conversations', 'cOwn'), undefined);
   // The Circle document — the rediscovery anchor — survives, so
-  // the replay can re-derive and finish the final phase (the
-  // metadata deletion in the same writer may already have
-  // committed; its document id is re-derived from the surviving
-  // Circle, so the replay re-attempts it harmlessly).
+  // the replay can re-derive and finish the Circle phase (the
+  // metadata deletion is re-attempted harmlessly on the replay).
   assert.ok(getDoc('circles', 'cOwn'), 'Circle document remains');
+
+  permanentFailures.clear();
+  await handler(userEvent('alice'));
+  assertHealthyEndState();
+});
+
+test('a permanently failed metadata deletion keeps the Circle anchor, fails the invocation, and a replay finishes it', async () => {
+  reset();
+  seedWorld();
+  // The metadata document's last sender is Carol, not the deleting
+  // account: the lastMessageSenderUid discovery path can never
+  // find it. Only the Circle document anchors its rediscovery, so
+  // the metadata deletion must fail while the Circle still exists —
+  // if the Circle were deleted in the same phase and committed
+  // first, this document would survive permanently while a replay
+  // reported success.
+  permanentFailures.add('circle_conversations/cOwn');
+
+  await assert.rejects(() => handler(userEvent('alice')));
+
+  assert.ok(
+    getDoc('circles', 'cOwn'),
+    'the Circle anchor must survive a metadata failure',
+  );
+  assert.ok(
+    getDoc('circle_conversations', 'cOwn'),
+    'the failed metadata deletion leaves the document for the replay',
+  );
+  // The sweep committed before the metadata phase ran.
+  assert.deepEqual(allIds('circle_invites'), []);
+  assert.deepEqual(allIds('circle_memberships'), ['mSurvBob']);
 
   permanentFailures.clear();
   await handler(userEvent('alice'));

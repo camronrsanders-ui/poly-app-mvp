@@ -85,8 +85,8 @@ async function removeMembershipAndAdjustCountAtomically(
  * trigger retries failed events (retry: true): deleteMyAccount does
  * not await this cleanup and can finish deleting the Auth identity
  * and user document, after which no further user update would ever
- * re-fire it. And the bulk sweep is two-phase with every write
- * outcome checked: BulkWriter.close() resolves when the writer
+ * re-fire it. And the bulk sweep is phased with every write outcome
+ * checked: BulkWriter.close() resolves when the writer
  * drains and does NOT reject when an individual write fails
  * permanently, so trusting close() alone would report success over
  * a document that survived its owner's deletion. The owned Circle
@@ -94,8 +94,12 @@ async function removeMembershipAndAdjustCountAtomically(
  * anchor for everything scoped to them — their memberships and
  * invitations are found through the circleId queries over the owned
  * Circle ids, and a Circle's conversation metadata document is
- * addressed by the Circle's id. Everything else the sweep touches
- * is rediscoverable from the deleting account's own fields (uid,
+ * addressed by the Circle's id. The metadata documents are deleted
+ * after the sweep but before the Circle documents themselves: once
+ * a Circle document is gone, a failed metadata deletion could
+ * never be rediscovered when the last message was another member's.
+ * Everything else the sweep touches is rediscoverable from the
+ * deleting account's own fields (uid,
  * inviterUid, inviteeUid, senderUid, lastMessageSenderUid), so a
  * failure anywhere before the final phase leaves a state a later
  * invocation can finish.
@@ -192,8 +196,9 @@ export const cleanupCircleDataForDeletingAccount = onDocumentUpdated(
     };
 
     // The owned Circle documents and their conversation metadata
-    // are deleted in a separate final phase (below), never in this
-    // sweep: the Circle documents are the only durable record from
+    // are deleted in separate phases after this sweep (below),
+    // never in the sweep itself: the Circle documents are the only
+    // durable record from
     // which the Circle-scoped memberships, invitations, and
     // metadata can be rediscovered, so they must survive any sweep
     // failure. finalPaths holds both sets of paths so the sweep —
@@ -286,29 +291,54 @@ export const cleanupCircleDataForDeletingAccount = onDocumentUpdated(
     }
 
     // Only now — after the scoped sweep has verifiably committed —
-    // are the owned Circle documents and their conversation
-    // metadata deleted. Until this point each Circle stayed
-    // discoverable through its ownerUid, so a failure anywhere above
-    // leaves a state a later invocation can finish instead of
-    // orphans whose Circle document is already gone. The deletion
-    // outcomes are checked the same way: if one fails, the
-    // invocation fails and the retry sweeps (idempotently) and
-    // deletes what remains.
+    // are the owned Circles' conversation metadata documents
+    // deleted, in their own checked phase. A metadata document is
+    // addressed by its Circle's id, which a replay can derive only
+    // while the Circle document exists (the only other discovery
+    // path, lastMessageSenderUid, matches solely when the deleting
+    // account sent the last message). So metadata is deleted BEFORE
+    // its Circle anchor — never in the same writer, where the
+    // Circle deletion could commit first and strand a failed
+    // metadata deletion beyond rediscovery.
     if (ownedCircleIds.length > 0) {
+      const metadataWriter = db.bulkWriter();
+      const metadataOutcomes: Promise<unknown>[] = [];
+      for (const circleId of ownedCircleIds) {
+        metadataOutcomes.push(
+          metadataWriter
+            .delete(db.collection('circle_conversations').doc(circleId))
+            .then(
+              () => null,
+              (error: unknown) => error,
+            ),
+        );
+      }
+      await metadataWriter.close();
+      const metadataFailures = (
+        await Promise.all(metadataOutcomes)
+      ).filter((outcome) => outcome !== null);
+      if (metadataFailures.length > 0) {
+        throw new Error(
+          'circle account cleanup: ' +
+            `${metadataFailures.length} conversation metadata ` +
+            'deletion(s) failed permanently; failing the invocation ' +
+            'so it is retried with the owned Circle documents intact',
+        );
+      }
+
+      // Last, the owned Circle documents themselves. Until this
+      // point each Circle stayed discoverable through its ownerUid,
+      // so a failure anywhere above leaves a state a later
+      // invocation can finish instead of orphans whose Circle
+      // document is already gone. The deletion outcomes are checked
+      // the same way: if one fails, the invocation fails and the
+      // retry sweeps (idempotently) and deletes what remains.
       const finalWriter = db.bulkWriter();
       const finalOutcomes: Promise<unknown>[] = [];
       for (const circleId of ownedCircleIds) {
         finalOutcomes.push(
           finalWriter
             .delete(db.collection('circles').doc(circleId))
-            .then(
-              () => null,
-              (error: unknown) => error,
-            ),
-        );
-        finalOutcomes.push(
-          finalWriter
-            .delete(db.collection('circle_conversations').doc(circleId))
             .then(
               () => null,
               (error: unknown) => error,
