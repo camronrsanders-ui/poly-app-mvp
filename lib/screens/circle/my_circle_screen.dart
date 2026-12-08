@@ -142,6 +142,31 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// again at the new size.
   bool _shortStage = false;
   double? _shortStageViewportHeight;
+
+  /// The scroll-layout stage height chosen when the short-stage
+  /// latch engaged, sized so the focus panel's action stays on
+  /// screen: the body's content height minus everything above
+  /// the stage (header, world dock), the controls row, and half
+  /// the focused-person glass — the glass's View action sits at
+  /// its vertical center — less a small margin, measured in the
+  /// latch frame; capped at the usual 300, and it yields to
+  /// zero before it would push a control off screen. A fixed
+  /// 300px stage can push the
+  /// controls row — and the Everyone chip in it — and then the
+  /// glass entirely past the bottom of a short body (on the
+  /// 320x640 Android acceptance emulator the chip's center
+  /// landed at y=573 with the body ending at y=560, underneath
+  /// the shell's navigation bar, so the journey's tap hit the
+  /// navigation bar and the roster sheet never opened). Null
+  /// when the layout could not be measured; the fixed 300 is
+  /// used then, as before.
+  double? _shortStageOrbitHeight;
+
+  /// Measure the focus-controls row and the focused-person
+  /// glass in the frame the short-stage latch engages, while
+  /// the plain layout is still on screen.
+  final _focusControlsKey = GlobalKey();
+  final _focusedGlassKey = GlobalKey();
   bool _creatingCircle = false;
   bool _sendingCircleInvite = false;
   bool _circleActionInFlight = false;
@@ -378,7 +403,25 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// screen switches to the scroll layout instead; the verdict
   /// is latched per viewport height and re-measured when the
   /// viewport changes size.
-  void _reportStageHeight(double height) {
+  ///
+  /// The scroll stage is NOT a fixed 300. In the scroll layout
+  /// the glass's View action sits at (header + dock + stage +
+  /// controls + half the glass) from the content's top, so the
+  /// stage that keeps it inside the body — with the controls
+  /// row, and the Everyone roster chip in it, fully above it —
+  /// is: body content height − (header + dock) − controls
+  /// height − half the glass height − a 12px margin, all
+  /// measured in this same post-frame moment, while the plain
+  /// layout is still on screen. That is the stage height
+  /// latched here (capped at the usual 300, floored at zero —
+  /// the stage yields before a control does): only the
+  /// glass's lower half scrolls
+  /// below the fold, and every control stays on screen and
+  /// tappable at the initial scroll offset. The formula uses
+  /// positions, not the measured stage height, so it stays
+  /// exact even when the plain column overflowed and the
+  /// stage was clamped to zero.
+  void _reportStageHeight(BuildContext stageContext, double height) {
     if (_shortStage || height >= OrbitComposition.minViableHeight) {
       return;
     }
@@ -386,9 +429,41 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       if (!mounted || _shortStage) {
         return;
       }
+      double? orbitHeight;
+      final rootObject = context.findRenderObject();
+      final stageObject = stageContext.findRenderObject();
+      final controlsObject =
+          _focusControlsKey.currentContext?.findRenderObject();
+      final glassObject = _focusedGlassKey.currentContext?.findRenderObject();
+      if (rootObject is RenderBox &&
+          rootObject.hasSize &&
+          stageObject is RenderBox &&
+          stageObject.hasSize &&
+          controlsObject is RenderBox &&
+          controlsObject.hasSize &&
+          glassObject is RenderBox &&
+          glassObject.hasSize) {
+        final safeTop = MediaQuery.paddingOf(context).top;
+        final contentHeight = rootObject.size.height - safeTop;
+        final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
+        final headerDock =
+            stageObject.localToGlobal(Offset.zero).dy - contentTop;
+        orbitHeight = contentHeight -
+            headerDock -
+            controlsObject.size.height -
+            glassObject.size.height / 2 -
+            12.0;
+        if (orbitHeight < 0) {
+          orbitHeight = 0;
+        }
+        if (orbitHeight > 300.0) {
+          orbitHeight = 300.0;
+        }
+      }
       setState(() {
         _shortStage = true;
         _shortStageViewportHeight = MediaQuery.sizeOf(context).height;
+        _shortStageOrbitHeight = orbitHeight;
       });
     });
   }
@@ -1628,17 +1703,26 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         viewportHeight != _shortStageViewportHeight) {
       _shortStage = false;
       _shortStageViewportHeight = null;
+      _shortStageOrbitHeight = null;
     }
     final scrollForLargeText = largeText || shortViewport || _shortStage;
-    final orbitHeight =
-        scrollForLargeText ? (largeText ? 330.0 : 300.0) : 430.0;
+    var orbitHeight = 430.0;
+    if (scrollForLargeText) {
+      orbitHeight = largeText ? 330.0 : 300.0;
+      if (_shortStage && !largeText) {
+        // Short-stage scroll: use the stage height computed when
+        // the latch engaged, which keeps the focus-controls row
+        // inside the body (see _reportStageHeight).
+        orbitHeight = _shortStageOrbitHeight ?? 300.0;
+      }
+    }
 
     Widget stage(Widget child) => scrollForLargeText
         ? SizedBox(height: orbitHeight, child: child)
         : Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                _reportStageHeight(constraints.maxHeight);
+                _reportStageHeight(context, constraints.maxHeight);
                 return child;
               },
             ),
@@ -1759,6 +1843,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 ),
               ),
               _OrbitFocusControls(
+                key: _focusControlsKey,
                 totalCount: active.people.length,
                 canStep: active.people.length > 1 && _pendingWorldId == null,
                 canOpenRoster: _pendingWorldId == null,
@@ -1777,6 +1862,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                 sceneMotionControlEnabled: _pendingWorldId == null,
               ),
               _FocusedPersonGlass(
+                key: _focusedGlassKey,
                 person: selected,
                 name: _displayName(selected, connectedUids),
                 basis: _basisLine(selected, active, connectedUids),
@@ -3625,6 +3711,7 @@ class _OwnerWorld extends StatelessWidget {
 
 class _FocusedPersonGlass extends StatelessWidget {
   const _FocusedPersonGlass({
+    super.key,
     required this.person,
     required this.name,
     required this.basis,
@@ -3749,6 +3836,7 @@ class _FocusedPersonGlass extends StatelessWidget {
 /// orbit's render cap must never silently decide who exists.
 class _OrbitFocusControls extends StatelessWidget {
   const _OrbitFocusControls({
+    super.key,
     required this.totalCount,
     required this.canStep,
     required this.canOpenRoster,

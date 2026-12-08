@@ -92,9 +92,10 @@ class SpatialOrbitVisuals {
 /// the way a minimum-size or minimum-radius floor would in a
 /// box too small for the sparse portrait sizes.
 ///
-/// When neither fit reaches a viable portrait size, the
-/// composition is the center alone (see [hasPlanets]): no pass
-/// may paint planets that violate the clearance budgets, so a
+/// When the reserve fit does not reach a viable portrait
+/// size, the composition is the center alone (see
+/// [hasPlanets]): no pass may paint planets that violate the
+/// clearance budgets or spill the pill out of the box, so a
 /// box too small for the scene gets no planets, never a
 /// shrunken cluster around the center.
 class OrbitComposition {
@@ -152,30 +153,26 @@ class OrbitComposition {
   /// person's name pill: the 7px gap plus the pill itself.
   static const double _pillReserve = 40;
 
-  /// The smallest planet size that still reads as a portrait.
-  /// When the full budget (pill reserve included) cannot reach
-  /// it, the fit is retried without the reserve before any size
-  /// below this is accepted: in a box that short, clear planets
-  /// matter more than a pill that cannot fit anyway.
-  static const double _minUsableSize = 16;
-
   /// The smallest planet size that can carry a portrait at
   /// all: below it a node shows neither a recognizable face
-  /// nor a legible initial. A box whose best full-clearance
-  /// fit is smaller than this paints no planets (see
-  /// [hasPlanets]) — never a shrunken cluster around the
-  /// center.
+  /// nor a legible initial. The fit is only ever solved WITH
+  /// the pill reserve: a box whose reserve fit is smaller
+  /// than this paints no planets (see [hasPlanets]) — never
+  /// a shrunken cluster around the center, and never planets
+  /// whose focused pill spills out of the box to reach the
+  /// size (see compute).
   static const double _minViableSize = 12;
 
-  /// The smallest orbit-box height whose fit still reaches
-  /// [_minViableSize]: the no-reserve fit crosses 12px at a
-  /// height of about 135px for every roster count and phone
-  /// width (the vertical cap binds, not the width), and at
-  /// 140px the smallest fit is about 14px. Hosts that can
-  /// offer the orbit a taller stage (My Circle's scroll
-  /// layout) compare the measured stage height against this
-  /// and take the taller stage below it.
-  static const double minViableHeight = 140;
+  /// The stage height below which My Circle routes its plain
+  /// layout to the scroll layout (see _reportStageHeight
+  /// there). The reserve fit reaches [_minViableSize] at a
+  /// box height of about 177px for every roster count and
+  /// phone width (the vertical cap binds, not the width), so
+  /// below this height a plain stage cannot hold viable
+  /// portraits with the pill inside the box at all — the
+  /// screen takes its taller scroll stage instead, and the
+  /// plain layout keeps only stages that paint real planets.
+  static const double minViableHeight = 180;
 
   /// The scale a node renders at for a unit orbit angle, mirroring
   /// the emphasis math in the node builder exactly (balanced depth
@@ -358,34 +355,36 @@ class OrbitComposition {
       return _CompositionFit(size, radius);
     }
 
-    var fitted = fit(_pillReserve);
-    if (fitted.size < _minUsableSize) {
-      final dropped = fit(0);
-      if (dropped.size >= _minViableSize) {
-        fitted = dropped;
-      } else {
-        // No fit in this box reaches a viable portrait size at
-        // full clearance. Compose to the center alone: painting
-        // sub-viable planets anyway would put them inside the
-        // center portrait's clearance — the overlap this budget
-        // exists to prevent — so the ring is simply not drawn.
-        return OrbitComposition(
-          radius: 0,
-          baseSize: 0,
-          center: Offset(width / 2, height / 2),
-          centerDiameter: compositionCenterDiameter,
-          tilt: compositionTilt,
-        );
-      }
+    final fitted = fit(_pillReserve);
+    if (fitted.size < _minViableSize) {
+      // No fit WITH the pill reserve reaches a viable portrait
+      // size in this box. Compose to the center alone. The
+      // alternative — dropping the reserve so the planets fit
+      // larger and letting the focused pill spill out of the
+      // box — is never taken: the pill carries the focused
+      // person's name and tap target, and a spilling pill can
+      // cover whatever the host places below the orbit (on My
+      // Circle, the focus-controls row and its Everyone roster
+      // chip). Painting sub-viable planets would also put them
+      // inside the center portrait's clearance — the overlap
+      // this budget exists to prevent — so the ring is simply
+      // not drawn.
+      return OrbitComposition(
+        radius: 0,
+        baseSize: 0,
+        center: Offset(width / 2, height / 2),
+        centerDiameter: compositionCenterDiameter,
+        tilt: compositionTilt,
+      );
     }
     final size = fitted.size;
     final radius = fitted.radius;
 
     // Center the ring in the vertical space that remains after
     // the back planets' headroom and the front planet + pill.
-    // The placement always reserves the pill, even when a short
-    // box forced the fit above to drop it, so the scene sits as
-    // high as the box allows. The focused planet may be the one
+    // The placement reserves the pill exactly as the fit did,
+    // so a painted pill is inside the box by construction. The
+    // focused planet may be the one
     // at the back (drift keeps the same person focused around
     // the whole ring), so the headroom uses the focused back
     // scale, not the plain one.
