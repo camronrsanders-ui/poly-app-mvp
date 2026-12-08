@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/messages/messages_screen.dart';
+import 'package:polycircle/services/profile_media_service.dart';
 
 Future<void> pumpMessages(
   WidgetTester tester, {
   required ConversationListLoader loadConnections,
   required ConversationListLoader loadBlockedUsers,
   OpenConversationAction? openConversation,
+  EnsureConversationAction? ensureConversation,
+  PickerPhotoLoader? loadVisiblePhotos,
 }) async {
   tester.view.physicalSize = const Size(1000, 1400);
   tester.view.devicePixelRatio = 1;
@@ -20,12 +23,28 @@ Future<void> pumpMessages(
           loadConnections: loadConnections,
           loadBlockedUsers: loadBlockedUsers,
           openConversation: openConversation,
+          ensureConversation: ensureConversation,
+          loadVisiblePhotos:
+              loadVisiblePhotos ?? (_) async => const <VisibleProfilePhoto>[],
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
 }
+
+Map<String, dynamic> connection({
+  required String uid,
+  required String name,
+  String? conversationId,
+  bool? active,
+}) =>
+    <String, dynamic>{
+      'uid': uid,
+      'displayName': name,
+      if (conversationId != null) 'conversationId': conversationId,
+      if (active != null) 'active': active,
+    };
 
 Map<String, dynamic> conversation({
   required String uid,
@@ -190,6 +209,223 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(loads, greaterThanOrEqualTo(2));
+    },
+  );
+
+  testWidgets(
+    'new message entry is labelled and visible with existing conversations',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+      );
+
+      expect(find.text('New message'), findsOneWidget);
+      expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'new message entry is reachable when the conversation list is empty',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          connection(uid: 'alex', name: 'Alex'),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+      );
+
+      expect(find.text('No conversations yet'), findsOneWidget);
+      expect(find.text('New message'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'picker lists a confirmed connection and creates its conversation once',
+    (tester) async {
+      final ensured = <String>[];
+      String? openedConversationId;
+      String? openedUid;
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          connection(uid: 'alex', name: 'Alex'),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        ensureConversation: (otherUid) async {
+          ensured.add(otherUid);
+          return 'chat-new';
+        },
+        openConversation: ({
+          required conversationId,
+          required otherUid,
+          required otherDisplayName,
+        }) async {
+          openedConversationId = conversationId;
+          openedUid = otherUid;
+        },
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Alex'), findsOneWidget);
+      expect(find.text('Connected to you'), findsOneWidget);
+
+      await tester.tap(find.text('Alex'));
+      await tester.pumpAndSettle();
+
+      expect(ensured, ['alex']);
+      expect(openedConversationId, 'chat-new');
+      expect(openedUid, 'alex');
+    },
+  );
+
+  testWidgets(
+    'picker reuses an existing conversation instead of creating a duplicate',
+    (tester) async {
+      var ensureCalls = 0;
+      final opened = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          connection(uid: 'alex', name: 'Alex', conversationId: 'chat-alex'),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        ensureConversation: (otherUid) async {
+          ensureCalls += 1;
+          return 'chat-duplicate';
+        },
+        openConversation: ({
+          required conversationId,
+          required otherUid,
+          required otherDisplayName,
+        }) async {
+          opened.add(conversationId);
+        },
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alex').last);
+      await tester.pumpAndSettle();
+
+      expect(ensureCalls, 0);
+      expect(opened, ['chat-alex']);
+    },
+  );
+
+  testWidgets(
+    'picker hides blocked and ended connections',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          connection(uid: 'alex', name: 'Alex'),
+          connection(uid: 'bailey', name: 'Bailey'),
+          connection(uid: 'casey', name: 'Casey', active: false),
+        ],
+        loadBlockedUsers: () async => [
+          <String, dynamic>{'blockedUid': 'bailey'},
+        ],
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Alex'), findsOneWidget);
+      expect(find.text('Bailey'), findsNothing);
+      expect(find.text('Casey'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'picker says so honestly when there are no connections yet',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => const <Map<String, dynamic>>[],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No connections yet'), findsOneWidget);
+      expect(find.textContaining('Discover or My Circle'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'picker says so honestly when every connection is blocked or ended',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          connection(uid: 'bailey', name: 'Bailey'),
+          connection(uid: 'casey', name: 'Casey', active: false),
+        ],
+        loadBlockedUsers: () async => [
+          <String, dynamic>{'blockedUid': 'bailey'},
+        ],
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No one available to message'), findsOneWidget);
+      expect(
+        find.text('Blocked or ended connections do not appear here.'),
+        findsOneWidget,
+      );
+      expect(find.text('Bailey'), findsNothing);
+      expect(find.text('Casey'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'picker load failure exposes a working retry action',
+    (tester) async {
+      var attempts = 0;
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async {
+          attempts += 1;
+          // Call 1 feeds the conversation list and succeeds. Call 2
+          // feeds the picker and fails; its retry (call 3) succeeds.
+          if (attempts == 2) {
+            throw StateError('temporary load failure');
+          }
+          return [
+            connection(uid: 'alex', name: 'Alex'),
+          ];
+        },
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+      );
+
+      await tester.tap(find.text('New message'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load your connections'), findsOneWidget);
+      expect(find.text('Alex'), findsNothing);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(attempts, 3);
+      expect(find.text('Alex'), findsOneWidget);
     },
   );
 }

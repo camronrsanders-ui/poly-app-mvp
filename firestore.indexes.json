@@ -55,6 +55,16 @@
       "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "senderUid", "order": "ASCENDING"},
+        {"fieldPath": "messageType", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
         {"fieldPath": "messageType", "order": "ASCENDING"},
         {"fieldPath": "plannedFor", "order": "ASCENDING"}
       ]
@@ -91,6 +101,14 @@
         {"fieldPath": "ownerUid", "order": "ASCENDING"},
         {"fieldPath": "recipientUid", "order": "ASCENDING"},
         {"fieldPath": "active", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "profile_passes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "fromUid", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
       ]
     },
     {
