@@ -429,6 +429,90 @@ void main() {
     },
   );
 
+  testWidgets(
+    'peek card anchors at the top of the stage: the same rect for '
+    'any held planet, clear of the scene center (founder Dec 8)',
+    (tester) async {
+      final focusedLog = <String>[];
+      final openedLog = <String>[];
+      await tester.pumpWidget(_testApp(
+        _orbit(
+          people: const [_ana, _bo, _cy, _di],
+          focusedLog: focusedLog,
+          openedLog: openedLog,
+        ),
+        reduceMotion: true,
+      ));
+      await tester.pumpAndSettle();
+
+      final orbitBox = find.byWidgetPredicate(
+        (widget) => widget.runtimeType.toString().startsWith(
+              'PolycircleSpatialOrbit',
+            ),
+      );
+      final orbitRect = tester.getRect(orbitBox);
+
+      Future<Rect> holdAndMeasure(String id) async {
+        final gesture = await tester.startGesture(_planetCenter(tester, id));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(_peekOverlay(), findsOneWidget);
+        final rect = tester.getRect(_peekOverlay());
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(_peekOverlay(), findsNothing);
+        return rect;
+      }
+
+      final boRect = await holdAndMeasure('bo');
+      final diRect = await holdAndMeasure('di');
+      // One consistent spot, whichever planet is held.
+      expect(diRect, boRect);
+      // Anchored at the top of the stage — below where a screen
+      // header would sit, never centered over the YOU planet at
+      // the scene's center: the card's top hugs the stage top,
+      // its bottom stays above the center point, and it stays
+      // horizontally centered as a glance card.
+      expect(boRect.top, orbitRect.top + 10);
+      expect(boRect.bottom, lessThan(orbitRect.center.dy));
+      expect(boRect.center.dx, orbitRect.center.dx);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'the world stays still behind an open peek card',
+    (tester) async {
+      final focusedLog = <String>[];
+      final openedLog = <String>[];
+      await tester.pumpWidget(_testApp(
+        _orbit(
+          people: const [_ana, _bo, _cy, _di],
+          focusedLog: focusedLog,
+          openedLog: openedLog,
+          cinematic: true,
+          continuousDrift: true,
+        ),
+      ));
+      await tester.pump(const Duration(seconds: 2));
+
+      final gesture = await tester.startGesture(_planetCenter(tester, 'bo'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(_peekOverlay(), findsOneWidget);
+      final cyBefore = _planetCenter(tester, 'cy');
+      final anaBefore = _planetCenter(tester, 'ana');
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(_peekOverlay(), findsOneWidget);
+      expect(_planetCenter(tester, 'cy'), cyBefore);
+      expect(_planetCenter(tester, 'ana'), anaBefore);
+      await gesture.up();
+      // No pumpAndSettle: with continuous drift the world never
+      // settles by design once the finger lifts.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_peekOverlay(), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   group('ThreeStatePersonPhoto (spec §6.1 states, as used by the peek)', () {
     Widget photoApp(Future<List<VisibleProfilePhoto>> future) {
       return MaterialApp(

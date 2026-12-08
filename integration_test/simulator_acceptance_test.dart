@@ -938,8 +938,30 @@ void main() {
       // S3: reach Jordan's chat safety controls. The popup-menu mitigation
       // from checkpoint 04a applies here too: pump bounded frames after
       // the tap, then wait for a menu item before tapping anything.
+      // The arrival into this chat only waited for the composer to
+      // EXIST, which happens while the route is still sliding in;
+      // the safety button's derived center then sits a few pixels
+      // off the right edge (run 48060827032 on 375x667: center
+      // x=378 in a 375-wide root) and the tap lands on nothing. At
+      // rest the button is fully on-screen — widget probes on this
+      // branch and on main both measure rect x 331-371, center
+      // x=351, hit-testable, menu opens — so first wait for the
+      // route to settle and the button to be hit-testable.
       Future<void> openConversationSafetyMenu() async {
-        await tester.tap(find.byTooltip('Conversation safety options'));
+        final safetyOptions = find.byTooltip(
+          'Conversation safety options',
+        );
+        await waitForForegroundRouteSettled(
+          tester,
+          safetyOptions,
+          description: 'conversation route before the safety menu',
+        );
+        await waitForFinder(
+          tester,
+          safetyOptions.hitTestable(),
+          description: 'settled conversation safety options button',
+        );
+        await tester.tap(safetyOptions);
         await pumpBounded(tester);
         await waitForFinder(
           tester,

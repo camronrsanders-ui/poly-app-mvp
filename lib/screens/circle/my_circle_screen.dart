@@ -3540,183 +3540,237 @@ class _SpatialHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final titleText = Text(
+      world.id == 'mine' ? 'MY CIRCLE' : world.name.toUpperCase(),
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.8,
+          ),
+    );
+    final subtitleText = Text(
+      world.subtitle,
+      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+    );
+    final titleColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        titleText,
+        const SizedBox(height: 3),
+        subtitleText,
+      ],
+    );
+    // The trailing controls wrap instead of overflowing:
+    // with both entries labeled (founder, 2026-12-07) the
+    // row no longer fits a 320px phone at 200% text scale
+    // on one line.
+    final countChip = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 6,
+      ),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '$count',
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+      ),
+    );
+    // Founder direction + refinement, 2026-12-07: the
+    // labeled Learn and Safety entries sit in this
+    // header too, high-contrast in the scene theme's
+    // onSurface (near-white) on the night sky — never
+    // muted purple-on-purple.
+    final learnEntry = LearnEntryButton(
+      onPressed: onLearn,
+      foregroundColor: colors.onSurface,
+    );
+    final safetyEntry = SafetyEntryButton(
+      onPressed: onSafety,
+      foregroundColor: colors.onSurface,
+    );
+    final entries = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        countChip,
+        learnEntry,
+        safetyEntry,
+      ],
+    );
+    // The narrow arrangement's right-hand stack: the same
+    // three entries in a column beside the title, so the
+    // subtitle below gets the full width on one or two
+    // lines instead of wrapping beside a horizontal strip.
+    final entriesColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        countChip,
+        learnEntry,
+        safetyEntry,
+      ],
+    );
+    final menu = PopupMenuButton<String>(
+      tooltip: 'Circle options',
+      onSelected: (value) {
+        if (value == 'conversation') {
+          onOpenCircleConversation?.call();
+        }
+
+        if (value == 'invite') {
+          onInviteToCircle?.call();
+        }
+
+        if (value == 'leave') {
+          onLeaveCircle?.call();
+        }
+
+        if (value == 'archive') {
+          onArchiveCircle?.call();
+        }
+
+        if (value == 'archived') {
+          onShowArchivedCircles?.call();
+        }
+
+        if (value == 'manage') {
+          onManage();
+        }
+      },
+      itemBuilder: (_) => [
+        if (onOpenCircleConversation != null)
+          const PopupMenuItem(
+            value: 'conversation',
+            child: Row(
               children: [
-                Text(
-                  world.id == 'mine' ? 'MY CIRCLE' : world.name.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.8,
-                      ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  world.subtitle,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                Icon(Icons.forum_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Circle conversation'),
                 ),
               ],
             ),
           ),
-          Flexible(
-            // The trailing controls wrap instead of overflowing:
-            // with both entries labeled (founder, 2026-12-07) the
-            // row no longer fits a 320px phone at 200% text scale
-            // on one line.
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 4,
-              runSpacing: 4,
+        if (onInviteToCircle != null)
+          const PopupMenuItem(
+            value: 'invite',
+            child: Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                  ),
-                ),
-                // Founder direction + refinement, 2026-12-07: the
-                // labeled Learn and Safety entries sit in this
-                // header too, high-contrast in the scene theme's
-                // onSurface (near-white) on the night sky — never
-                // muted purple-on-purple.
-                LearnEntryButton(
-                  onPressed: onLearn,
-                  foregroundColor: colors.onSurface,
-                ),
-                SafetyEntryButton(
-                  onPressed: onSafety,
-                  foregroundColor: colors.onSurface,
+                Icon(Icons.person_add_rounded),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Invite to this Circle'),
                 ),
               ],
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'Circle options',
-            onSelected: (value) {
-              if (value == 'conversation') {
-                onOpenCircleConversation?.call();
-              }
-
-              if (value == 'invite') {
-                onInviteToCircle?.call();
-              }
-
-              if (value == 'leave') {
-                onLeaveCircle?.call();
-              }
-
-              if (value == 'archive') {
-                onArchiveCircle?.call();
-              }
-
-              if (value == 'archived') {
-                onShowArchivedCircles?.call();
-              }
-
-              if (value == 'manage') {
-                onManage();
-              }
-            },
-            itemBuilder: (_) => [
-              if (onOpenCircleConversation != null)
-                const PopupMenuItem(
-                  value: 'conversation',
-                  child: Row(
-                    children: [
-                      Icon(Icons.forum_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Circle conversation'),
-                      ),
-                    ],
-                  ),
+        if (onLeaveCircle != null)
+          const PopupMenuItem(
+            value: 'leave',
+            child: Row(
+              children: [
+                Icon(Icons.logout_rounded),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Leave this Circle'),
                 ),
-              if (onInviteToCircle != null)
-                const PopupMenuItem(
-                  value: 'invite',
-                  child: Row(
-                    children: [
-                      Icon(Icons.person_add_rounded),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Invite to this Circle'),
-                      ),
-                    ],
-                  ),
+              ],
+            ),
+          ),
+        if (onArchiveCircle != null)
+          const PopupMenuItem(
+            value: 'archive',
+            child: Row(
+              children: [
+                Icon(Icons.archive_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Archive this Circle'),
                 ),
-              if (onLeaveCircle != null)
-                const PopupMenuItem(
-                  value: 'leave',
-                  child: Row(
-                    children: [
-                      Icon(Icons.logout_rounded),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Leave this Circle'),
-                      ),
-                    ],
-                  ),
+              ],
+            ),
+          ),
+        if (onShowArchivedCircles != null)
+          const PopupMenuItem(
+            value: 'archived',
+            child: Row(
+              children: [
+                Icon(Icons.inventory_2_outlined),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Archived Circles'),
                 ),
-              if (onArchiveCircle != null)
-                const PopupMenuItem(
-                  value: 'archive',
-                  child: Row(
-                    children: [
-                      Icon(Icons.archive_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Archive this Circle'),
-                      ),
-                    ],
-                  ),
-                ),
-              if (onShowArchivedCircles != null)
-                const PopupMenuItem(
-                  value: 'archived',
-                  child: Row(
-                    children: [
-                      Icon(Icons.inventory_2_outlined),
-                      SizedBox(width: 10),
-                      Expanded(
-                        child: Text('Archived Circles'),
-                      ),
-                    ],
-                  ),
-                ),
-              const PopupMenuItem(
-                value: 'manage',
-                child: Row(
-                  children: [
-                    Icon(Icons.tune_rounded),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text('Manage relationships'),
-                    ),
-                  ],
-                ),
+              ],
+            ),
+          ),
+        const PopupMenuItem(
+          value: 'manage',
+          child: Row(
+            children: [
+              Icon(Icons.tune_rounded),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text('Manage relationships'),
               ),
             ],
           ),
-        ],
+        ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // The compact switch keys off the SCREEN width, not
+          // this padded box: at a 360px screen the padding would
+          // otherwise read ~328 and take the stacked path,
+          // growing the header and starving the stage.
+          if (MediaQuery.sizeOf(context).width >= 360) {
+            return Row(
+              children: [
+                Expanded(child: titleColumn),
+                Flexible(child: entries),
+                menu,
+              ],
+            );
+          }
+          // Narrow phones: in the Row layout the entries and
+          // the menu squeeze the title column until the
+          // subtitle wraps to many lines, and the header alone
+          // eats the body — at 320px wide inside the app shell
+          // the header, controls and focus glass together are
+          // taller than the body before any stage is counted,
+          // so the focus panel's View action cannot fit above
+          // the fold at any stage height (the checkpoint-04
+          // failure at the Android acceptance geometry).
+          // Stack instead: the title beside the entries
+          // column and the menu, the subtitle at full width
+          // beneath. Every element is unchanged; only the
+          // arrangement below 360px differs.
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: titleText),
+                  entriesColumn,
+                  menu,
+                ],
+              ),
+              const SizedBox(height: 3),
+              subtitleText,
+            ],
+          );
+        },
       ),
     );
   }
@@ -4191,6 +4245,17 @@ class _FocusedPersonGlass extends StatelessWidget {
                     children: [details, const SizedBox(height: 8), actions],
                   )
                 : Row(
+                    // Below 360px the details column runs tall
+                    // and centering the stacked actions against
+                    // it pushes View's tap point down by half
+                    // the height difference — at the Android
+                    // acceptance geometry (320px in the shell)
+                    // that alone puts View below the fold at
+                    // any stage height. Top-align the actions
+                    // there; the panel's content is unchanged.
+                    crossAxisAlignment: MediaQuery.sizeOf(context).width < 360
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
                     children: [
                       Expanded(child: details),
                       // The Wrap is a non-flex child of this Row,
@@ -4250,55 +4315,76 @@ class _OrbitFocusControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                tooltip: 'Previous person',
-                onPressed: canStep ? onPrevious : null,
-                icon: const Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: canOpenRoster ? onShowEveryone : null,
-                icon: const Icon(
-                  Icons.people_alt_rounded,
-                ),
-                label: Text(
-                  'Everyone · $totalCount',
-                ),
-              ),
-              IconButton(
-                tooltip: 'Next person',
-                onPressed: canStep ? onNext : null,
-                icon: const Icon(
-                  Icons.arrow_forward_ios_rounded,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (onToggleSceneMotion != null)
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: IconButton.filledTonal(
-              tooltip: sceneMotionPaused
-                  ? 'Resume scene motion'
-                  : 'Pause scene motion',
-              onPressed: sceneMotionControlEnabled ? onToggleSceneMotion : null,
-              icon: Icon(
-                sceneMotionPaused
-                    ? Icons.play_arrow_rounded
-                    : Icons.pause_rounded,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Below 360px the strip's three controls no longer
+        // fit on one line and the Wrap drops the Next button
+        // to a second row, doubling the strip's height —
+        // height the short-stage layout cannot spare at the
+        // Android acceptance geometry (320px in the shell).
+        // The Everyone chip takes compact horizontal padding
+        // there so the strip stays on one row; every control
+        // and label is unchanged.
+        final compact = MediaQuery.sizeOf(context).width < 360;
+        return Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: 'Previous person',
+                    onPressed: canStep ? onPrevious : null,
+                    icon: const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: canOpenRoster ? onShowEveryone : null,
+                    style: compact
+                        ? TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                            ),
+                          )
+                        : null,
+                    icon: const Icon(
+                      Icons.people_alt_rounded,
+                    ),
+                    label: Text(
+                      'Everyone · $totalCount',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Next person',
+                    onPressed: canStep ? onNext : null,
+                    icon: const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-      ],
+            if (onToggleSceneMotion != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: IconButton.filledTonal(
+                  tooltip: sceneMotionPaused
+                      ? 'Resume scene motion'
+                      : 'Pause scene motion',
+                  onPressed:
+                      sceneMotionControlEnabled ? onToggleSceneMotion : null,
+                  icon: Icon(
+                    sceneMotionPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

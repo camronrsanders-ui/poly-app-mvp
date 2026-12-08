@@ -748,7 +748,15 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // Exactly one haptic for the whole gesture: the peek appearing.
     HapticFeedback.selectionClick();
     _suppressTap = true;
-    setState(() => _peekItemId = id);
+    // The open card freezes the world (founder spec): the pointer
+    // being down already stopped the idle drift, and any entrance
+    // sway still in flight is folded in at its current position —
+    // nothing rotates or drifts behind a glance.
+    _idleDrift.stop();
+    setState(() {
+      if (_ambientEngaged) _consumeAmbient();
+      _peekItemId = id;
+    });
   }
 
   void _peekPointerMove(PointerMoveEvent event) {
@@ -1775,10 +1783,19 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                     // semantics (OrbitPeekCard carries both), and
                     // instant under Reduced Motion — peek is not
                     // a motion effect, so it still works there.
+                    // Founder placement (Dec 8): the card anchors
+                    // at ONE fixed spot at the top of the stage —
+                    // the same rect whichever planet is held,
+                    // below the screen's header band (never over
+                    // its Safety entry), and never centered over
+                    // the YOU planet at the scene's center.
                     if (peekItem != null)
-                      Positioned.fill(
+                      Positioned(
+                        top: 10,
+                        left: 0,
+                        right: 0,
                         child: Align(
-                          alignment: Alignment.center,
+                          alignment: Alignment.topCenter,
                           child: KeyedSubtree(
                             key: const ValueKey('orbit-peek-overlay'),
                             child: _reduceMotion
