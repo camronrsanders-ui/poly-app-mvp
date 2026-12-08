@@ -57,7 +57,7 @@ class _GateHarnessState extends State<_GateHarness> {
           ),
           Expanded(
             child: ListView.builder(
-              cacheExtent: 250,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(250),
               itemCount: _ids.length,
               itemBuilder: (context, index) {
                 final id = _ids[index];
