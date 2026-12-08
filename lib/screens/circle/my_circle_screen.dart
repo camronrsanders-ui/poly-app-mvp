@@ -449,26 +449,28 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// below the fold at the initial scroll offset — present in
   /// the tree but never hit-testable, which is exactly what
   /// the live acceptance journey waits for at checkpoint 04.)
-  /// So the stage that keeps View inside the body — with the
-  /// controls row, and the Everyone roster chip in it, fully
-  /// above it — is: body content height − (header + dock) −
-  /// controls height − the measured distance from the glass's
-  /// top to View's bottom edge − a 12px margin, all measured
-  /// in this same post-frame moment, while the plain layout
-  /// is still on screen. The clearance is measured on the
-  /// rendered action, not derived from the glass's height:
-  /// clearing the full glass starves the stage below the
-  /// composition's viability height at marginal sizes, and
-  /// clearing half of it leaves View below the fold. When
-  /// the action cannot be measured in this frame the
-  /// clearance falls back to the full glass height — the
-  /// stage yields before a control does. That is the stage
-  /// height latched here (capped at the usual 300, floored
-  /// at zero): every control stays on screen and tappable
-  /// at the initial scroll offset. The formula uses
-  /// positions, not the measured stage height, so it stays
-  /// exact even when the plain column overflowed and the
-  /// stage was clamped to zero.
+  /// So the stage that keeps View's tap point inside the
+  /// body — with the controls row, and the Everyone roster
+  /// chip in it, fully above it — is: body content height −
+  /// (header + dock) − controls height − the measured
+  /// distance from the glass's top to View's center − a 12px
+  /// margin, all measured in this same post-frame moment,
+  /// while the plain layout is still on screen. The
+  /// clearance is measured on the rendered action, not
+  /// derived from the glass's height: clearing to View's
+  /// bottom edge (or the full glass) starves the stage
+  /// below the composition's viability height at marginal
+  /// sizes, and clearing half the glass leaves View's tap
+  /// point below the fold. When the action cannot be
+  /// measured in this frame the clearance falls back to
+  /// half the glass height — the original formula. That is
+  /// the stage height latched here (capped at the usual
+  /// 300, floored at zero — the stage yields before a
+  /// control does): every control stays on screen and
+  /// tappable at the initial scroll offset. The formula
+  /// uses positions, not the measured stage height, so it
+  /// stays exact even when the plain column overflowed and
+  /// the stage was clamped to zero.
   void _reportStageHeight(BuildContext stageContext, double height) {
     if (_shortStage || height >= OrbitComposition.minViableHeight) {
       return;
@@ -497,24 +499,31 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         final headerDock =
             stageObject.localToGlobal(Offset.zero).dy - contentTop;
         // The distance from the glass's top to the View
-        // action's bottom, measured on the rendered panel:
+        // action's CENTER, measured on the rendered panel:
         // the stage must clear exactly that much glass, no
-        // more (a taller allowance starves the stage below
-        // the composition's viability height) and no less
-        // (View would sit below the fold). Falls back to the
-        // full glass height when the action is not measurable
-        // in this frame — the stage yields first, always.
-        var glassClearance = glassObject.size.height;
+        // more (a taller allowance — the full glass, or the
+        // distance to View's bottom edge — starves the stage
+        // below the composition's viability height at
+        // marginal sizes) and no less (View's tap point would
+        // sit below the fold, which is exactly the live
+        // acceptance failure: a tap lands on the center, and
+        // hit-testability is judged there). This is the
+        // measured form of the original half-glass formula,
+        // which was exact only while View sat at the glass's
+        // center. Falls back to half the glass height — the
+        // original formula — when the action is not
+        // measurable in this frame.
+        var glassClearance = glassObject.size.height / 2;
         final viewObject = _viewActionKey.currentContext?.findRenderObject();
         if (viewObject is RenderBox && viewObject.hasSize) {
-          final viewBottom = viewObject
+          final viewCenter = viewObject
                   .localToGlobal(
-                    Offset(0, viewObject.size.height),
+                    Offset(0, viewObject.size.height / 2),
                   )
                   .dy -
               glassObject.localToGlobal(Offset.zero).dy;
-          if (viewBottom > 0 && viewBottom < glassClearance) {
-            glassClearance = viewBottom;
+          if (viewCenter > 0) {
+            glassClearance = viewCenter;
           }
         }
         orbitHeight = contentHeight -

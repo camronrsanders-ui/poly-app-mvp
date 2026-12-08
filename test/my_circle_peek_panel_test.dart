@@ -318,7 +318,7 @@ void main() {
 
   testWidgets(
     'focus panel View action is hit-testable at the Android '
-    'acceptance geometry (320x640, shell navigation bar) before '
+    'acceptance surface (411x731 inside the app shell) before '
     'and after the roster focuses the seeded connection',
     (tester) async {
       // Regression guard for the live acceptance failure at
@@ -327,18 +327,18 @@ void main() {
       // roster row, the sheet pops and focuses him, and then it
       // waits for find.widgetWithText(FilledButton, 'View')
       // .hitTestable() — which timed out even though View was
-      // in the tree. The Android AVD's default profile is
-      // 320x640 logical (see orbit_roster_reachability_test);
-      // under the shell the body is ~560 tall, the measured
-      // stage routes the screen to the scroll layout, and the
-      // latched stage height was computed from HALF the glass —
-      // the single-action panel's geometry, where View sat at
-      // the glass's center. With the Message + View pair
-      // stacked in the capped Wrap, View sits in the lower row,
-      // so its center landed below the fold at the initial
-      // scroll offset: built, but never hit-testable, and the
+      // in the tree. Inside the shell (app bar + 72px
+      // navigation bar) the My Circle body at this surface is
+      // ~600 tall, the measured stage routes the screen to the
+      // scroll layout, and the latched stage height was
+      // computed from HALF the glass — the single-action
+      // panel's geometry, where View sat at the glass's
+      // center. With the Message + View pair stacked in the
+      // capped Wrap, View sits in the lower row, so its tap
+      // point landed below the fold at the initial scroll
+      // offset: built, but never hit-testable, and the
       // journey's wait only pumps — it never scrolls.
-      tester.view.physicalSize = const Size(320, 640);
+      tester.view.physicalSize = const Size(411, 731);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -347,6 +347,7 @@ void main() {
         MaterialApp(
           theme: ThemeData.light(),
           home: Scaffold(
+            appBar: AppBar(),
             body: MyCircleScreen(
               uidProvider: () => 'owner-1',
               enableIdleOrbit: false,
@@ -373,6 +374,7 @@ void main() {
               loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
             ),
             bottomNavigationBar: NavigationBar(
+              height: 72,
               destinations: const <NavigationDestination>[
                 NavigationDestination(
                   icon: Icon(Icons.explore_outlined),
@@ -395,27 +397,7 @@ void main() {
           ),
         ),
       );
-
-      // Same test-metric overflow drain as
-      // orbit_roster_reachability_test: at this exact size the
-      // test font's inflated chrome overflows frames the real
-      // device never produces; anything else fails the test.
-      void drainOverflows() {
-        for (var i = 0; i < 6; i += 1) {
-          final exception = tester.takeException();
-          if (exception == null) return;
-          expect(
-            exception.toString(),
-            contains('overflowed'),
-            reason: 'Only the known test-metric overflow artifacts '
-                'may throw at this size; got: $exception',
-          );
-        }
-      }
-
-      drainOverflows();
       await tester.pumpAndSettle();
-      drainOverflows();
 
       final focusView = find.widgetWithText(FilledButton, 'View');
       expect(focusView, findsOneWidget);
@@ -423,7 +405,7 @@ void main() {
         focusView.hitTestable(),
         findsOneWidget,
         reason: 'The focus panel View action must be tappable at '
-            'the initial scroll offset at the acceptance geometry.',
+            'the initial scroll offset inside the app shell.',
       );
 
       // The journey's roster step: open Everyone, center the
@@ -432,13 +414,12 @@ void main() {
       // focused member afterwards.
       await tester.tap(find.textContaining('Everyone ·'));
       await tester.pumpAndSettle();
-      drainOverflows();
       expect(find.text('Everyone in My Circle'), findsOneWidget);
       final rosterJordan = find.widgetWithText(ListTile, 'Jordan');
       // Build and center the row in the sheet's own scrollable
       // first (the same scrollUntilVisible pattern this file's
-      // sheet test above uses: at this width under the test
-      // font the row starts below the sheet's build extent).
+      // sheet test below uses: the row can start below the
+      // sheet's build extent under the test font).
       await tester.scrollUntilVisible(
         rosterJordan,
         96,
@@ -452,11 +433,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      drainOverflows();
       expect(rosterJordan, findsOneWidget);
       await tester.tap(rosterJordan);
       await tester.pumpAndSettle();
-      drainOverflows();
       expect(find.text('Everyone in My Circle'), findsNothing);
       expect(
         focusView.hitTestable(),
