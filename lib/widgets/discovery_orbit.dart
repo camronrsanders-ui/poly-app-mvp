@@ -909,6 +909,10 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                   const SizedBox(width: 8),
                   Text(
                     'WORLD PREVIEW',
+                    // Fixed-size eyebrow label inside a fixed-width
+                    // preview card: at a 200% system text scale it
+                    // otherwise overflows the card's header row.
+                    textScaler: TextScaler.noScaling,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: const Color(0xFFC5A8DA),
                           fontWeight: FontWeight.w800,
@@ -1208,25 +1212,33 @@ class _DiscoveryCenter extends StatelessWidget {
                     ),
                   ],
                 ),
-                child: const Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.auto_awesome,
-                      color: Color(0xFFE8D1FF),
-                      size: 15,
-                    ),
-                    SizedBox(height: 1),
-                    Text(
-                      'YOU',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.4,
+                // The orb is a fixed-size decorative marker: its
+                // icon + micro-label are fitted, never scaled past
+                // the orb, so a large system text scale cannot
+                // overflow the circle.
+                child: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.auto_awesome,
+                        color: Color(0xFFE8D1FF),
+                        size: 15,
                       ),
-                    ),
-                  ],
+                      SizedBox(height: 1),
+                      Text(
+                        'YOU',
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],

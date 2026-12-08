@@ -10,6 +10,7 @@ import {
 import {assertCanReceiveNewConnection} from './connection_eligibility';
 import {checkInDocIdsForAccountDeletion} from './connection_check_in_fields';
 import {candidateMatchesPreferences} from './discovery_preferences';
+import {consumeDiscoverDecision} from './entitlement_limits';
 import {
   distanceMiles,
   normalizeDiscoveryRadius,
@@ -391,6 +392,11 @@ export const likeProfile = onCall(
     // Charge the caller before any target-specific lookup so invalid/inactive UID
     // probing cannot bypass the request budget.
     await consumeRateLimit(uid, 'like', 120, 60 * 60_000);
+    // Product limit, separate from the anti-abuse budget above: an interest
+    // is a Discover decision and counts toward the caller's rolling-24-hour
+    // tier limit (D10), shared with Pass so the two cannot each spend a
+    // separate allowance.
+    await consumeDiscoverDecision(db, uid);
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);
@@ -819,6 +825,7 @@ export const deleteMyAccount = onCall(
       writer.delete(db.collection('profiles').doc(uid));
       writer.delete(db.collection('member_locations').doc(uid));
       writer.delete(db.collection('_discover_sessions').doc(uid));
+      writer.delete(db.collection('_discover_decisions').doc(uid));
       for (const action of [
         'discover', 'discover_location', 'like', 'pass', 'conversation', 'connections_list', 'circle_view', 'delete_account',
         'block', 'unblock', 'block_list', 'unmatch', 'report', 'data_snapshot',
