@@ -142,6 +142,8 @@ class GroupChatThread {
     required this.messages,
     required this.members,
     required this.hasMore,
+    this.nextBeforeMs,
+    this.nextBeforeId,
   });
 
   final String groupId;
@@ -150,6 +152,15 @@ class GroupChatThread {
   final List<GroupMessage> messages;
   final List<GroupMember> members;
   final bool hasMore;
+
+  /// Cursor for the next older page: the creation time and document
+  /// id of the last RAW message of this page, before the backend's
+  /// join-forward and blocked filtering. Null when the page was
+  /// empty. Passing both back as beforeMs/beforeId resumes strictly
+  /// after that document, so same-timestamp messages are never
+  /// skipped or repeated across pages.
+  final int? nextBeforeMs;
+  final String? nextBeforeId;
 }
 
 class GroupMessage {
@@ -202,6 +213,8 @@ class CircleConversationThread {
     required this.messages,
     required this.members,
     required this.hasMore,
+    this.nextBeforeMs,
+    this.nextBeforeId,
   });
 
   final String circleId;
@@ -209,6 +222,10 @@ class CircleConversationThread {
   final List<GroupMessage> messages;
   final List<GroupMember> members;
   final bool hasMore;
+
+  /// Cursor for the next older page — see [GroupChatThread].
+  final int? nextBeforeMs;
+  final String? nextBeforeId;
 }
 
 /// Client for the backend-only group messaging callables. Like the
@@ -265,6 +282,7 @@ class GroupMessagingService {
   Future<CircleConversationThread> listCircleConversationMessages(
     String circleId, {
     int? beforeMs,
+    String? beforeId,
     int? limit,
   }) async {
     _requireUid();
@@ -272,6 +290,7 @@ class GroupMessagingService {
     final result = await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
     });
     final rawMessages = result.data['messages'];
@@ -295,6 +314,8 @@ class GroupMessagingService {
               .toList(growable: false)
           : const [],
       hasMore: result.data['hasMore'] == true,
+      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeId: result.data['nextBeforeId']?.toString(),
     );
   }
 
@@ -372,6 +393,7 @@ class GroupMessagingService {
   Future<GroupChatThread> listGroupChatMessages(
     String groupId, {
     int? beforeMs,
+    String? beforeId,
     int? limit,
   }) async {
     _requireUid();
@@ -379,6 +401,7 @@ class GroupMessagingService {
     final result = await callable.call<Map<String, dynamic>>({
       'groupId': groupId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
     });
     final rawMessages = result.data['messages'];
@@ -403,6 +426,8 @@ class GroupMessagingService {
               .toList(growable: false)
           : const [],
       hasMore: result.data['hasMore'] == true,
+      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeId: result.data['nextBeforeId']?.toString(),
     );
   }
 

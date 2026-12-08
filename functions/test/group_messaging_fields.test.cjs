@@ -10,6 +10,7 @@ const {
   filterBlockedMembers,
   filterBlockedMessages,
   filterMessagesFromJoinForward,
+  groupMessagePageCursor,
   groupMessagePreview,
   groupTextAllowed,
   hasAnyBlockedPair,
@@ -515,5 +516,36 @@ test('filterGroupInvitesForViewer omits invites from inviters blocked with the v
   assert.deepEqual(
     filterGroupInvitesForViewer(invites, new Set(['someone-else'])),
     invites,
+  );
+});
+
+test('page cursor comes from the last RAW view of the page', () => {
+  const view = (id, at) => ({messageId: id, senderUid: 'alice', text: 'x', createdAtMs: at});
+  // Empty page: no cursor.
+  assert.deepEqual(groupMessagePageCursor([]), {
+    nextBeforeMs: null,
+    nextBeforeId: null,
+  });
+  // Ordinary page: the tail view, in page order (newest first).
+  assert.deepEqual(
+    groupMessagePageCursor([view('m3', 3000), view('m2', 2000), view('m1', 1000)]),
+    {nextBeforeMs: 1000, nextBeforeId: 'm1'},
+  );
+  // A tail that every visibility filter would drop (here: older
+  // than a 1500 join time, so join-forward filtering removes it)
+  // still anchors the cursor — the cursor is computed from the raw
+  // page precisely so filtered tails advance it.
+  const rawPage = [view('m9', 9000), view('m8', 1200)];
+  const visible = filterMessagesFromJoinForward(rawPage, 1500);
+  assert.deepEqual(visible.map((m) => m.messageId), ['m9']);
+  assert.deepEqual(groupMessagePageCursor(rawPage), {
+    nextBeforeMs: 1200,
+    nextBeforeId: 'm8',
+  });
+  // Same-timestamp tail: the id half of the cursor is what lets the
+  // next page resume inside the shared timestamp.
+  assert.deepEqual(
+    groupMessagePageCursor([view('mb', 5000), view('ma', 5000)]),
+    {nextBeforeMs: 5000, nextBeforeId: 'ma'},
   );
 });

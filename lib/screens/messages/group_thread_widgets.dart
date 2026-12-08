@@ -103,19 +103,37 @@ class GroupThreadList extends StatelessWidget {
     required this.messages,
     required this.currentUid,
     required this.senderNameFor,
+    this.hasMoreEarlier = false,
+    this.loadingEarlier = false,
+    this.earlierLoadFailed = false,
+    this.onLoadEarlier,
   });
 
   final List<GroupMessage> messages;
   final String currentUid;
   final String Function(String senderUid) senderNameFor;
 
+  /// Paging affordance for older history. The list is reversed —
+  /// the newest message sits at the bottom — so the "load earlier"
+  /// control renders as the final item, which is the visual top.
+  /// Because the scroll offset is anchored to the newest end,
+  /// prepending older pages never shifts what is on screen.
+  final bool hasMoreEarlier;
+  final bool loadingEarlier;
+  final bool earlierLoadFailed;
+  final VoidCallback? onLoadEarlier;
+
+  bool get _showEarlierControl =>
+      onLoadEarlier != null && (hasMoreEarlier || earlierLoadFailed);
+
   @override
   Widget build(BuildContext context) {
     return ListView.builder(
       reverse: true,
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      itemCount: messages.length,
+      itemCount: messages.length + (_showEarlierControl ? 1 : 0),
       itemBuilder: (context, index) {
+        if (index == messages.length) return _buildEarlierControl(context);
         final message = messages[messages.length - 1 - index];
         return GroupMessageBubble(
           message: message,
@@ -123,6 +141,57 @@ class GroupThreadList extends StatelessWidget {
           isMine: message.senderUid == currentUid,
         );
       },
+    );
+  }
+
+  Widget _buildEarlierControl(BuildContext context) {
+    final semantic = PolycircleColors.of(context);
+    if (loadingEarlier) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              'Loading earlier messages…',
+              style: TextStyle(color: semantic.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+    if (earlierLoadFailed) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'Could not load earlier messages',
+              style: TextStyle(color: semantic.textSecondary),
+            ),
+            TextButton(
+              onPressed: onLoadEarlier,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Center(
+        child: TextButton(
+          onPressed: onLoadEarlier,
+          child: const Text('Load earlier messages'),
+        ),
+      ),
     );
   }
 }

@@ -18,6 +18,12 @@ typedef GroupChatLoader = Future<GroupChatThread> Function(
   String groupId,
 );
 
+typedef GroupChatPageLoader = Future<GroupChatThread> Function(
+  String groupId, {
+  int? beforeMs,
+  String? beforeId,
+});
+
 typedef GroupChatSender = Future<void> Function({
   required String groupId,
   required String text,
@@ -54,6 +60,7 @@ class GroupChatScreen extends StatefulWidget {
     this.groupName,
     this.currentUid,
     this.loader,
+    this.pageLoader,
     this.sender,
     this.invitesLoader,
     this.leaveAction,
@@ -67,6 +74,7 @@ class GroupChatScreen extends StatefulWidget {
   final String? groupName;
   final String? currentUid;
   final GroupChatLoader? loader;
+  final GroupChatPageLoader? pageLoader;
   final GroupChatSender? sender;
   final GroupChatInvitesLoader? invitesLoader;
   final GroupChatLeaveAction? leaveAction;
@@ -116,6 +124,27 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   /// list. The members sheet simply shows the last known invites.
   List<GroupChatInvite> _invites = const [];
   Timer? _refreshTimer;
+
+  /// Earlier history, paged in through the "Load earlier messages"
+  /// control and merged with the head thread by message id. Kept
+  /// apart from [_thread] so a head refresh — which re-reads only
+  /// the newest page — can never discard history the member
+  /// explicitly paged in.
+  List<GroupMessage> _earlierMessages = const [];
+
+  /// The paging cursor chain. It is seeded from the FIRST
+  /// successful thread load and advanced only by the page loader:
+  /// head refreshes never touch it, because a refresh's
+  /// nextBefore* describes the newest page's tail, not the frontier
+  /// of paged history. The cursor itself is the last RAW message
+  /// of a page (the backend computes it before filtering), so a
+  /// page whose messages all filter out still advances it.
+  bool _pagingSeeded = false;
+  bool _hasMoreEarlier = false;
+  int? _nextBeforeMs;
+  String? _nextBeforeId;
+  bool _loadingEarlier = false;
+  bool _earlierLoadFailed = false;
 
   /// The idempotency id minted for the composer's current draft,
   /// plus the exact text it was minted for. A retry of the same
@@ -227,6 +256,12 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         _thread = thread;
         _loadError = null;
         _refreshFailed = false;
+        if (!_pagingSeeded) {
+          _pagingSeeded = true;
+          _hasMoreEarlier = thread.hasMore;
+          _nextBeforeMs = thread.nextBeforeMs;
+          _nextBeforeId = thread.nextBeforeId;
+        }
       });
       unawaited(_loadInvites());
     } catch (error) {
@@ -239,6 +274,111 @@ class _GroupChatScreenState extends State<GroupChatScreen>
 
   Future<void> _refresh() => _startLoad();
 
+  Future<GroupChatThread> _fetchEarlierPage() {
+    if (widget.pageLoader != null) {
+      return widget.pageLoader!(
+        widget.groupId,
+        beforeMs: _nextBeforeMs,
+        beforeId: _nextBeforeId,
+      );
+    }
+    return _serviceOrCreate.listGroupChatMessages(
+      widget.groupId,
+      beforeMs: _nextBeforeMs,
+      beforeId: _nextBeforeId,
+    );
+  }
+
+  /// Loads the next page of earlier history and merges it in. Runs
+  /// on its own track: it neither cancels nor is cancelled by the
+  /// head loads, and a failed page load is a small inline retry —
+  /// never a thread error. A page whose messages all filtered out
+  /// server-side (blocked senders, pre-join history) still advanced
+  /// the raw cursor, so fetching continues until something visible
+  /// arrives or history ends — bounded per tap so a long filtered
+  /// stretch cannot spin against the backend's rate limit.
+  Future<void> _loadEarlier() async {
+    if (_loadingEarlier || !_hasMoreEarlier || _thread == null) return;
+    if (widget.pageLoader == null && widget.loader != null) {
+      // An injected head loader with no page double (widget tests)
+      // has no paging source to read; the control simply retires.
+      setState(() => _hasMoreEarlier = false);
+      return;
+    }
+    setState(() {
+      _loadingEarlier = true;
+      _earlierLoadFailed = false;
+    });
+    try {
+      var pagesFetched = 0;
+      var addedVisible = false;
+      while (mounted &&
+          _thread != null &&
+          _hasMoreEarlier &&
+          !addedVisible &&
+          pagesFetched < 10) {
+        final page = await _fetchEarlierPage();
+        if (!mounted || _thread == null) return;
+        pagesFetched++;
+        final knownIds = <String>{
+          for (final message in _thread!.messages) message.messageId,
+          for (final message in _earlierMessages) message.messageId,
+        };
+        final fresh = page.messages
+            .where((message) => !knownIds.contains(message.messageId))
+            .toList(growable: false);
+        setState(() {
+          if (fresh.isNotEmpty) {
+            _earlierMessages = _mergeMessages(_earlierMessages, fresh);
+          }
+          _hasMoreEarlier = page.hasMore;
+          _nextBeforeMs = page.nextBeforeMs;
+          _nextBeforeId = page.nextBeforeId;
+        });
+        addedVisible = fresh.isNotEmpty;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (_isAccessDenied(error)) {
+        _applyLoadError(error);
+      } else {
+        setState(() => _earlierLoadFailed = true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingEarlier = false);
+      } else {
+        _loadingEarlier = false;
+      }
+    }
+  }
+
+  /// Merges two message lists by id (later copies win) and orders
+  /// them oldest-first, breaking same-timestamp ties by id so the
+  /// order is stable across pages.
+  List<GroupMessage> _mergeMessages(
+    List<GroupMessage> first,
+    List<GroupMessage> second,
+  ) {
+    final byId = <String, GroupMessage>{
+      for (final message in first) message.messageId: message,
+      for (final message in second) message.messageId: message,
+    };
+    final merged = byId.values.toList(growable: false);
+    merged.sort((a, b) {
+      final byTime = a.createdAtMs.compareTo(b.createdAtMs);
+      return byTime != 0 ? byTime : a.messageId.compareTo(b.messageId);
+    });
+    return merged;
+  }
+
+  /// The messages on screen: the head thread merged with every
+  /// paged-in earlier page, deduped by id.
+  List<GroupMessage> _visibleMessages(GroupChatThread thread) {
+    if (_earlierMessages.isEmpty) return thread.messages;
+    return _mergeMessages(_earlierMessages, thread.messages);
+  }
+
   void _applyLoadError(Object error) {
     if (_isAccessDenied(error)) {
       // Membership or permission ended (left the group, group
@@ -247,6 +387,12 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       setState(() {
         _thread = null;
         _invites = const [];
+        _earlierMessages = const [];
+        _pagingSeeded = false;
+        _hasMoreEarlier = false;
+        _nextBeforeMs = null;
+        _nextBeforeId = null;
+        _earlierLoadFailed = false;
         _loadError = error;
         _refreshFailed = false;
       });
@@ -384,6 +530,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     );
   }
 
+
   /// A successful block hides the member locally at once. The
   /// refresh that follows a block can fail transiently, and the
   /// retained last-good thread must never keep a blocked member's
@@ -406,6 +553,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
             if (member.uid != uid) member,
         ],
         hasMore: thread.hasMore,
+        nextBeforeMs: thread.nextBeforeMs,
+        nextBeforeId: thread.nextBeforeId,
       );
     });
   }
@@ -446,6 +595,17 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     }
     if (!mounted) return;
     _forgetBlockedMember(member.uid);
+    // Paged-in history was filtered when it was fetched; drop the
+    // blocked sender's earlier messages now so the block takes
+    // effect over the whole visible thread, not just the head page
+    // the coming refresh re-reads.
+    if (_earlierMessages.any((message) => message.senderUid == member.uid)) {
+      setState(() {
+        _earlierMessages = _earlierMessages
+            .where((message) => message.senderUid != member.uid)
+            .toList(growable: false);
+      });
+    }
     Navigator.of(context).pop();
     _showMessage('Member blocked.');
     await _refresh();
@@ -813,10 +973,11 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   }
 
   Widget _buildThread(PolycircleColors semantic, GroupChatThread thread) {
+    final messages = _visibleMessages(thread);
     return Column(
       children: [
         Expanded(
-          child: thread.messages.isEmpty
+          child: messages.isEmpty && !_hasMoreEarlier
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(AppSpacing.xl),
@@ -849,9 +1010,14 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                   ),
                 )
               : GroupThreadList(
-                  messages: thread.messages,
+                  messages: messages,
                   currentUid: _currentUid,
-                  senderNameFor: (senderUid) => _senderName(senderUid, thread),
+                  senderNameFor: (senderUid) =>
+                      _senderName(senderUid, thread),
+                  hasMoreEarlier: _hasMoreEarlier,
+                  loadingEarlier: _loadingEarlier,
+                  earlierLoadFailed: _earlierLoadFailed,
+                  onLoadEarlier: () => unawaited(_loadEarlier()),
                 ),
         ),
         if (_refreshFailed)

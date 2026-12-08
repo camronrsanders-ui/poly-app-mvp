@@ -220,6 +220,26 @@ export function toGroupMessageView(
   };
 }
 
+export interface GroupMessagePageCursor {
+  nextBeforeMs: number | null;
+  nextBeforeId: string | null;
+}
+
+/// The cursor for the next older page of a thread, taken from the
+/// last RAW view of the current page — before join-forward and
+/// blocked filtering are applied. A page whose messages all filter
+/// out must still advance the cursor: deriving it from the visible
+/// messages instead would re-serve the same filtered page forever
+/// (or end history early at a filtered tail). Both fields are null
+/// when the page was empty.
+export function groupMessagePageCursor(
+  rawPageViews: readonly GroupMessageView[],
+): GroupMessagePageCursor {
+  const last = rawPageViews[rawPageViews.length - 1];
+  if (!last) return {nextBeforeMs: null, nextBeforeId: null};
+  return {nextBeforeMs: last.createdAtMs, nextBeforeId: last.messageId};
+}
+
 export interface GroupMemberView {
   uid: string;
   displayName?: string;
