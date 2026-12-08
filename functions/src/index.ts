@@ -11,8 +11,11 @@ import {assertCanReceiveNewConnection} from './connection_eligibility';
 import {checkInDocIdsForAccountDeletion} from './connection_check_in_fields';
 import {candidateMatchesPreferences} from './discovery_preferences';
 import {
+  buildDiscoverDecisionReceipts,
   consumeDiscoverDecision,
+  findDiscoverDecisionReceipt,
   parseDiscoverDecisionRequestId,
+  writeDiscoverDecisionReceipt,
 } from './entitlement_limits';
 import {
   distanceMiles,
@@ -412,6 +415,7 @@ export const likeProfile = onCall(
     const reverseRef = db.collection('likes').doc(`${toUid}_${uid}`);
     const matchRef = db.collection('matches').doc(pairId(uid, toUid));
     const passRef = db.collection('profile_passes').doc(`${uid}_${toUid}`);
+    const decisionsRef = db.collection('_discover_decisions').doc(uid);
 
     const matched = await db.runTransaction(async (tx) => {
       // Every document that can invalidate authorization is read in the same
@@ -428,6 +432,7 @@ export const likeProfile = onCall(
         reverse,
         existingMatch,
         existingPass,
+        decisionsSnap,
       ] = await Promise.all([
         tx.get(callerUserRef),
         tx.get(targetUserRef),
@@ -438,6 +443,7 @@ export const likeProfile = onCall(
         tx.get(reverseRef),
         tx.get(matchRef),
         tx.get(passRef),
+        tx.get(decisionsRef),
       ]);
 
       if (!isActiveCompliantMember(callerUser)) {
@@ -456,6 +462,28 @@ export const likeProfile = onCall(
       // new mutual consent and conversation-history behavior first.
       if (existingMatch.exists && existingMatch.get('active') !== true) {
         throw new HttpsError('failed-precondition', 'This previous connection cannot be restarted here.');
+      }
+
+      // A receipt for this exact request exists but the interest it
+      // recorded is gone — a Pass recorded afterwards deleted it.
+      // This call is a delayed retry of that already-answered
+      // request, not a new decision: answer from the recorded
+      // outcome (or the still-active match) and write nothing, so
+      // the retry neither spends the allowance a second time nor
+      // resurrects the reversed interest over the member's later
+      // explicit Pass.
+      const receipt = findDiscoverDecisionReceipt(
+        decisionsSnap.get('requestReceipts'),
+        requestId,
+      );
+      if (
+        receipt !== null
+        && receipt.action === 'interest'
+        && receipt.toUid === toUid
+        && !existingLike.exists
+      ) {
+        return receipt.matched
+          || (existingMatch.exists && existingMatch.get('active') === true);
       }
 
       // The member allowance is charged HERE — inside the decision
@@ -490,18 +518,40 @@ export const likeProfile = onCall(
         });
       }
 
-      if (existingMatch.exists && existingMatch.get('active') === true) return true;
-      if (!reverse.exists) return false;
+      let matched: boolean;
+      if (existingMatch.exists && existingMatch.get('active') === true) {
+        matched = true;
+      } else if (!reverse.exists) {
+        matched = false;
+      } else {
+        const [userAUid, userBUid] = [uid, toUid].sort();
+        tx.create(matchRef, {
+          matchId: matchRef.id,
+          userAUid,
+          userBUid,
+          createdAt: FieldValue.serverTimestamp(),
+          active: true,
+        });
+        matched = true;
+      }
 
-      const [userAUid, userBUid] = [uid, toUid].sort();
-      tx.create(matchRef, {
-        matchId: matchRef.id,
-        userAUid,
-        userBUid,
-        createdAt: FieldValue.serverTimestamp(),
-        active: true,
-      });
-      return true;
+      // Record this request's receipt on the counter document,
+      // independently of the interest document, so a later retry of
+      // this same request is answered from the receipt even if the
+      // interest itself is reversed in between. Recorded for fresh
+      // and duplicate interests alike, with the outcome this call
+      // actually returns; requests without an ID keep the existence
+      // guard alone.
+      if (requestId !== null) {
+        const nowMs = Date.now();
+        writeDiscoverDecisionReceipt(tx, db, uid, buildDiscoverDecisionReceipts(
+          decisionsSnap.get('requestReceipts'),
+          requestId,
+          {action: 'interest', toUid, matched, recordedAtMs: nowMs},
+          nowMs,
+        ));
+      }
+      return matched;
     });
     return {liked: true, matched, matchId: matched ? matchRef.id : null};
   },

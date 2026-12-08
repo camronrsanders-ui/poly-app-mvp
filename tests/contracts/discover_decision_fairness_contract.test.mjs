@@ -133,3 +133,66 @@ test('decision request IDs are parsed, recorded, and sent by the client', () => 
     connectionService.match(/'requestId': _newDecisionRequestId\(\)/g) ?? [];
   assert.equal(sent.length, 2);
 });
+
+// Request receipts (Codex review on PR #125, 2026-12-08).
+//
+// The existence guard above answers a retry only while the decision
+// document still stands. A decision can be undone or reversed
+// afterwards — an undone Pass deletes its document, and a Pass
+// deletes the interest it replaces (and vice versa) — after which a
+// delayed retry of the original request would be charged again and
+// would resurrect the reversed decision over the member's later
+// explicit action. The callers therefore also record a request
+// receipt on the counter document, independently of the Like/Pass
+// documents, and answer a replay whose decision has since vanished
+// from that receipt, writing nothing. These pins keep the receipt
+// check in front of the charge and the decision writes, and keep
+// the charge's counter rewrite from wiping the receipts.
+
+test('both callables look up the request receipt before charging', () => {
+  for (const [name, section] of [
+    ['passProfile', passSection],
+    ['likeProfile', likeSection],
+  ]) {
+    const lookup = section.indexOf('findDiscoverDecisionReceipt(');
+    assert.ok(lookup >= 0, `${name} must look up the request receipt`);
+    assert.ok(
+      lookup < section.indexOf('consumeDiscoverDecision(tx, db, uid)'),
+      `${name} must check the receipt before the allowance charge`,
+    );
+  }
+});
+
+test('a replayed request whose decision was reversed writes nothing', () => {
+  assert.match(
+    passSection,
+    /receipt\.action === 'pass'\s*&& receipt\.toUid === toUid\s*&& !existingPass\.exists/,
+    'Pass must answer a replayed request from its receipt when the Pass is gone',
+  );
+  assert.match(
+    likeSection,
+    /receipt\.action === 'interest'\s*&& receipt\.toUid === toUid\s*&& !existingLike\.exists/,
+    'interest must answer a replayed request from its receipt when the interest is gone',
+  );
+});
+
+test('both callables record the request receipt with the outcome', () => {
+  for (const [name, section] of [
+    ['passProfile', passSection],
+    ['likeProfile', likeSection],
+  ]) {
+    assert.match(
+      section,
+      /writeDiscoverDecisionReceipt\(tx, db, uid, buildDiscoverDecisionReceipts\(/,
+      `${name} must record the request receipt inside its transaction`,
+    );
+  }
+});
+
+test('the charge rewrite carries the receipts forward, pruned', () => {
+  assert.match(
+    enforcement,
+    /requestReceipts: pruneDiscoverDecisionReceipts\(/,
+    'the allowance charge must not wipe the receipts when it rewrites the counter',
+  );
+});

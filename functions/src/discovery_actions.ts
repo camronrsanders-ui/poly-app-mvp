@@ -5,8 +5,11 @@ import {
   isActiveCompliantMember,
 } from './account_compliance';
 import {
+  buildDiscoverDecisionReceipts,
   consumeDiscoverDecision,
+  findDiscoverDecisionReceipt,
   parseDiscoverDecisionRequestId,
+  writeDiscoverDecisionReceipt,
 } from './entitlement_limits';
 
 function requireUid(auth: {uid: string} | undefined): string {
@@ -76,14 +79,16 @@ export const passProfile = onCall(
     const passRef = db.collection('profile_passes').doc(`${uid}_${toUid}`);
     const likeRef = db.collection('likes').doc(`${uid}_${toUid}`);
     const matchRef = db.collection('matches').doc(pairId(uid, toUid));
+    const decisionsRef = db.collection('_discover_decisions').doc(uid);
 
     await db.runTransaction(async (tx) => {
-      const [callerUser, targetUser, existingLike, existingPass, existingMatch] = await Promise.all([
+      const [callerUser, targetUser, existingLike, existingPass, existingMatch, decisionsSnap] = await Promise.all([
         tx.get(callerUserRef),
         tx.get(targetUserRef),
         tx.get(likeRef),
         tx.get(passRef),
         tx.get(matchRef),
+        tx.get(decisionsRef),
       ]);
 
       if (!isActiveCompliantMember(callerUser)) {
@@ -96,6 +101,27 @@ export const passProfile = onCall(
       // calls cannot create Pass state for a current or former connection.
       if (existingMatch.exists) {
         throw new HttpsError('failed-precondition', 'This profile is not available in discovery.');
+      }
+
+      // A receipt for this exact request exists but the Pass it
+      // recorded is gone — the member undid the Pass in Past
+      // Connections, deleting its document. This call is a delayed
+      // retry of that already-answered request, not a new decision:
+      // answer from the recorded outcome and write nothing, so the
+      // retry neither spends the allowance a second time nor
+      // resurrects the undone Pass over whatever the member did
+      // next (for example an interest recorded after the undo).
+      const receipt = findDiscoverDecisionReceipt(
+        decisionsSnap.get('requestReceipts'),
+        requestId,
+      );
+      if (
+        receipt !== null
+        && receipt.action === 'pass'
+        && receipt.toUid === toUid
+        && !existingPass.exists
+      ) {
+        return;
       }
 
       // The member allowance is charged HERE — inside the decision
@@ -125,6 +151,22 @@ export const passProfile = onCall(
           createdAt: FieldValue.serverTimestamp(),
           ...(requestId !== null ? {requestId} : {}),
         }, {merge: false});
+      }
+
+      // Record this request's receipt on the counter document,
+      // independently of the Pass document, so a later retry of this
+      // same request is answered from the receipt even if the Pass
+      // itself is undone in between. Recorded for fresh and duplicate
+      // Passes alike; requests without an ID keep the existence
+      // guard alone.
+      if (requestId !== null) {
+        const nowMs = Date.now();
+        writeDiscoverDecisionReceipt(tx, db, uid, buildDiscoverDecisionReceipts(
+          decisionsSnap.get('requestReceipts'),
+          requestId,
+          {action: 'pass', toUid, matched: false, recordedAtMs: nowMs},
+          nowMs,
+        ));
       }
     });
 

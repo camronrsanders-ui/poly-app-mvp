@@ -2,6 +2,7 @@ import {FieldValue} from 'firebase-admin/firestore';
 import {HttpsError} from 'firebase-functions/v2/https';
 import {
   canCreateOwnedCircle,
+  DISCOVER_DECISION_WINDOW_MS,
   evaluateDiscoverDecision,
   resolveTierLimits,
   type SubscriptionTier,
@@ -137,6 +138,13 @@ export async function consumeDiscoverDecision(
   tx.set(ref, {
     uid,
     timestampsMs: result.timestampsMs,
+    // The charge rewrites the whole counter document, so the request
+    // receipts stored on it (see below) are carried forward — pruned
+    // to the decision window — rather than wiped by the rewrite.
+    requestReceipts: pruneDiscoverDecisionReceipts(
+      snap.get('requestReceipts'),
+      Date.now(),
+    ),
     updatedAt: FieldValue.serverTimestamp(),
   }, {merge: false});
 }
@@ -147,11 +155,14 @@ export async function consumeDiscoverDecision(
  * records it on the decision document the action creates, so every
  * recorded decision carries the key of the request that created it.
  * The no-double-charge guarantee itself does not depend on the key:
- * the callers skip the charge whenever the decision document already
- * exists, so a retry after an ambiguous failure (the commit landed
- * but the response was lost) is answered from the recorded decision
- * and never charged again, whatever key the retry carries. The ID
- * is optional (older clients send none and keep that protection);
+ * it rests on the server-side guards — the callers skip the charge
+ * whenever the decision is already recorded, and a transactionally
+ * recorded request receipt (below) survives the decision document
+ * itself, so a retry after an ambiguous failure (the commit landed
+ * but the response was lost) is answered from the recorded outcome
+ * and never charged again, whatever key the retry carries — even if
+ * the decision was undone or reversed in between. The ID is optional
+ * (older clients send none and keep the existence-guard protection);
  * a present-but-malformed ID is a caller bug and is refused as an
  * invalid argument. The ID names only the caller's own request, so
  * refusing a malformed one reveals nothing about any target profile.
@@ -169,4 +180,152 @@ export function parseDiscoverDecisionRequestId(
     throw new HttpsError('invalid-argument', 'Invalid request ID.');
   }
   return raw;
+}
+
+/**
+ * A request receipt: the recorded outcome of one Discover decision
+ * request, stored on the caller's counter document
+ * (`_discover_decisions/{uid}`, field `requestReceipts`, keyed by
+ * request ID) — INDEPENDENTLY of the mutable Like/Pass documents.
+ *
+ * Why the receipt exists: the existence guard alone answers a retry
+ * only while the decision document still stands. A decision can be
+ * undone or reversed afterwards — an undone Pass deletes the Pass
+ * document (Past Connections), and a Pass deletes the interest it
+ * replaces (and vice versa). Without the receipt, a delayed retry
+ * of the original request would then be treated as a brand-new
+ * decision: charged a second time, and worse, it would silently
+ * resurrect the reversed decision over the member's later explicit
+ * action. With the receipt, the callers answer such a replay from
+ * the recorded outcome and write nothing at all.
+ *
+ * Retention: receipts are pruned to the same rolling window as the
+ * decision timestamps whenever the counter document is written. A
+ * request ID is generated per decision action and never persisted
+ * by the client, so a same-ID replay can only be a retry of that
+ * in-flight action — one window outlives any plausible replay, and
+ * the map stays bounded by the caller's decision volume. A receipt
+ * still present in the map is honored regardless of its age; the
+ * pruning bounds storage, it does not expire the guarantee early.
+ */
+export type DiscoverDecisionReceipt = {
+  action: 'pass' | 'interest';
+  toUid: string;
+  matched: boolean;
+  recordedAtMs: number;
+};
+
+function parseDiscoverDecisionReceipt(
+  raw: unknown,
+): DiscoverDecisionReceipt | null {
+  if (raw === null || typeof raw !== 'object') return null;
+  const entry = raw as Record<string, unknown>;
+  if (entry.action !== 'pass' && entry.action !== 'interest') return null;
+  if (typeof entry.toUid !== 'string' || entry.toUid.length === 0) {
+    return null;
+  }
+  if (typeof entry.recordedAtMs !== 'number'
+    || !Number.isFinite(entry.recordedAtMs)) {
+    return null;
+  }
+  return {
+    action: entry.action,
+    toUid: entry.toUid,
+    matched: entry.matched === true,
+    recordedAtMs: entry.recordedAtMs,
+  };
+}
+
+/**
+ * Parses the counter document's raw `requestReceipts` field into a
+ * clean map, dropping malformed entries. Anything unexpected reads
+ * as "no receipts", never as an error: a damaged receipt field must
+ * not take down the decision path itself.
+ */
+export function parseDiscoverDecisionReceipts(
+  raw: unknown,
+): Record<string, DiscoverDecisionReceipt> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const receipts: Record<string, DiscoverDecisionReceipt> = {};
+  for (const [requestId, entry] of Object.entries(raw)) {
+    const receipt = parseDiscoverDecisionReceipt(entry);
+    if (receipt !== null) receipts[requestId] = receipt;
+  }
+  return receipts;
+}
+
+/**
+ * Returns the pruned receipt map: entries recorded inside the
+ * decision window survive; older ones are dropped. Mirrors
+ * pruneDiscoverDecisionTimestamps for the timestamp list.
+ */
+export function pruneDiscoverDecisionReceipts(
+  raw: unknown,
+  nowMs: number,
+): Record<string, DiscoverDecisionReceipt> {
+  const receipts = parseDiscoverDecisionReceipts(raw);
+  for (const requestId of Object.keys(receipts)) {
+    if (nowMs - receipts[requestId].recordedAtMs
+      >= DISCOVER_DECISION_WINDOW_MS) {
+      delete receipts[requestId];
+    }
+  }
+  return receipts;
+}
+
+/**
+ * Looks up the receipt for `requestId` in the counter document's raw
+ * `requestReceipts` field. Returns null when the request carried no
+ * ID or no receipt was recorded for it.
+ */
+export function findDiscoverDecisionReceipt(
+  rawReceipts: unknown,
+  requestId: string | null,
+): DiscoverDecisionReceipt | null {
+  if (requestId === null) return null;
+  return parseDiscoverDecisionReceipts(rawReceipts)[requestId] ?? null;
+}
+
+/**
+ * Builds the receipt map to store after a decision call completes:
+ * the existing receipts, pruned to the window, with this request's
+ * receipt recorded (replacing any entry the same ID carried before —
+ * an ID reused for a different action names that action's outcome
+ * from then on).
+ */
+export function buildDiscoverDecisionReceipts(
+  rawReceipts: unknown,
+  requestId: string,
+  receipt: DiscoverDecisionReceipt,
+  nowMs: number,
+): Record<string, DiscoverDecisionReceipt> {
+  const receipts = pruneDiscoverDecisionReceipts(rawReceipts, nowMs);
+  receipts[requestId] = receipt;
+  return receipts;
+}
+
+/**
+ * Writes the receipt map onto the caller's counter document inside
+ * the caller's open decision transaction. The write merges at the
+ * top level and carries no `timestampsMs`, so it can never clobber
+ * the allowance window the charge maintains; it creates the counter
+ * document when none exists yet (a decision recorded while the
+ * caller was on an unlimited tier is never charged, but its receipt
+ * is still recorded). Callers invoke this after the charge and the
+ * decision writes, so the transaction's reads all precede it.
+ */
+export function writeDiscoverDecisionReceipt(
+  tx: FirebaseFirestore.Transaction,
+  db: FirebaseFirestore.Firestore,
+  uid: string,
+  receipts: Record<string, DiscoverDecisionReceipt>,
+): void {
+  const ref = db.collection('_discover_decisions').doc(uid);
+  tx.set(ref, {
+    uid,
+    requestReceipts: receipts,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, {merge: true});
 }
