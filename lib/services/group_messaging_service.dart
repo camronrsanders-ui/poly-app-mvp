@@ -301,6 +301,7 @@ class GroupMessagingService {
   Future<void> sendCircleConversationMessage({
     required String circleId,
     required String text,
+    String? clientMessageId,
   }) async {
     _requireUid();
     final trimmed = text.trim();
@@ -312,6 +313,10 @@ class GroupMessagingService {
     await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       'text': trimmed,
+      // Idempotency: the screen mints one id per draft and reuses it
+      // on a retry, so the backend can dedupe a send whose response
+      // was lost after the write landed.
+      if (clientMessageId != null) 'clientMessageId': clientMessageId,
     });
   }
 
@@ -404,6 +409,7 @@ class GroupMessagingService {
   Future<void> sendGroupChatMessage({
     required String groupId,
     required String text,
+    String? clientMessageId,
   }) async {
     _requireUid();
     final trimmed = text.trim();
@@ -415,6 +421,8 @@ class GroupMessagingService {
     await callable.call<Map<String, dynamic>>({
       'groupId': groupId,
       'text': trimmed,
+      // Idempotency: see sendCircleConversationMessage.
+      if (clientMessageId != null) 'clientMessageId': clientMessageId,
     });
   }
 
