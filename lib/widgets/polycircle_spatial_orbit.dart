@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'celestial_portrait.dart';
+import 'orbit_peek.dart';
 import 'orbit_scene_motion.dart';
 
 class PolycircleSpatialOrbitController {
@@ -506,6 +508,7 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
     this.semanticsLabelBuilder,
     required this.onFocused,
     required this.onOpen,
+    this.peekContentBuilder,
     this.centerBuilder,
     this.controller,
     this.hiddenItemIds = const <String>{},
@@ -540,6 +543,14 @@ class PolycircleSpatialOrbit<T> extends StatefulWidget {
 
   final ValueChanged<T> onFocused;
   final ValueChanged<T> onOpen;
+
+  /// Builds the hold-to-peek quick-look content for a person
+  /// (Cycle 4 spec §1.6). When null, peek is disabled entirely —
+  /// surfaces without confirmed people (Discover uses its own
+  /// browser and never passes this) get no peek. The content is
+  /// rendered non-interactive and semantics-excluded by the
+  /// orbit; it must be a strict subset of the focus panel.
+  final Widget Function(BuildContext context, T item)? peekContentBuilder;
 
   final WidgetBuilder? centerBuilder;
 
@@ -673,6 +684,156 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
   int _windowStart = 0;
 
   bool _dragging = false;
+
+  // --- Hold-to-peek (spec §1.6) -----------------------------------
+  // Peek is tracked from the scene's raw pointer stream, alongside
+  // (never inside) the pan/tap arena: stillness for the hold
+  // threshold shows the glance; early movement lets the pan win
+  // untouched; movement after the peek shows kills the glance and
+  // leaves the rest of that touch inert, so the sky never lurches
+  // when a peek ends in a swipe. Peek never touches focus, travel,
+  // or rotation state.
+  Timer? _peekTimer;
+  int? _peekPointer;
+  Offset? _peekDownPosition;
+  String? _peekCandidateId;
+  String? _peekItemId;
+  bool _peekInert = false;
+  bool _suppressTap = false;
+
+  /// Hit areas of the currently rendered planets, refreshed by
+  /// [_buildNode] on every build: id → (center, radius, depth).
+  final Map<String, (Offset, double, double)> _peekTargets = {};
+
+  bool get _peekEnabled => widget.peekContentBuilder != null;
+
+  void _peekPointerDown(PointerDownEvent event) {
+    _catchSpin(event);
+    if (!_peekEnabled) return;
+    if (_heldPointers.length > 1) {
+      // A second pointer cancels peek (and the gesture) outright:
+      // no two-handed states, and the rest of this touch sequence
+      // must not become a drag or a tap.
+      _cancelPeekGesture(inert: true);
+      return;
+    }
+    _peekPointer = event.pointer;
+    _peekDownPosition = event.localPosition;
+    _peekCandidateId = _peekTargetAt(event.localPosition);
+    if (_peekCandidateId == null) return;
+    _peekTimer?.cancel();
+    _peekTimer = Timer(OrbitPeekGesture.holdThreshold, _showPeek);
+  }
+
+  String? _peekTargetAt(Offset position) {
+    String? bestId;
+    var bestDepth = double.negativeInfinity;
+    for (final entry in _peekTargets.entries) {
+      final (center, radius, depth) = entry.value;
+      if ((position - center).distance <= radius && depth >= bestDepth) {
+        bestId = entry.key;
+        bestDepth = depth;
+      }
+    }
+    return bestId;
+  }
+
+  void _showPeek() {
+    _peekTimer = null;
+    if (!mounted || _peekPointer == null) return;
+    final id = _peekCandidateId;
+    if (id == null) return;
+    if (widget.hiddenItemIds.contains(id)) return;
+    if (!_items.any((item) => widget.itemId(item) == id)) return;
+    // Exactly one haptic for the whole gesture: the peek appearing.
+    HapticFeedback.selectionClick();
+    _suppressTap = true;
+    // The open card freezes the world (founder spec): the pointer
+    // being down already stopped the idle drift, and any entrance
+    // sway still in flight is folded in at its current position —
+    // nothing rotates or drifts behind a glance.
+    _idleDrift.stop();
+    setState(() {
+      if (_ambientEngaged) _consumeAmbient();
+      _peekItemId = id;
+    });
+  }
+
+  void _peekPointerMove(PointerMoveEvent event) {
+    if (!_peekEnabled || event.pointer != _peekPointer) return;
+    final down = _peekDownPosition;
+    if (down == null) return;
+    if ((event.localPosition - down).distance <= OrbitPeekGesture.slop) {
+      return;
+    }
+    if (_peekItemId != null) {
+      // Cancel-on-move: the peek dismisses immediately and the
+      // remainder of this touch is inert — it must not convert
+      // into a drag mid-gesture.
+      _cancelPeekGesture(inert: true);
+    } else {
+      // Movement beyond slop before the threshold: the gesture
+      // becomes a drag; peek never fires for this touch.
+      _peekTimer?.cancel();
+      _peekTimer = null;
+      _peekPointer = null;
+      _peekDownPosition = null;
+      _peekCandidateId = null;
+    }
+  }
+
+  void _cancelPeekGesture({required bool inert}) {
+    _peekTimer?.cancel();
+    _peekTimer = null;
+    _peekPointer = null;
+    _peekDownPosition = null;
+    _peekCandidateId = null;
+    if (inert) {
+      _peekInert = true;
+      _suppressTap = true;
+      // An inert gesture must not keep a live drag: clearing the
+      // drag state here is what guarantees a cancelled touch can
+      // never fling or snap the orbit on release — a drag already
+      // in progress when the second pointer landed (or when a
+      // shown peek was swiped away) ends right here, with its
+      // velocity discarded.
+      _dragging = false;
+      _lastPointerAngle = null;
+      _lastPointerAt = null;
+      _angularVelocity = 0;
+    }
+    if (_peekItemId != null) {
+      setState(() => _peekItemId = null);
+    }
+  }
+
+  void _peekPointerEnd(PointerEvent event) {
+    if (_peekEnabled && event.pointer == _peekPointer) {
+      // Release anywhere dismisses. No action fires, no
+      // navigation, focus unchanged.
+      _peekTimer?.cancel();
+      _peekTimer = null;
+      _peekPointer = null;
+      _peekDownPosition = null;
+      _peekCandidateId = null;
+      if (_peekItemId != null) {
+        setState(() => _peekItemId = null);
+      }
+    }
+    _releasePointer(event);
+    if (_heldPointers.isEmpty) {
+      _peekInert = false;
+      if (_suppressTap) {
+        // Tap callbacks for this touch sequence fire after the
+        // raw pointer stream (arena sweep), so the suppression
+        // must outlive the up event itself; it clears on the
+        // next frame, before any new touch can begin.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _suppressTap = false;
+        });
+      }
+    }
+  }
 
   /// The composition budget is a function of the box, the roster
   /// count, and the cinematic mode only — never of the rotation —
@@ -832,6 +993,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
   @override
   void dispose() {
+    _peekTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
 
     _detachController(widget.controller);
@@ -860,6 +1022,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // focus rather than a ghost of an interrupted gesture.
     final destination = _targetIndex;
     final hadInteraction = _dragging || destination != null;
+    _cancelPeekGesture(inert: false);
     _heldPointers.clear();
     // Ambient movement (including a paused angle) must not pick a
     // different person when backgrounded.
@@ -913,6 +1076,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     // re-anchor focus on the same PERSON — never silently on whoever
     // inherited their slot.
     _consumeAmbient(keepVisualPosition: false);
+    _cancelPeekGesture(inert: false);
     _cancelTravel();
     _dragging = false;
     _lastPointerAngle = null;
@@ -1088,6 +1252,11 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     Offset center,
     Duration? timeStamp,
   ) {
+    // A touch that showed the peek — or had it cancelled out from
+    // under it — is inert: its pan must never start, so the sky
+    // cannot lurch when a peek ends in a swipe and no fling can
+    // escape from a peek-cancelled touch.
+    if (_peekItemId != null || _peekInert) return;
     _consumeAmbient();
     _entrance.value = 1;
     setState(_cancelTravel);
@@ -1110,6 +1279,7 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     Duration? timeStamp,
   ) {
     if (!_dragging || _items.isEmpty) return;
+    if (_peekItemId != null || _peekInert) return;
     if ((position - center).distance < 24) {
       _lastPointerAngle = null;
       _lastPointerAt = timeStamp;
@@ -1165,6 +1335,16 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
     DragEndDetails? details,
     Offset? center,
   }) async {
+    if (_peekInert) {
+      // A peek-cancelled touch never flings or snaps: discard the
+      // drag state and leave focus and rotation exactly as they
+      // were when the gesture was cancelled.
+      _dragging = false;
+      _lastPointerAngle = null;
+      _lastPointerAt = null;
+      _angularVelocity = 0;
+      return;
+    }
     if (!_dragging || _items.isEmpty) return;
     _dragging = false;
     final hadTangent = _lastPointerAngle != null;
@@ -1379,6 +1559,8 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               tilt: tilt,
             );
 
+            _peekTargets.clear();
+
             final projected = <_ProjectedNode>[];
 
             for (var index = 0; index < _items.length; index++) {
@@ -1418,6 +1600,16 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                       )
                     : '';
 
+            T? peekItem;
+            if (_peekItemId != null && widget.peekContentBuilder != null) {
+              for (final item in _items) {
+                if (widget.itemId(item) == _peekItemId) {
+                  peekItem = item;
+                  break;
+                }
+              }
+            }
+
             final backNodes = projected
                 .where(
                   (node) => node.depth < 0,
@@ -1441,9 +1633,10 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
               );
 
             return Listener(
-              onPointerDown: _catchSpin,
-              onPointerUp: _releasePointer,
-              onPointerCancel: _releasePointer,
+              onPointerDown: _peekPointerDown,
+              onPointerMove: _peekPointerMove,
+              onPointerUp: _peekPointerEnd,
+              onPointerCancel: _peekPointerEnd,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onPanStart: (details) {
@@ -1585,6 +1778,57 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
                     // Relationship terminology belongs above
                     // the physical scene so avatars and the
                     // orbital rail cannot cover it.
+                    // Hold-to-peek quick-look card (§1.6): above
+                    // the scene, non-interactive, excluded from
+                    // semantics (OrbitPeekCard carries both), and
+                    // instant under Reduced Motion — peek is not
+                    // a motion effect, so it still works there.
+                    // Founder placement (Dec 8): the card anchors
+                    // at ONE fixed spot at the top of the stage —
+                    // the same rect whichever planet is held,
+                    // below the screen's header band (never over
+                    // its Safety entry), and never centered over
+                    // the YOU planet at the scene's center.
+                    if (peekItem != null)
+                      Positioned(
+                        top: 10,
+                        left: 0,
+                        right: 0,
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: KeyedSubtree(
+                            key: const ValueKey('orbit-peek-overlay'),
+                            child: _reduceMotion
+                                ? OrbitPeekCard(
+                                    child: widget.peekContentBuilder!(
+                                      context,
+                                      peekItem,
+                                    ),
+                                  )
+                                : TweenAnimationBuilder<double>(
+                                    tween: Tween<double>(begin: 0, end: 1),
+                                    duration: const Duration(milliseconds: 160),
+                                    curve: Curves.easeOut,
+                                    builder: (context, value, child) {
+                                      return Opacity(
+                                        opacity: value,
+                                        child: Transform.scale(
+                                          scale: .94 + .06 * value,
+                                          child: child,
+                                        ),
+                                      );
+                                    },
+                                    child: OrbitPeekCard(
+                                      child: widget.peekContentBuilder!(
+                                        context,
+                                        peekItem,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ),
+
                     if (composition.hasPlanets &&
                         widget.topologyLinks.isNotEmpty)
                       Positioned.fill(
@@ -1684,6 +1928,10 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
 
     final displayedSize = baseSize * finalScale;
 
+    if (_peekEnabled) {
+      _peekTargets[widget.itemId(item)] =
+          (node.position, displayedSize / 2, node.depth);
+    }
     // The focused name pill (maxWidth pillMaxWidth, below) hangs
     // under the portrait inside this node's Column. The composition
     // budget guarantees clearance for a portrait centered exactly on
@@ -1718,6 +1966,12 @@ class _PolycircleSpatialOrbitState<T> extends State<PolycircleSpatialOrbit<T>>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
+            // A touch that showed (or lost) the peek ends as a
+            // glance: its release must not also land as a tap.
+            // The flag is cleared post-frame by the pointer-end
+            // handler, not here — several taps can belong to one
+            // cancelled multi-touch sequence.
+            if (_suppressTap) return;
             _focusIndex(
               node.index,
               openIfAlreadyFocused: true,

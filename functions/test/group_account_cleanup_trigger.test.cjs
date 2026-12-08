@@ -286,3 +286,40 @@ test('ownership transfer is unaffected by the write-outcome checks', async () =>
   assert.deepEqual(group.memberUids, ['bob', 'carol']);
   assert.equal(group.active, true);
 });
+
+test('a group already marked disbandPending finishes disbanding on replay even with a member back on the roster', async () => {
+  reset();
+  // A first invocation marked this group disbandPending and emptied
+  // its roster; before the replay, a member is back on the roster
+  // (e.g. an invite accept that raced the marking transaction and
+  // committed after it). Judged on the current roster alone, the
+  // pure removal rule would now transfer ownership to Bob and keep
+  // the group alive — resurrecting a group that was mid-disband and
+  // stranding its scoped documents. The sticky marker, not the
+  // roster, decides: the replay finishes the disband.
+  seed('group_chats', 'gS', {
+    creatorUid: 'alice',
+    memberUids: ['bob'],
+    memberJoinedAtMs: {bob: 50},
+    active: false,
+    disbandPending: true,
+    name: 'S',
+  });
+  seed('group_chat_invites', 'iS1', {
+    groupId: 'gS',
+    inviterUid: 'bob',
+    inviteeUid: 'eve',
+    status: 'pending',
+  });
+  seed('group_messages', 'mS1', {
+    conversationId: 'gS',
+    senderUid: 'bob',
+    text: 're-added member msg',
+  });
+
+  await handler(userEvent('alice'));
+
+  assert.equal(getDoc('group_chats', 'gS'), undefined);
+  assert.deepEqual(allIds('group_chat_invites'), []);
+  assert.deepEqual(allIds('group_messages'), []);
+});
