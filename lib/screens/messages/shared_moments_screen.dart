@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../config/feature_flags.dart';
 import '../../services/shared_moments_service.dart';
+import '../../theme/app_theme.dart';
 
 class SharedMomentsScreen extends StatefulWidget {
   const SharedMomentsScreen({
@@ -59,7 +60,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
     final kind = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
+      builder: (context) => AppTheme.darkModal(SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Column(
@@ -91,7 +92,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
     if (!mounted || kind == null) return;
     await _createMoment(kind);
@@ -103,7 +104,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
     final place = TextEditingController();
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text(kind == 'place' ? 'Remember a place' : 'Write a note'),
         content: SingleChildScrollView(
           child: Column(
@@ -149,7 +150,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
             child: const Text('Save moment'),
           ),
         ],
-      ),
+      )),
     );
 
     final titleText = title.text.trim();
@@ -210,7 +211,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
   Future<void> _delete(SharedMoment moment) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Remove this moment?'),
         content: const Text(
           'This removes the shared-history entry. It does not delete the original chat message if this moment references one.',
@@ -225,7 +226,7 @@ class _SharedMomentsScreenState extends State<SharedMomentsScreen> {
             child: const Text('Remove'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true) return;
     try {

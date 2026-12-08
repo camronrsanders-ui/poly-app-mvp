@@ -7,8 +7,12 @@ import 'package:flutter/material.dart';
 import '../../config/discovery_options.dart';
 import '../../services/account_service.dart';
 import '../../services/auth_service.dart';
+import '../../services/message_state_service.dart';
 import '../../services/profile_service.dart';
+import '../../services/profile_views_service.dart';
+import '../../theme/app_theme.dart';
 import 'profile_photos_screen.dart';
+import 'profile_viewers_screen.dart';
 
 typedef ProfileEditorLoader = Future<Map<String, dynamic>?> Function(
     String uid);
@@ -17,6 +21,11 @@ typedef ProfileEditorSaver = Future<void> Function(
   Map<String, dynamic> values,
 );
 typedef ProfileEditorAction = Future<void> Function();
+typedef MessagingSettingsLoader = Future<MessagingSettings> Function();
+typedef MessagingSettingsSaver = Future<MessagingSettings> Function({
+  String? presenceSharing,
+  bool? readReceiptsEnabled,
+});
 
 @visibleForTesting
 Future<bool> confirmPermanentAccountDeletion(
@@ -24,7 +33,7 @@ Future<bool> confirmPermanentAccountDeletion(
 ) async {
   final first = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => AppTheme.darkModal(AlertDialog(
       title: const Text('Delete your account?'),
       content: const Text(
         'This permanently removes your profile and account-owned data. '
@@ -40,7 +49,7 @@ Future<bool> confirmPermanentAccountDeletion(
           child: const Text('Continue'),
         ),
       ],
-    ),
+    )),
   );
 
   if (first != true || !context.mounted) return false;
@@ -49,7 +58,7 @@ Future<bool> confirmPermanentAccountDeletion(
 
   final second = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => AppTheme.darkModal(AlertDialog(
       title: const Text('Final confirmation'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -78,7 +87,7 @@ Future<bool> confirmPermanentAccountDeletion(
           child: const Text('Delete account'),
         ),
       ],
-    ),
+    )),
   );
 
   return second == true;
@@ -91,7 +100,12 @@ class ProfileScreen extends StatefulWidget {
         saveProfile = null,
         managePhotosAction = null,
         signOutAction = null,
-        deleteAccountAction = null;
+        deleteAccountAction = null,
+        loadMessagingSettings = null,
+        saveMessagingSettings = null,
+        loadProfileViewSettings = null,
+        saveProfileViewSettings = null,
+        openProfileViewersAction = null;
 
   @visibleForTesting
   const ProfileScreen.test({
@@ -102,6 +116,11 @@ class ProfileScreen extends StatefulWidget {
     required this.managePhotosAction,
     required this.signOutAction,
     required this.deleteAccountAction,
+    this.loadMessagingSettings,
+    this.saveMessagingSettings,
+    this.loadProfileViewSettings,
+    this.saveProfileViewSettings,
+    this.openProfileViewersAction,
   });
 
   final String? currentUid;
@@ -110,6 +129,11 @@ class ProfileScreen extends StatefulWidget {
   final ProfileEditorAction? managePhotosAction;
   final ProfileEditorAction? signOutAction;
   final ProfileEditorAction? deleteAccountAction;
+  final MessagingSettingsLoader? loadMessagingSettings;
+  final MessagingSettingsSaver? saveMessagingSettings;
+  final ProfileViewSettingsLoader? loadProfileViewSettings;
+  final ProfileViewSettingsSaver? saveProfileViewSettings;
+  final ProfileEditorAction? openProfileViewersAction;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -122,6 +146,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
   ProfileService? _profileService;
   AuthService? _authService;
   AccountService? _accountService;
+  MessageStateService? _messageStateService;
+  ProfileViewsService? _profileViewsService;
+
+  MessageStateService get _messageState =>
+      _messageStateService ??= MessageStateService();
+
+  ProfileViewsService get _profileViews =>
+      _profileViewsService ??= ProfileViewsService();
+
+  // Cycle 4 §4 settings. The defaults are the privacy defaults — Nobody
+  // and OFF — and they are what the backend enforces for a member with
+  // no stored settings, so showing them before the load lands is honest.
+  String _presenceSharing = 'nobody';
+  bool _readReceiptsEnabled = false;
+  bool _messagingSettingsLoaded = false;
+  bool _messagingSettingsLoadFailed = false;
+
+  // Who-viewed-your-planet (P10). The default is OFF — the privacy
+  // default the backend enforces for a member with no stored setting —
+  // and a failed load shows the same unavailable state as the messaging
+  // settings rather than presenting the default as a confirmed value.
+  bool _viewsSharingEnabled = false;
+  bool _viewSettingsLoaded = false;
+  bool _viewSettingsLoadFailed = false;
 
   String? get _currentUid =>
       widget.currentUid ?? FirebaseAuth.instance.currentUser?.uid;
@@ -164,6 +212,174 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadMessagingSettings();
+    _loadProfileViewSettings();
+  }
+
+  Future<void> _loadMessagingSettings() async {
+    // Injected profile seams stand in for the whole backend in tests:
+    // with no messaging loader injected there, keep the (enforced)
+    // defaults and never touch Firebase.
+    if (widget.loadMessagingSettings == null && widget.loadProfile != null) {
+      if (mounted) {
+        setState(() {
+          _messagingSettingsLoaded = true;
+          _messagingSettingsLoadFailed = false;
+        });
+      }
+      return;
+    }
+    try {
+      final injected = widget.loadMessagingSettings;
+      final settings = injected != null
+          ? await injected()
+          : await _messageState.loadMySettings();
+      if (!mounted) return;
+      setState(() {
+        _presenceSharing = settings.presenceSharing;
+        _readReceiptsEnabled = settings.readReceiptsEnabled;
+        _messagingSettingsLoaded = true;
+        _messagingSettingsLoadFailed = false;
+      });
+    } catch (_) {
+      // A failed load leaves the saved values unknown: the server
+      // holds the member's real settings, which may differ from the
+      // local defaults. Do not present the defaults as confirmed
+      // values — the section shows an unavailable state with a retry
+      // instead, and the controls return only once a load succeeds.
+      if (mounted) {
+        setState(() {
+          _messagingSettingsLoaded = false;
+          _messagingSettingsLoadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _updateMessagingSettings({
+    String? presenceSharing,
+    bool? readReceiptsEnabled,
+  }) async {
+    // Apply locally first only as the control's own state; the saved
+    // value comes back from the backend and replaces it, and a failure
+    // reverts to the value the backend still holds.
+    final previousSharing = _presenceSharing;
+    final previousReceipts = _readReceiptsEnabled;
+    setState(() {
+      if (presenceSharing != null) _presenceSharing = presenceSharing;
+      if (readReceiptsEnabled != null) {
+        _readReceiptsEnabled = readReceiptsEnabled;
+      }
+    });
+    if (widget.saveMessagingSettings == null && widget.loadProfile != null) {
+      // Test stand-in path (see _loadMessagingSettings): apply locally.
+      return;
+    }
+    try {
+      final injected = widget.saveMessagingSettings;
+      final settings = injected != null
+          ? await injected(
+              presenceSharing: presenceSharing,
+              readReceiptsEnabled: readReceiptsEnabled,
+            )
+          : await _messageState.updateMySettings(
+              presenceSharing: presenceSharing,
+              readReceiptsEnabled: readReceiptsEnabled,
+            );
+      if (!mounted) return;
+      setState(() {
+        _presenceSharing = settings.presenceSharing;
+        _readReceiptsEnabled = settings.readReceiptsEnabled;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _presenceSharing = previousSharing;
+        _readReceiptsEnabled = previousReceipts;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save that setting. Please try again.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadProfileViewSettings() async {
+    // Same test stand-in rule as the messaging settings: with no view
+    // settings loader injected in tests, keep the (enforced) default
+    // and never touch Firebase.
+    if (widget.loadProfileViewSettings == null && widget.loadProfile != null) {
+      if (mounted) {
+        setState(() {
+          _viewSettingsLoaded = true;
+          _viewSettingsLoadFailed = false;
+        });
+      }
+      return;
+    }
+    try {
+      final injected = widget.loadProfileViewSettings;
+      final settings = injected != null
+          ? await injected()
+          : await _profileViews.loadMySettings();
+      if (!mounted) return;
+      setState(() {
+        _viewsSharingEnabled = settings.viewsSharingEnabled;
+        _viewSettingsLoaded = true;
+        _viewSettingsLoadFailed = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _viewSettingsLoaded = false;
+          _viewSettingsLoadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _updateProfileViewSettings(bool enabled) async {
+    final previous = _viewsSharingEnabled;
+    setState(() => _viewsSharingEnabled = enabled);
+    if (widget.saveProfileViewSettings == null && widget.loadProfile != null) {
+      // Test stand-in path (see _loadProfileViewSettings).
+      return;
+    }
+    try {
+      final injected = widget.saveProfileViewSettings;
+      final settings = injected != null
+          ? await injected(viewsSharingEnabled: enabled)
+          : await _profileViews.updateMySettings(
+              viewsSharingEnabled: enabled,
+            );
+      if (!mounted) return;
+      setState(() => _viewsSharingEnabled = settings.viewsSharingEnabled);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _viewsSharingEnabled = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save that setting. Please try again.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openProfileViewers() async {
+    final injected = widget.openProfileViewersAction;
+    if (injected != null) {
+      await injected();
+    } else {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const ProfileViewersScreen()),
+      );
+    }
+    // The sharing switch lives on both screens: whatever changed on
+    // the viewers screen is the truth here too, so reload on return
+    // instead of showing the value this screen loaded earlier.
+    if (mounted) await _loadProfileViewSettings();
   }
 
   String _string(Map<String, dynamic> data, String key) {
@@ -568,6 +784,101 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ],
           onChanged: (value) =>
               setState(() => _mapVisibility = value ?? 'private'),
+        ),
+        const SizedBox(height: 28),
+        const Divider(),
+        const SizedBox(height: 18),
+        Text('Messages & presence',
+            style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 6),
+        const Text(
+          'These settings are about you, and they take effect right away. '
+          'They are enforced by the backend, not just hidden in the app.',
+        ),
+        const SizedBox(height: 20),
+        if (_messagingSettingsLoadFailed) ...[
+          const Text("Couldn't load your messaging settings."),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _loadMessagingSettings,
+            child: const Text('Retry'),
+          ),
+        ] else ...[
+          DropdownButtonFormField<String>(
+            initialValue: _presenceSharing,
+            key: ValueKey<String>('presence-sharing-$_presenceSharing'),
+            decoration: const InputDecoration(
+              labelText: "Share when I'm active",
+            ),
+            items: const [
+              DropdownMenuItem(value: 'nobody', child: Text('Nobody')),
+              DropdownMenuItem(
+                  value: 'connections', child: Text('My connections')),
+            ],
+            onChanged: _messagingSettingsLoaded
+                ? (value) {
+                    if (value == null) return;
+                    _updateMessagingSettings(presenceSharing: value);
+                  }
+                : null,
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'When this is set to My connections, people you are connected '
+            'with can see "Active now" in Messages while you are using the '
+            'app. Nobody is the default, and there is no setting that '
+            'shares this with everyone.',
+          ),
+          const SizedBox(height: 14),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send read receipts'),
+            subtitle: const Text(
+              "When this is on, people you message can see when you've read "
+              "their messages — and you can see when they've read yours. "
+              "It's always both ways.",
+            ),
+            value: _readReceiptsEnabled,
+            onChanged: _messagingSettingsLoaded
+                ? (value) =>
+                    _updateMessagingSettings(readReceiptsEnabled: value)
+                : null,
+          ),
+        ],
+        const SizedBox(height: 14),
+        if (_viewSettingsLoadFailed) ...[
+          const Text("Couldn't load your profile view setting."),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _loadProfileViewSettings,
+            child: const Text('Retry'),
+          ),
+        ] else ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Share my profile views'),
+            subtitle: const Text(
+              "When this is on, people whose profiles you view can see "
+              "that you viewed them — and you can see who viewed yours. "
+              "It's always both ways.",
+            ),
+            value: _viewsSharingEnabled,
+            onChanged: _viewSettingsLoaded
+                ? (value) => _updateProfileViewSettings(value)
+                : null,
+          ),
+        ],
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.visibility_outlined),
+          title: const Text('Who viewed your planet'),
+          subtitle: const Text(
+            'See who opened your full profile — only people who also '
+            'have profile views on, and only while yours is on too.',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _openProfileViewers,
         ),
         const SizedBox(height: 28),
         const Divider(),

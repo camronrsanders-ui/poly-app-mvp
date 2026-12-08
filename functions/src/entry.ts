@@ -18,3 +18,37 @@ export {
   setSharedCheckInNote,
   clearSharedCheckInNote,
 } from './connection_check_ins';
+export {
+  listMyGroupConversations,
+  listCircleConversationMessages,
+  sendCircleConversationMessage,
+  createGroupChat,
+  respondToGroupChatInvite,
+  inviteToGroupChat,
+  listGroupChatMessages,
+  sendGroupChatMessage,
+  listGroupChatInvites,
+  leaveGroupChat,
+} from './group_messaging';
+export {
+  getMyMessagingSettings,
+  updateMyMessagingSettings,
+  touchPresence,
+  getActiveNowPeers,
+  getConversationPeerState,
+  ackConversationReceipt,
+} from './message_state';
+export {
+  listMyPastConnections,
+  returnPassedProfile,
+  dismissPassedProfile,
+  requestReconnect,
+  respondToReconnect,
+  dismissEndedConnection,
+} from './past_connections';
+export {
+  getMyProfileViewSettings,
+  updateMyProfileViewSettings,
+  recordProfileView,
+  listMyProfileViewers,
+} from './profile_views';

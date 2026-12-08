@@ -55,8 +55,34 @@
       "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "senderUid", "order": "ASCENDING"},
+        {"fieldPath": "messageType", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
         {"fieldPath": "messageType", "order": "ASCENDING"},
         {"fieldPath": "plannedFor", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "group_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "group_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
       ]
     },
     {
@@ -94,6 +120,14 @@
       ]
     },
     {
+      "collectionGroup": "profile_passes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "fromUid", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "profile_media",
       "queryScope": "COLLECTION",
       "fields": [
@@ -116,6 +150,14 @@
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
         {"fieldPath": "processedAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "profile_views",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "ownerUid", "order": "ASCENDING"},
+        {"fieldPath": "lastViewedAt", "order": "DESCENDING"}
       ]
     }
   ],

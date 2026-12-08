@@ -2,6 +2,7 @@ import {FieldValue, getFirestore} from 'firebase-admin/firestore';
 import {HttpsError, onCall} from 'firebase-functions/v2/https';
 import {assertActiveCompliantMember} from './account_compliance';
 import {checkInDocIdForConversation} from './connection_check_in_fields';
+import {normalizeFarewellNote} from './past_connection_fields';
 
 const allowedReportReasons = new Set([
   'harassment',
@@ -222,12 +223,19 @@ export const blockUser = onCall(
       .doc(checkInDocIdForConversation(pair));
     const outgoingLikeRef = db.collection('likes').doc(`${blockerUid}_${blockedUid}`);
     const incomingLikeRef = db.collection('likes').doc(`${blockedUid}_${blockerUid}`);
+    const blockHistoryRef = db.collection('pair_block_history').doc(pair);
+    const endedConnectionRef = db.collection('ended_connections').doc(pair);
+    const outgoingPassRef = db.collection('profile_passes')
+      .doc(`${blockerUid}_${blockedUid}`);
+    const incomingPassRef = db.collection('profile_passes')
+      .doc(`${blockedUid}_${blockerUid}`);
 
     await db.runTransaction(async (tx) => {
-      const [block, match, conversation] = await Promise.all([
+      const [block, match, conversation, blockHistory] = await Promise.all([
         tx.get(blockRef),
         tx.get(matchRef),
         tx.get(conversationRef),
+        tx.get(blockHistoryRef),
       ]);
 
       if (!block.exists) {
@@ -237,6 +245,31 @@ export const blockUser = onCall(
           createdAt: FieldValue.serverTimestamp(),
         });
       }
+
+      // §5b.6: a block that exists OR HAS EVER EXISTED closes every §5b
+      // route for the pair forever. The history record is written here
+      // and is intentionally NEVER deleted — unblockUser does not touch
+      // it, so unblocking restores neutrality only, never a §5b route.
+      const blockNowMs = Date.now();
+      if (!blockHistory.exists) {
+        tx.create(blockHistoryRef, {
+          participantUids: [blockerUid, blockedUid].sort(),
+          firstBlockedAtMs: blockNowMs,
+          lastBlockedAtMs: blockNowMs,
+          blockCount: 1,
+        });
+      } else {
+        tx.set(blockHistoryRef, {
+          lastBlockedAtMs: blockNowMs,
+          blockCount: Number(blockHistory.get('blockCount') ?? 0) + 1,
+        }, {merge: true});
+      }
+      // A block purges the pair's Past Connections rows (§5b.6): the
+      // overlay (with any farewell note and pending request) and both
+      // directions of Pass state are deleted in this transaction.
+      tx.delete(endedConnectionRef);
+      tx.delete(outgoingPassRef);
+      tx.delete(incomingPassRef);
 
       tx.delete(outgoingLikeRef);
       tx.delete(incomingLikeRef);
@@ -342,6 +375,18 @@ export const endConnection = onCall(
     const db = getFirestore();
     const uid = requireUid(request.auth);
     const otherUid = requireTargetUid(request.data?.otherUid, uid);
+    // The optional farewell note is validated BEFORE the ending
+    // transaction: a refused note refuses the whole end — the
+    // connection must NOT end when the note cannot be sent (P9).
+    let farewellNote = '';
+    try {
+      farewellNote = normalizeFarewellNote(request.data?.farewellNote);
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Invalid farewell note.';
+      throw new HttpsError('invalid-argument', message);
+    }
     await Promise.all([assertActive(uid), enforceRateLimit(uid, 'unmatch')]);
 
     const pair = pairId(uid, otherUid);
@@ -351,11 +396,13 @@ export const endConnection = onCall(
       .doc(checkInDocIdForConversation(pair));
     const outgoingLikeRef = db.collection('likes').doc(`${uid}_${otherUid}`);
     const incomingLikeRef = db.collection('likes').doc(`${otherUid}_${uid}`);
+    const endedConnectionRef = db.collection('ended_connections').doc(pair);
 
     await db.runTransaction(async (tx) => {
-      const [match, conversation] = await Promise.all([
+      const [match, conversation, existingOverlay] = await Promise.all([
         tx.get(matchRef),
         tx.get(conversationRef),
+        tx.get(endedConnectionRef),
       ]);
 
       if (!match.exists || (match.get('userAUid') !== uid && match.get('userBUid') !== uid)) {
@@ -377,6 +424,29 @@ export const endConnection = onCall(
         endedByUid: uid,
         endedReason: 'unmatched',
       }, {merge: true});
+
+      // Only the call that actually transitions the match creates the
+      // §5b overlay (fresh state, with the validated farewell note if
+      // one was given). An already-inactive match ignores the note and
+      // creates nothing, preserving the original end metadata above.
+      const endedNowMs = Date.now();
+      const overlayPayload = {
+        participantUids: [uid, otherUid].sort(),
+        endedAtMs: endedNowMs,
+        endedByUid: uid,
+        note: farewellNote
+          ? {text: farewellNote, fromUid: uid, atMs: endedNowMs}
+          : null,
+        pendingRequest: null,
+        declines: {},
+        routeClosed: false,
+        forgottenBy: {},
+      };
+      if (existingOverlay.exists) {
+        tx.set(endedConnectionRef, overlayPayload);
+      } else {
+        tx.create(endedConnectionRef, overlayPayload);
+      }
 
       if (conversation.exists && conversation.get('active') === true) {
         tx.set(conversationRef, {

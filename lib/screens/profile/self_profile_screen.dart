@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../../services/circle_view_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
+import '../../services/past_connections_service.dart';
+import '../../widgets/sky_app_bar.dart';
+import 'past_connections_screen.dart';
 import 'profile_photos_screen.dart';
 import 'profile_screen.dart';
 
@@ -25,6 +28,12 @@ typedef SelfProfileCircleLoader = Future<List<Map<String, dynamic>>> Function(
 
 typedef SelfProfileAction = Future<void> Function();
 
+typedef SelfProfilePastConnectionsLoader = Future<int> Function();
+
+typedef SelfProfilePastConnectionsOpener = Future<void> Function(
+  BuildContext context,
+);
+
 class SelfProfileScreen extends StatefulWidget {
   const SelfProfileScreen({
     super.key,
@@ -36,6 +45,8 @@ class SelfProfileScreen extends StatefulWidget {
     this.editProfileAction,
     this.managePhotosAction,
     this.signOutAction,
+    this.loadPastConnectionsBadge,
+    this.openPastConnections,
   });
 
   final SelfProfileUidProvider? uidProvider;
@@ -46,6 +57,15 @@ class SelfProfileScreen extends StatefulWidget {
   final SelfProfileAction? editProfileAction;
   final SelfProfileAction? managePhotosAction;
   final SelfProfileAction? signOutAction;
+
+  /// Waiting-count badge seam for the Past Connections entry
+  /// (spec §5b.5): returns pendingIncomingCount. Defaults to the
+  /// Past Connections callable.
+  final SelfProfilePastConnectionsLoader? loadPastConnectionsBadge;
+
+  /// Navigation seam for the Past Connections entry; defaults to
+  /// pushing [PastConnectionsScreen].
+  final SelfProfilePastConnectionsOpener? openPastConnections;
 
   @override
   State<SelfProfileScreen> createState() => _SelfProfileScreenState();
@@ -58,6 +78,7 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
   CircleViewService? _circle;
 
   late Future<_SelfProfileData> _future;
+  late Future<int> _pastConnectionsBadge;
   _PreviewAudience _audience = _PreviewAudience.member;
   bool _reloadInFlight = false;
 
@@ -66,6 +87,40 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _future = _load();
+    _pastConnectionsBadge = _loadBadge();
+  }
+
+  Future<int> _loadBadge() async {
+    final loader = widget.loadPastConnectionsBadge;
+    if (loader != null) return loader();
+    try {
+      final data = await PastConnectionsService().loadPastConnections();
+      return (data['pendingIncomingCount'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      // The badge is additive: a failed count read hides the badge,
+      // never the entry.
+      return 0;
+    }
+  }
+
+  void _refreshBadge() {
+    setState(() {
+      _pastConnectionsBadge = _loadBadge();
+    });
+  }
+
+  Future<void> _openPastConnections() async {
+    final opener = widget.openPastConnections;
+    if (opener != null) {
+      await opener(context);
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const PastConnectionsScreen(),
+        ),
+      );
+    }
+    if (mounted) _refreshBadge();
   }
 
   @override
@@ -78,6 +133,7 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_reload());
+      _refreshBadge();
     }
   }
 
@@ -198,9 +254,9 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
     } else {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Edit profile')),
-            body: const ProfileScreen(),
+          builder: (_) => const Scaffold(
+            appBar: SkyAppBar(title: Text('Edit profile')),
+            body: ProfileScreen(),
           ),
         ),
       );
@@ -573,6 +629,36 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
                       ),
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.history_rounded),
+                  title: const Text('Past Connections'),
+                  subtitle: const Text(
+                    'Passed profiles and ended connections',
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FutureBuilder<int>(
+                        future: _pastConnectionsBadge,
+                        builder: (context, badgeSnapshot) {
+                          final count = badgeSnapshot.data ?? 0;
+                          if (count <= 0) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Badge(label: Text('$count')),
+                          );
+                        },
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                  onTap: _openPastConnections,
                 ),
               ),
               const SizedBox(height: 12),

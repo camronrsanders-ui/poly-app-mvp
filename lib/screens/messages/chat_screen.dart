@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../config/feature_flags.dart';
 import '../../services/check_in_service.dart';
 import '../../services/connection_service.dart';
+import '../../services/message_state_service.dart';
 import '../../services/messaging_service.dart';
 import '../../services/safety_service.dart';
 import '../../services/shared_moments_service.dart';
@@ -15,6 +16,7 @@ import '../../services/ugc_text_policy.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/check_in_card.dart';
 import '../../widgets/conversation_space_header.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'shared_moments_screen.dart';
 import 'shared_plans_screen.dart';
 
@@ -54,14 +56,148 @@ List<T> mergeChatDocs<T>({
 
   final sorted = mergedById.values.toList(growable: false)
     ..sort(
-      (left, right) => _compareChatItems(
-        left,
-        right,
-        idOf: idOf,
-        createdAtOf: createdAtOf,
-      ),
+      (left, right) =>
+          _compareChatItems(left, right, idOf: idOf, createdAtOf: createdAtOf),
     );
   return sorted;
+}
+
+/// Whether a message document is a system line (spec §5b.5): the
+/// restoring callable writes it with `senderUid == 'system'` and
+/// `messageType == 'system'`, and clients can never forge one.
+@visibleForTesting
+bool isSystemMessageData(Map<String, dynamic> data) {
+  return data['messageType'] == 'system' || data['senderUid'] == 'system';
+}
+
+/// Keeps only the messages at/after [sessionStartedAt] (spec §5b.5):
+/// a restored conversation presents as new and empty, with the
+/// "You reconnected." system line as its first message. Messages
+/// whose timestamp has not resolved yet are kept — they belong to
+/// the live tail, not to the buried history. A null session start
+/// keeps everything.
+@visibleForTesting
+List<T> filterChatDocsToSession<T>({
+  required Iterable<T> docs,
+  required Timestamp? sessionStartedAt,
+  required Timestamp? Function(T item) createdAtOf,
+}) {
+  if (sessionStartedAt == null) return docs.toList(growable: false);
+  return docs.where((item) {
+    final createdAt = createdAtOf(item);
+    if (createdAt == null) return true;
+    return !createdAt.toDate().isBefore(sessionStartedAt.toDate());
+  }).toList(growable: false);
+}
+
+/// Resolution state of the conversation's session boundary (§5b.5).
+/// The boundary read is independent of the message streams, so a
+/// snapshot can arrive before it completes — and it can fail. Neither
+/// case may be treated as "no boundary": [unresolved] and [failed]
+/// both keep history hidden until a read succeeds.
+enum ChatSessionBoundaryState { unresolved, resolved, failed }
+
+/// Whether message history may render (and read receipts may be
+/// queued for it) given the boundary state. When no boundary read is
+/// required (widget-test seam with the stream disabled and no loader
+/// injected) history is always visible; otherwise only a successfully
+/// resolved boundary opens the gate — fail closed on [ChatSessionBoundaryState.failed].
+@visibleForTesting
+bool chatSessionHistoryVisible({
+  required bool boundaryRequired,
+  required ChatSessionBoundaryState state,
+}) {
+  return !boundaryRequired || state == ChatSessionBoundaryState.resolved;
+}
+
+/// The docs the chat may actually present: nothing at all while the
+/// session boundary is unresolved or failed (a snapshot that arrived
+/// early must not leak the previous session, even briefly), otherwise
+/// the session-filtered docs.
+@visibleForTesting
+List<T> visibleChatDocsForSession<T>({
+  required List<T> docs,
+  required bool boundaryRequired,
+  required ChatSessionBoundaryState state,
+  required Timestamp? sessionStartedAt,
+  required Timestamp? Function(T item) createdAtOf,
+}) {
+  if (!chatSessionHistoryVisible(
+    boundaryRequired: boundaryRequired,
+    state: state,
+  )) {
+    return <T>[];
+  }
+  return filterChatDocsToSession(
+    docs: docs,
+    sessionStartedAt: sessionStartedAt,
+    createdAtOf: createdAtOf,
+  );
+}
+
+/// The text-history pagination cursor: the earliest TEXT document in
+/// the visible timeline. System lines are loaded separately from the
+/// text stream and sort by their own timestamp — the reconnection
+/// line precedes the live text window whenever the current session
+/// holds more messages than the window — so the merged timeline's
+/// first document is NOT a valid cursor for the text query. Using it
+/// would page text messages from before the system line and skip the
+/// current-session messages outside the live window for good.
+@visibleForTesting
+T? chatTextPaginationCursor<T>({
+  required List<T> docs,
+  required bool Function(T item) isSystemOf,
+}) {
+  for (final doc in docs) {
+    if (!isSystemOf(doc)) return doc;
+  }
+  return null;
+}
+
+/// Whether a fetched history page reaches back across the session
+/// boundary: any page document older than [sessionStartedAt] means
+/// the current session's history is exhausted, so pagination stops
+/// instead of re-fetching filtered-out pre-session pages forever.
+@visibleForTesting
+bool chatHistoryPageCrossesSessionBoundary<T>({
+  required Iterable<T> pageDocs,
+  required Timestamp? sessionStartedAt,
+  required Timestamp? Function(T item) createdAtOf,
+}) {
+  if (sessionStartedAt == null) return false;
+  for (final doc in pageDocs) {
+    final createdAt = createdAtOf(doc);
+    if (createdAt != null &&
+        createdAt.toDate().isBefore(sessionStartedAt.toDate())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// A centered, quiet system line in the chat timeline (for example
+/// "You reconnected."). No sender, no reply affordances.
+class ChatSystemLine extends StatelessWidget {
+  const ChatSystemLine({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Center(
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
 }
 
 /// Public only as a narrow regression-test seam for live-window retention.
@@ -77,16 +213,18 @@ List<T> chatDocsEvictedFromLiveWindow<T>({
   }
 
   final firstNewId = idOf(newLive.first);
-  final prefixLength =
-      previousLive.indexWhere((item) => idOf(item) == firstNewId);
+  final prefixLength = previousLive.indexWhere(
+    (item) => idOf(item) == firstNewId,
+  );
   final newIds = newLive.map(idOf).toSet();
   if (prefixLength < 0) {
     // A resumed bounded listener can advance by more than one full window.
     // Retain the prior window only when the replacement is full and has no
     // overlap at all; overlapping removals remain ambiguous and fail closed.
     final previousIds = previousLive.map(idOf).toSet();
-    final newContainsPrevious =
-        newLive.any((item) => previousIds.contains(idOf(item)));
+    final newContainsPrevious = newLive.any(
+      (item) => previousIds.contains(idOf(item)),
+    );
     if (!newContainsPrevious) {
       return previousLive
           .where((item) => !newIds.contains(idOf(item)))
@@ -115,6 +253,20 @@ bool chatShouldFollowLatest({
       wasNearBottom &&
       latestLastId != null &&
       latestLastId != previousLastId;
+}
+
+/// Maps a server-projected latest-sent state to its plain word (§4.2).
+/// Public only as a narrow test seam for the honesty rule: with no
+/// projection — no delivery verification available — the word is "Sent",
+/// and "Delivered" can only ever come from an explicit 'delivered' or
+/// 'read' projection built on the recipient's own confirmation.
+@visibleForTesting
+String latestSentStatusWord(String? projectedState) {
+  return switch (projectedState) {
+    'delivered' => 'Delivered',
+    'read' => 'Read',
+    _ => 'Sent',
+  };
 }
 
 /// A newly delivered message from the signed-in sender should be brought
@@ -312,7 +464,9 @@ typedef ChatSendAction = Future<void> Function({
 
 typedef ChatMemberAction = Future<void> Function(String otherUid);
 
-@visibleForTesting
+/// The shared report dialog flow. Used by the one-to-one chat screen
+/// and by group conversation members sheets (C4-10), so it is a plain
+/// production API, not a test seam.
 Future<void> showChatReportFlow({
   required BuildContext context,
   required String reportedUid,
@@ -340,7 +494,7 @@ Future<void> showChatReportFlow({
 
   final submitted = await showDialog<bool>(
     context: context,
-    builder: (context) => StatefulBuilder(
+    builder: (context) => AppTheme.darkModal(StatefulBuilder(
       builder: (context, setLocalState) => AlertDialog(
         title: Text(
           reportingMessage ? 'Report this message' : 'Report $otherDisplayName',
@@ -396,7 +550,7 @@ Future<void> showChatReportFlow({
           ),
         ],
       ),
-    ),
+    )),
   );
 
   if (submitted != true) return;
@@ -423,13 +577,33 @@ Future<void> showChatReportFlow({
   } catch (_) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not submit the report right now.'),
-        ),
+        const SnackBar(content: Text('Could not submit the report right now.')),
       );
     }
   }
 }
+
+/// Loads the server-projected peer state (presence + latest-sent state)
+/// for a conversation. Production reads it from [MessageStateService];
+/// tests inject a fixed projection.
+typedef ChatPeerStateLoader = Future<ConversationPeerState> Function(
+  String conversationId,
+);
+
+/// Records a recipient-side receipt ack ('delivered' or 'read') for one
+/// of the other participant's messages.
+typedef ChatReceiptAck = Future<void> Function({
+  required String conversationId,
+  required String messageId,
+  required String kind,
+});
+
+/// Loads the conversation's session boundary (§5b.5). Production reads
+/// it through [MessagingService.loadSessionStartedAt]; tests inject a
+/// loader they control so the unresolved/failed states are reachable.
+typedef ChatSessionBoundaryLoader = Future<Timestamp?> Function(
+  String conversationId,
+);
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -438,12 +612,16 @@ class ChatScreen extends StatefulWidget {
     required this.otherUid,
     required this.otherDisplayName,
   })  : currentUid = null,
+        sessionStartedAt = null,
         disableMessageStream = false,
         sendAction = null,
         endConnectionAction = null,
         blockAction = null,
         reportAction = null,
-        checkInActions = null;
+        checkInActions = null,
+        peerStateLoader = null,
+        receiptAck = null,
+        sessionBoundaryLoader = null;
 
   @visibleForTesting
   const ChatScreen.test({
@@ -457,6 +635,10 @@ class ChatScreen extends StatefulWidget {
     required this.blockAction,
     required this.reportAction,
     this.checkInActions,
+    this.sessionStartedAt,
+    this.peerStateLoader,
+    this.receiptAck,
+    this.sessionBoundaryLoader,
     this.disableMessageStream = true,
   });
 
@@ -464,6 +646,11 @@ class ChatScreen extends StatefulWidget {
   final String otherUid;
   final String otherDisplayName;
   final String? currentUid;
+
+  /// Session boundary seam (spec §5b.5): when set, only messages at
+  /// or after this instant render. Production reads it from the
+  /// conversation document; tests inject it directly.
+  final Timestamp? sessionStartedAt;
   final bool disableMessageStream;
   final ChatSendAction? sendAction;
   final ChatMemberAction? endConnectionAction;
@@ -474,6 +661,18 @@ class ChatScreen extends StatefulWidget {
   /// actions from [CheckInService] instead.
   final CheckInActions? checkInActions;
 
+  /// Test seam for the Cycle 4 §4 peer-state projection; production
+  /// builds read it through [MessageStateService] instead.
+  final ChatPeerStateLoader? peerStateLoader;
+
+  /// Test seam for receipt acks; production builds ack through
+  /// [MessageStateService] instead.
+  final ChatReceiptAck? receiptAck;
+
+  /// Test seam for the §5b.5 session-boundary read; production builds
+  /// read it through [MessagingService] instead.
+  final ChatSessionBoundaryLoader? sessionBoundaryLoader;
+
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -483,6 +682,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   static const int _historyPageSize = 30;
   static const double _historyLoadThreshold = 200;
 
+  /// Bounded foreground refresh for the §4 peer-state projection.
+  /// Receipt acks land in the functions-only receipts collection, which
+  /// the client cannot listen to, so while both chats sit open the
+  /// projection is re-read on this interval instead. Twenty seconds
+  /// keeps the sender's status from sitting at "Sent" indefinitely
+  /// without turning the rate-limited callable into a poll storm.
+  static const Duration peerStateRefreshInterval = Duration(seconds: 20);
+
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   MessagingService? _messagesInstance;
@@ -490,8 +697,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   SafetyService? _safetyInstance;
   SharedMomentsService? _sharedMomentsInstance;
   CheckInService? _checkInInstance;
+  MessageStateService? _messageStateInstance;
 
   MessagingService get _messages => _messagesInstance ??= MessagingService();
+  MessageStateService get _messageState =>
+      _messageStateInstance ??= MessageStateService();
   ConnectionService get _connections =>
       _connectionsInstance ??= ConnectionService();
   SafetyService get _safety => _safetyInstance ??= SafetyService();
@@ -506,12 +716,59 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String? get _currentUid =>
       widget.currentUid ?? FirebaseAuth.instance.currentUser?.uid;
   final Set<String> _readUpdatesInFlight = {};
+
+  /// Cycle 4 §4 peer state, exactly as the backend projects it: whether
+  /// the other participant may be shown as "Active now" to this viewer,
+  /// and the state of this viewer's latest sent message. Starts empty —
+  /// no presence, and the latest sent message reads "Sent" (the §4.2
+  /// floor: the server accepted it) until a projection says more.
+  ConversationPeerState _peerState = const ConversationPeerState();
+  DateTime? _lastPeerStateFetch;
+  Timer? _peerStateRefreshTimer;
+  final Set<String> _deliveredAcksInFlight = {};
   final Set<String> _momentSavesInFlight = {};
   final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>>
       _retainedDocsById = {};
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _messageSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _systemSubscription;
   List<QueryDocumentSnapshot<Map<String, dynamic>>> _liveDocs = const [];
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _systemDocs = const [];
+  Timestamp? _sessionStartedAt;
+
+  /// The §5b.5 boundary read's resolution state. Starts resolved only
+  /// when no read is required or the boundary was injected; otherwise
+  /// history stays gated (see [chatSessionHistoryVisible]) until
+  /// [_resolveSessionBoundary] succeeds, and a failed read fails
+  /// closed instead of leaving the previous session on screen.
+  ChatSessionBoundaryState _sessionBoundaryState =
+      ChatSessionBoundaryState.resolved;
+
+  /// Latest live snapshot received while the boundary gate was closed.
+  /// Buffered, never rendered or acked, and replayed through
+  /// [_onLiveSnapshot] once the boundary resolves.
+  QuerySnapshot<Map<String, dynamic>>? _pendingLiveSnapshot;
+
+  /// Latest system-line docs received while the boundary gate was
+  /// closed; applied once the boundary resolves.
+  List<QueryDocumentSnapshot<Map<String, dynamic>>>? _pendingSystemDocs;
+
+  /// Pagination cursor for TEXT history, tracked independently of the
+  /// merged timeline: the earliest in-session text document loaded so
+  /// far. The separately loaded system line is never the cursor (see
+  /// [chatTextPaginationCursor]).
+  QueryDocumentSnapshot<Map<String, dynamic>>? _textHistoryCursor;
+
+  /// Whether a session-boundary read must complete before history may
+  /// render: always in production (live stream), and in tests when a
+  /// boundary loader is injected.
+  bool get _boundaryRequired =>
+      widget.sessionBoundaryLoader != null || !widget.disableMessageStream;
+
+  bool get _historyVisible => chatSessionHistoryVisible(
+        boundaryRequired: _boundaryRequired,
+        state: _sessionBoundaryState,
+      );
 
   /// Whether any live snapshot has been delivered yet. The arrival
   /// check needs this beside the newest-message id: before the first
@@ -549,21 +806,143 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_onScroll);
+    _sessionStartedAt = widget.sessionStartedAt;
     if (_currentUid != null) {
-      if (widget.disableMessageStream) {
+      if (widget.disableMessageStream && widget.sessionBoundaryLoader == null) {
+        // Test seam with no streams and no boundary read: nothing can
+        // arrive, so the gate starts open exactly as before.
         _loadingLiveMessages = false;
         _hasMoreHistory = false;
+        _sessionBoundaryState = ChatSessionBoundaryState.resolved;
       } else {
-        _listenToMessages();
+        if (widget.disableMessageStream) {
+          _hasMoreHistory = false;
+        } else {
+          _listenToMessages();
+          _listenToSystemMessages();
+        }
+        if (widget.sessionStartedAt != null) {
+          _sessionBoundaryState = ChatSessionBoundaryState.resolved;
+        } else {
+          // The listeners may deliver a snapshot before this read
+          // completes; until it resolves, that snapshot is buffered
+          // and no history renders (see _onLiveSnapshot).
+          _sessionBoundaryState = ChatSessionBoundaryState.unresolved;
+          unawaited(_resolveSessionBoundary());
+        }
       }
+      _refreshPeerState(force: true);
+      _startPeerStateRefreshTimer();
+    }
+  }
+
+  /// Starts (or restarts) the bounded foreground peer-state refresh.
+  /// The timer only ever runs while this screen is mounted and the app
+  /// is in the foreground: [didChangeAppLifecycleState] cancels it when
+  /// the app leaves the foreground and restarts it on resume.
+  void _startPeerStateRefreshTimer() {
+    _peerStateRefreshTimer?.cancel();
+    _peerStateRefreshTimer = Timer.periodic(
+      peerStateRefreshInterval,
+      (_) => unawaited(_refreshPeerState(force: true)),
+    );
+  }
+
+  void _stopPeerStateRefreshTimer() {
+    _peerStateRefreshTimer?.cancel();
+    _peerStateRefreshTimer = null;
+  }
+
+  /// Whether peer state may be loaded at all in this configuration: an
+  /// injected loader always may; the live service only when the message
+  /// stream is live too (widget tests disable the stream precisely to
+  /// keep Firebase out of the tree).
+  bool get _peerStateEnabled =>
+      widget.peerStateLoader != null || !widget.disableMessageStream;
+
+  /// Reloads the §4 projection. Throttled: presence and receipt state
+  /// change on human timescales, and the callable is rate-limited
+  /// server-side, so refresh triggers are bounded by construction.
+  Future<void> _refreshPeerState({bool force = false}) async {
+    if (!_peerStateEnabled || _currentUid == null) return;
+    final now = DateTime.now();
+    final last = _lastPeerStateFetch;
+    if (!force && last != null && now.difference(last).inSeconds < 10) {
+      return;
+    }
+    _lastPeerStateFetch = now;
+    try {
+      final injected = widget.peerStateLoader;
+      final state = injected != null
+          ? await injected(widget.conversationId)
+          : await _messageState.loadConversationPeerState(
+              widget.conversationId,
+            );
+      if (mounted) setState(() => _peerState = state);
+    } catch (_) {
+      // A failed projection degrades to the floor: no presence shown and
+      // the latest sent message stays at "Sent". Never block the chat.
+      // The reset is load-bearing, not cosmetic: an earlier successful
+      // projection in this session may have shown presence or an
+      // elevated status, and a later failure — for example the peer
+      // blocking this member, which the server answers with
+      // permission-denied — must not leave that stale state rendered.
+      // §4.4 requires blocked people to be absent from caches too.
+      if (mounted) {
+        setState(() => _peerState = const ConversationPeerState());
+      }
+    }
+  }
+
+  Future<void> _ackReceipt(String messageId, String kind) async {
+    try {
+      final injected = widget.receiptAck;
+      if (injected != null) {
+        await injected(
+          conversationId: widget.conversationId,
+          messageId: messageId,
+          kind: kind,
+        );
+      } else if (!widget.disableMessageStream) {
+        await _messageState.ackReceipt(
+          conversationId: widget.conversationId,
+          messageId: messageId,
+          kind: kind,
+        );
+      }
+    } catch (_) {
+      // A transient ack failure is safe: the marker simply stays where it
+      // was, and a later snapshot can ack again. Never block rendering.
+    }
+  }
+
+  /// Delivery ack for the newest incoming message in a snapshot: the
+  /// message has actually reached this device (this listener delivered
+  /// it), which is the only fact that may ever upgrade a sender's status
+  /// to "Delivered" (§4.2).
+  void _ackDeliveredForLatestIncoming(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    for (final doc in docs.reversed) {
+      final senderUid = doc.data()['senderUid'] as String? ?? '';
+      if (senderUid.isEmpty || senderUid == _currentUid) continue;
+      if (!_deliveredAcksInFlight.add(doc.id)) return;
+      unawaited(
+        _ackReceipt(doc.id, 'delivered').whenComplete(() {
+          _deliveredAcksInFlight.remove(doc.id);
+        }),
+      );
+      return;
     }
   }
 
   @override
   void dispose() {
+    _stopPeerStateRefreshTimer();
     WidgetsBinding.instance.removeObserver(this);
     _checkInRefreshSignal.dispose();
     unawaited(_messageSubscription?.cancel());
+    unawaited(_systemSubscription?.cancel());
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _controller.dispose();
@@ -575,7 +954,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     // Returning to the app is a check-in freshness trigger (H-4):
     // whatever the other participant posted while the app was away
     // should be visible without leaving and re-entering the chat.
-    if (state == AppLifecycleState.resumed) _bumpCheckInRefresh();
+    if (state == AppLifecycleState.resumed) {
+      _bumpCheckInRefresh();
+      unawaited(_refreshPeerState(force: true));
+      _startPeerStateRefreshTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // No peer-state polling while the app is backgrounded; resume
+      // restarts the timer and refreshes immediately (above).
+      _stopPeerStateRefreshTimer();
+    }
   }
 
   void _bumpCheckInRefresh() {
@@ -583,16 +973,111 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _listenToMessages() {
-    _messageSubscription =
-        _messages.watchMessages(widget.conversationId).listen(
-              _onLiveSnapshot,
-              onError: _onLiveError,
-              cancelOnError: true,
-            );
+    _messageSubscription = _messages
+        .watchMessages(widget.conversationId)
+        .listen(_onLiveSnapshot, onError: _onLiveError, cancelOnError: true);
+  }
+
+  /// Resolves the §5b.5 session boundary. A null result is a
+  /// successful read too: the conversation has no boundary and its
+  /// whole history is the current session. Only after this succeeds
+  /// may buffered snapshots render. On failure the screen fails
+  /// closed: subscriptions stop, anything already buffered or shown
+  /// is dropped, and the previous session never stays visible.
+  Future<void> _resolveSessionBoundary() async {
+    try {
+      final loader = widget.sessionBoundaryLoader;
+      final startedAt = loader != null
+          ? await loader(widget.conversationId)
+          : await _messages.loadSessionStartedAt(widget.conversationId);
+      if (!mounted) return;
+      setState(() {
+        _sessionStartedAt = startedAt;
+        _sessionBoundaryState = ChatSessionBoundaryState.resolved;
+        if (widget.disableMessageStream) _loadingLiveMessages = false;
+      });
+      _refreshTextHistoryCursor();
+      final pendingSystemDocs = _pendingSystemDocs;
+      _pendingSystemDocs = null;
+      if (pendingSystemDocs != null) {
+        setState(() => _systemDocs = pendingSystemDocs);
+      }
+      final pendingLiveSnapshot = _pendingLiveSnapshot;
+      _pendingLiveSnapshot = null;
+      if (pendingLiveSnapshot != null) {
+        _onLiveSnapshot(pendingLiveSnapshot);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      unawaited(_messageSubscription?.cancel());
+      _messageSubscription = null;
+      unawaited(_systemSubscription?.cancel());
+      _systemSubscription = null;
+      setState(() {
+        _sessionBoundaryState = ChatSessionBoundaryState.failed;
+        _liveDocs = const [];
+        _systemDocs = const [];
+        _retainedDocsById.clear();
+        _textHistoryCursor = null;
+        _pendingLiveSnapshot = null;
+        _pendingSystemDocs = null;
+        _loadingLiveMessages = false;
+        _loadingHistory = false;
+      });
+    }
+  }
+
+  /// Retry offered by the boundary-failure state: re-subscribes and
+  /// re-reads the boundary. History stays gated until the read
+  /// succeeds.
+  Future<void> _retrySessionBoundary() async {
+    if (!mounted || _sessionBoundaryState != ChatSessionBoundaryState.failed) {
+      return;
+    }
+    setState(() {
+      _sessionBoundaryState = ChatSessionBoundaryState.unresolved;
+      _loadingLiveMessages = true;
+      _liveMessagesError = null;
+    });
+    if (!widget.disableMessageStream) {
+      _listenToMessages();
+      _listenToSystemMessages();
+    }
+    await _resolveSessionBoundary();
+  }
+
+  void _listenToSystemMessages() {
+    _systemSubscription =
+        _messages.watchSystemMessages(widget.conversationId).listen(
+      (snapshot) {
+        if (!mounted) return;
+        if (!_historyVisible) {
+          // The boundary has not resolved yet: hold the system lines
+          // with the rest of the history instead of rendering them.
+          _pendingSystemDocs = snapshot.docs.toList(growable: false);
+          return;
+        }
+        setState(() {
+          _systemDocs = snapshot.docs.toList(growable: false);
+        });
+      },
+      onError: (_) {
+        // System lines are additive: a failed read never takes the
+        // text conversation down with it.
+      },
+      cancelOnError: false,
+    );
   }
 
   void _onLiveSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) {
     if (!mounted) return;
+    if (!_historyVisible) {
+      // The session boundary has not resolved (or its read failed):
+      // buffer the snapshot without rendering it and without acking
+      // any receipts for it. It replays once the boundary resolves.
+      _pendingLiveSnapshot = snapshot;
+      return;
+    }
 
     final hasPreviousSnapshot = _hasLiveSnapshot;
     final previousLastId = _liveDocs.isEmpty ? null : _liveDocs.last.id;
@@ -633,7 +1118,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _hasLiveSnapshot = true;
       _loadingLiveMessages = false;
       _liveMessagesError = null;
+      _refreshTextHistoryCursor();
     });
+
+    // This snapshot IS the recipient-side delivery event (§4.2): the
+    // newest incoming message has reached this device, so ack delivery
+    // for it. Read is acked separately, when the message is built into
+    // the visible list (see _queueMarkRead).
+    _ackDeliveredForLatestIncoming(newLiveDocs);
 
     // A new message from the other participant is the strongest
     // in-session signal that they may also have just checked in (H-4):
@@ -651,6 +1143,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ) &&
         _partnerMessageCheckInRefresh.tryTrigger(DateTime.now())) {
       _bumpCheckInRefresh();
+    }
+    if (chatPartnerMessageArrived(
+      hasPreviousSnapshot: hasPreviousSnapshot,
+      previousLastId: previousLastId,
+      latestLastId: latest?.id,
+      latestSenderUid: latestSenderUid,
+      otherUid: widget.otherUid,
+    )) {
+      // The partner just acted; their presence and their receipt markers
+      // for my messages may have moved. Throttled inside.
+      unawaited(_refreshPeerState());
     }
 
     if (followOwnSend) {
@@ -740,11 +1243,43 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   List<QueryDocumentSnapshot<Map<String, dynamic>>> get _visibleDocs {
-    return mergeChatDocs<QueryDocumentSnapshot<Map<String, dynamic>>>(
+    final merged = mergeChatDocs<QueryDocumentSnapshot<Map<String, dynamic>>>(
+      retained: _retainedDocsById.values,
+      live: [..._liveDocs, ..._systemDocs],
+      idOf: (doc) => doc.id,
+      createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+    );
+    return visibleChatDocsForSession(
+      docs: merged,
+      boundaryRequired: _boundaryRequired,
+      state: _sessionBoundaryState,
+      sessionStartedAt: _sessionStartedAt,
+      createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+    );
+  }
+
+  /// The in-session TEXT documents loaded so far (retained history
+  /// pages plus the live text window), in timeline order. System
+  /// lines are deliberately absent: they are not part of the text
+  /// stream and never participate in text pagination.
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> get _textDocsInSession {
+    final merged = mergeChatDocs<QueryDocumentSnapshot<Map<String, dynamic>>>(
       retained: _retainedDocsById.values,
       live: _liveDocs,
       idOf: (doc) => doc.id,
       createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+    );
+    return filterChatDocsToSession(
+      docs: merged,
+      sessionStartedAt: _sessionStartedAt,
+      createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+    );
+  }
+
+  void _refreshTextHistoryCursor() {
+    _textHistoryCursor = chatTextPaginationCursor(
+      docs: _textDocsInSession,
+      isSystemOf: (doc) => isSystemMessageData(doc.data()),
     );
   }
 
@@ -758,13 +1293,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadOlderHistory() async {
-    if (_loadingHistory || !_hasMoreHistory || _liveMessagesError != null) {
+    if (_loadingHistory ||
+        !_hasMoreHistory ||
+        _liveMessagesError != null ||
+        !_historyVisible) {
       return;
     }
 
-    final docs = _visibleDocs;
-    if (docs.isEmpty) return;
-    final cursor = docs.first;
+    // Page from the earliest loaded TEXT message, never from the
+    // merged timeline's first entry: the separately loaded system
+    // line can sort before the whole live text window, and using it
+    // as the cursor would page from before the reconnection and skip
+    // the current-session messages outside the window permanently.
+    final cursor = _textHistoryCursor;
+    if (cursor == null) return;
     if (cursor.data()['createdAt'] is! Timestamp) return;
 
     setState(() {
@@ -787,17 +1329,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           hadScrollPosition ? _scrollController.position.maxScrollExtent : 0.0;
       final pageDocs = snapshot.docs.toList(growable: false);
       final liveIds = _liveDocs.map((doc) => doc.id).toSet();
+      // Only the in-session part of the page may be retained; a page
+      // that reaches back across the session boundary also ends
+      // pagination, so a full pre-session page is never re-fetched
+      // in a loop.
+      final inSessionPageDocs = filterChatDocsToSession(
+        docs: pageDocs,
+        sessionStartedAt: _sessionStartedAt,
+        createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+      );
+      final reachedSessionBoundary = chatHistoryPageCrossesSessionBoundary(
+        pageDocs: pageDocs,
+        sessionStartedAt: _sessionStartedAt,
+        createdAtOf: (doc) => doc.data()['createdAt'] as Timestamp?,
+      );
 
       setState(() {
-        for (final doc in pageDocs) {
+        for (final doc in inSessionPageDocs) {
           if (!liveIds.contains(doc.id)) {
             _retainedDocsById[doc.id] = doc;
           }
         }
-        if (pageDocs.length < _historyPageSize) {
+        if (pageDocs.length < _historyPageSize || reachedSessionBoundary) {
           _hasMoreHistory = false;
         }
         _loadingHistory = false;
+        _refreshTextHistoryCursor();
       });
 
       if (hadScrollPosition) {
@@ -819,14 +1376,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _queueMarkRead(String messageId, List<String> readBy, String uid) {
-    if (readBy.contains(uid) || !_readUpdatesInFlight.add(messageId)) return;
+  /// Read ack for an incoming message that has been built into the
+  /// visible list — the recipient is looking at the conversation with
+  /// this message in it. The ack goes to the trusted callable, which
+  /// records the marker in the functions-only receipts collection; the
+  /// sender can only ever see it through the §4.3 reciprocal projection.
+  void _queueMarkRead(String messageId) {
+    if (!_readUpdatesInFlight.add(messageId)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        await _messages.markRead(messageId);
-      } catch (_) {
-        // A transient failure is safe to retry if a later snapshot/build still
-        // shows the message as unread. Never block rendering on a read receipt.
+        await _ackReceipt(messageId, 'read');
       } finally {
         _readUpdatesInFlight.remove(messageId);
       }
@@ -865,7 +1424,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final note = TextEditingController();
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Save to Shared Moments?'),
         content: SingleChildScrollView(
           child: Column(
@@ -898,7 +1457,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Save message'),
           ),
         ],
-      ),
+      )),
     );
     final noteText = note.text.trim();
     note.dispose();
@@ -931,7 +1490,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _confirmUnsendMessage(String messageId) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Unsend this message?'),
         content: const Text(
           'The message will be removed for everyone. '
@@ -947,7 +1506,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Unsend'),
           ),
         ],
-      ),
+      )),
     );
 
     if (confirmed != true) return;
@@ -958,7 +1517,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Could not unsend this message right now.')),
+          content: Text('Could not unsend this message right now.'),
+        ),
       );
     }
   }
@@ -980,7 +1540,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
+      builder: (context) => AppTheme.darkModal(SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: Column(
@@ -1011,7 +1571,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-      ),
+      )),
     );
     if (!mounted || action == null) return;
     if (action == 'save') {
@@ -1036,16 +1596,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     try {
       final injectedSend = widget.sendAction;
       if (injectedSend != null) {
-        await injectedSend(
-          conversationId: widget.conversationId,
-          text: text,
-        );
+        await injectedSend(conversationId: widget.conversationId, text: text);
       } else {
         await _messages.sendMessage(
           conversationId: widget.conversationId,
           text: text,
         );
       }
+      // The server accepted the message: refresh the projection so the
+      // status line tracks this message (at "Sent" until the recipient's
+      // side confirms more).
+      unawaited(_refreshPeerState(force: true));
     } on UgcPolicyViolation catch (error) {
       _awaitingOwnSentMessage = false;
       // Keep rejected text editable so the member can remove the prohibited
@@ -1087,7 +1648,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text('End connection with ${widget.otherDisplayName}?'),
         content: const Text(
           'This closes the conversation and ends the current connection. '
@@ -1104,7 +1665,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('End connection'),
           ),
         ],
-      ),
+      )),
     );
 
     if (confirmed != true || !mounted) return;
@@ -1145,7 +1706,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text('Block ${widget.otherDisplayName}?'),
         content: const Text(
           'They will no longer be able to interact with you through Polycircle. You can manage blocks later.',
@@ -1160,7 +1721,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Block'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
 
@@ -1247,6 +1808,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildMessageContent(String uid) {
+    if (_boundaryRequired &&
+        _sessionBoundaryState == ChatSessionBoundaryState.failed) {
+      // The session-boundary read failed: fail closed. The previous
+      // session's history must not stay visible, so the chat shows
+      // this retry state instead of any messages.
+      return _ChatStateView(
+        icon: Icons.cloud_off_outlined,
+        title: 'Could not load messages',
+        message:
+            'Your conversation is still here. Check your connection and try again.',
+        action: FilledButton.tonalIcon(
+          onPressed: () => unawaited(_retrySessionBoundary()),
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text('Try again'),
+        ),
+      );
+    }
+    if (!_historyVisible) {
+      // The session boundary has not resolved yet: no history — and
+      // therefore no read receipts — until it does.
+      return const _ChatLoadingState();
+    }
     if (_loadingLiveMessages) {
       return const _ChatLoadingState();
     }
@@ -1274,6 +1857,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
 
+    // The §4.2 status line belongs to the latest sent message only —
+    // one uniform treatment, under that message, nowhere else.
+    String? latestOwnMessageId;
+    for (final doc in docs.reversed) {
+      final data = doc.data();
+      if (data['senderUid'] == uid && data['isDeleted'] != true) {
+        latestOwnMessageId = doc.id;
+        break;
+      }
+    }
+
     final showHistoryStatus = _loadingHistory || _historyError;
     return ListView.builder(
       controller: _scrollController,
@@ -1296,31 +1890,61 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         final docIndex = showHistoryStatus ? index - 1 : index;
         final doc = docs[docIndex];
         final data = doc.data();
+        if (isSystemMessageData(data)) {
+          return ChatSystemLine(text: data['text'] as String? ?? '');
+        }
         final senderUid = data['senderUid'] as String? ?? '';
         final isMine = senderUid == uid;
         final isDeleted = data['isDeleted'] == true;
         final text =
             isDeleted ? 'Message removed' : (data['text'] as String? ?? '');
-        final readBy = List<String>.from(data['readBy'] ?? const []);
-        if (!isMine) {
-          _queueMarkRead(doc.id, readBy, uid);
+        if (!isMine && !isDeleted) {
+          _queueMarkRead(doc.id);
         }
         final canLongPress = !isDeleted;
-        return _MessageBubble(
+        final bubble = _MessageBubble(
           text: text,
           timestamp: _formatMessageTime(data['createdAt']),
           isMine: isMine,
           isDeleted: isDeleted,
-          isRead: isMine && readBy.contains(widget.otherUid),
           onLongPress: canLongPress
-              ? () => _showMessageActions(
-                    messageId: doc.id,
-                    isMine: isMine,
-                  )
+              ? () => _showMessageActions(messageId: doc.id, isMine: isMine)
               : null,
+        );
+        if (doc.id != latestOwnMessageId) return bubble;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            bubble,
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.xs),
+              child: Text(
+                _latestSentStatusLabel(doc.id),
+                key: const Key('latest-sent-message-status'),
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: PolycircleColors.of(context).textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ),
+          ],
         );
       },
     );
+  }
+
+  /// The §4.2 status word for the latest sent message. The floor is
+  /// "Sent": the message is in the server-delivered snapshot, so the
+  /// server accepted it. "Delivered" and "Read" appear only when the
+  /// backend projection — built from the recipient's own confirmations
+  /// under the §4.3 reciprocal matrix — says exactly that for this
+  /// message. The client never upgrades the word on its own.
+  String _latestSentStatusLabel(String messageId) {
+    final projected = _peerState.latestSentMessageId == messageId
+        ? _peerState.latestSentState
+        : null;
+    return latestSentStatusWord(projected);
   }
 
   @override
@@ -1338,10 +1962,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final semantic = PolycircleColors.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: SkyAppBar(
         titleSpacing: 0,
         title: ConversationSpaceHeader(
           otherDisplayName: widget.otherDisplayName,
+          peerActiveNow: _peerState.peerActiveNow,
         ),
         actions: [
           if (FeatureFlags.sharedMomentsEnabled)
@@ -1367,14 +1992,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               if (value == 'block') _block();
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'end',
-                child: Text('End connection'),
-              ),
-              PopupMenuItem(
-                value: 'report',
-                child: Text('Report person'),
-              ),
+              PopupMenuItem(value: 'end', child: Text('End connection')),
+              PopupMenuItem(value: 'report', child: Text('Report person')),
               PopupMenuItem(value: 'block', child: Text('Block')),
             ],
           ),
@@ -1427,9 +2046,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: Theme.of(context).scaffoldBackgroundColor,
-                      border: Border(
-                        top: BorderSide(color: semantic.border),
-                      ),
+                      border: Border(top: BorderSide(color: semantic.border)),
                     ),
                     child: NotificationListener<ScrollStartNotification>(
                       onNotification: (notification) {
@@ -1460,10 +2077,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 }
 
 class _HistoryStatusRow extends StatelessWidget {
-  const _HistoryStatusRow({
-    required this.loading,
-    required this.onRetry,
-  });
+  const _HistoryStatusRow({required this.loading, required this.onRetry});
 
   final bool loading;
   final VoidCallback onRetry;
@@ -1486,9 +2100,10 @@ class _HistoryStatusRow extends StatelessWidget {
               const SizedBox(width: AppSpacing.xs),
               Text(
                 'Loading earlier messages…',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: semantic.textSecondary,
-                    ),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: semantic.textSecondary),
               ),
             ],
           ),
@@ -1509,15 +2124,13 @@ class _HistoryStatusRow extends StatelessWidget {
           Expanded(
             child: Text(
               'Couldn’t load earlier messages.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: semantic.textSecondary,
-                  ),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: semantic.textSecondary),
             ),
           ),
-          TextButton(
-            onPressed: onRetry,
-            child: const Text('Retry'),
-          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
         ],
       ),
     );
@@ -1530,7 +2143,6 @@ class _MessageBubble extends StatelessWidget {
     required this.timestamp,
     required this.isMine,
     required this.isDeleted,
-    required this.isRead,
     this.onLongPress,
   });
 
@@ -1538,7 +2150,6 @@ class _MessageBubble extends StatelessWidget {
   final String timestamp;
   final bool isMine;
   final bool isDeleted;
-  final bool isRead;
   final VoidCallback? onLongPress;
 
   @override
@@ -1553,12 +2164,13 @@ class _MessageBubble extends StatelessWidget {
         : semantic.textSecondary;
     final border = isMine ? Colors.transparent : semantic.border;
 
-    final statusLabel = isMine ? (isRead ? 'Read' : 'Sent') : '';
+    // No per-message status in the bubble (Cycle 4 §4.2): the single
+    // status line lives under the latest sent message only, rendered by
+    // the list from the server projection.
     final semanticsParts = <String>[
       isMine ? 'You' : 'Received message',
       text,
       if (timestamp.isNotEmpty) timestamp,
-      if (statusLabel.isNotEmpty) statusLabel,
     ];
 
     return Semantics(
@@ -1616,37 +2228,14 @@ class _MessageBubble extends StatelessWidget {
                     height: 1.35,
                   ),
                 ),
-                if (timestamp.isNotEmpty || isMine) ...[
+                if (timestamp.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.xxs),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (timestamp.isNotEmpty)
-                        Text(
-                          timestamp,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: metadataColor,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      if (timestamp.isNotEmpty && isMine)
-                        const SizedBox(width: AppSpacing.xs),
-                      if (isMine) ...[
-                        Icon(
-                          isRead ? Icons.done_all_rounded : Icons.done_rounded,
-                          size: 15,
-                          color: metadataColor,
-                        ),
-                        const SizedBox(width: AppSpacing.xxs),
-                        Text(
-                          isRead ? 'Read' : 'Sent',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: metadataColor,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ],
+                  Text(
+                    timestamp,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: metadataColor,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ],
@@ -1832,11 +2421,7 @@ class _ChatStateView extends StatelessWidget {
                 borderRadius: BorderRadius.circular(AppRadius.xl),
               ),
               alignment: Alignment.center,
-              child: Icon(
-                icon,
-                size: 34,
-                color: theme.colorScheme.primary,
-              ),
+              child: Icon(icon, size: 34, color: theme.colorScheme.primary),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(

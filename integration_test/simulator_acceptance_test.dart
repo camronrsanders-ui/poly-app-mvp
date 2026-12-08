@@ -748,14 +748,38 @@ void main() {
       // top of the Profile screen.
       expect(navLabel('Learn'), findsNothing);
       await tester.tap(find.byTooltip('Learn'));
+      // C4-5: Learn opens on its constellation home; the first
+      // section card is the landing marker. The crisis heading this
+      // probe used before now lives one tap inside that section —
+      // walk it, so the journey still proves the book action reaches
+      // crisis help end to end.
       await waitForFinder(
         tester,
-        find.text(LearnContent.helpCardHeading),
+        find.text('Support & crisis help'),
         description: 'Learn page from the Profile book action',
         maxPumps: 160,
       );
+      await tester.tap(find.text('Support & crisis help'));
+      await waitForForegroundRouteSettled(
+        tester,
+        find.text(LearnContent.helpCardHeading),
+        description: 'crisis help inside the Support section',
+      );
       await takeAcceptanceScreenshot(binding, tester, '08c-learn');
-      await tester.pageBack();
+      // Leave Learn entirely. Two stacked Back taps proved
+      // unreliable in the live journeys on both platforms: during
+      // the section route's pop transition its Back button lingers
+      // in the tree beside Learn's own, and the second tap can land
+      // on the dead route's button and pop nothing (the PR #70
+      // overlap lesson this file documents at the S3 segment
+      // below). The exit therefore pops to the root route
+      // programmatically. Entry into Learn and into the Support
+      // section above still goes through the real UI, and the
+      // widget tests cover the section Back buttons directly.
+      tester
+          .state<NavigatorState>(find.byType(Navigator).first)
+          .popUntil((route) => route.isFirst);
+      await pumpBounded(tester);
       await waitForFinder(
         tester,
         find.text('View my profile'),
@@ -1149,11 +1173,19 @@ void main() {
         description: 'self profile before sign-out',
       );
       final logOutTile = find.widgetWithText(ListTile, 'Log out');
+      // The Profile list grew (Past Connections entry above Log out), so
+      // the list's resting offset when this segment starts is no longer
+      // the one the old upward (-200) scroll assumed, and on the Android
+      // emulator the lazily-built tile never entered the tree. Reset the
+      // list to the top, then scroll down toward the tile.
+      final profileScroll = find.byType(Scrollable).first;
+      tester.state<ScrollableState>(profileScroll).position.jumpTo(0);
+      await pumpBounded(tester);
       await tester.scrollUntilVisible(
         logOutTile,
-        -200,
-        scrollable: find.byType(Scrollable).first,
-        maxScrolls: 20,
+        200,
+        scrollable: profileScroll,
+        maxScrolls: 40,
       );
       await tester.ensureVisible(logOutTile);
       await pumpBounded(tester);
