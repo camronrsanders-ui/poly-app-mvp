@@ -22,6 +22,13 @@ export {
   listMyGroupConversations,
   listCircleConversationMessages,
   sendCircleConversationMessage,
+  createGroupChat,
+  respondToGroupChatInvite,
+  inviteToGroupChat,
+  listGroupChatMessages,
+  sendGroupChatMessage,
+  listGroupChatInvites,
+  leaveGroupChat,
 } from './group_messaging';
 export {
   getMyMessagingSettings,

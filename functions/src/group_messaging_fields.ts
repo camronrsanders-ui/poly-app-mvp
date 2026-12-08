@@ -311,6 +311,232 @@ export function selectVisibleConversationPreview(
   };
 }
 
+export const GROUP_CHAT_MAX_INVITEES = 20;
+
+// Normalizes the invitee list for group creation: it must be an
+// array of 1..20 distinct uids, none of them the creator (the
+// creator is a member from creation, never an invitee).
+export function normalizeInviteeUids(
+  raw: unknown,
+  creatorUid: string,
+): string[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('Invitees must be a list of member ids.');
+  }
+  const inviteeUids: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const uid = String(entry ?? '').trim();
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    inviteeUids.push(uid);
+  }
+  if (
+    inviteeUids.length < 1 ||
+    inviteeUids.length > GROUP_CHAT_MAX_INVITEES
+  ) {
+    throw new Error(
+      `A group chat starts with between 1 and ${GROUP_CHAT_MAX_INVITEES} invitees.`,
+    );
+  }
+  if (inviteeUids.includes(creatorUid)) {
+    throw new Error('The creator cannot be their own invitee.');
+  }
+  return inviteeUids;
+}
+
+// The group_chats document as created: the creator is the ONLY
+// member. Everyone else joins by accepting an invite — there are
+// no silent adds, ever.
+export function buildGroupChatDoc(
+  name: string,
+  creatorUid: string,
+  joinedAtMs: number,
+): {
+  name: string;
+  creatorUid: string;
+  memberUids: string[];
+  memberJoinedAtMs: Record<string, number>;
+  active: boolean;
+} {
+  return {
+    name,
+    creatorUid,
+    memberUids: [creatorUid],
+    memberJoinedAtMs: {[creatorUid]: joinedAtMs},
+    active: true,
+  };
+}
+
+// The group_chat_invites document as created: always pending; the
+// invitee decides membership by responding.
+export function buildGroupChatInviteDoc(
+  groupId: string,
+  inviterUid: string,
+  inviteeUid: string,
+): {
+  groupId: string;
+  inviterUid: string;
+  inviteeUid: string;
+  status: 'pending';
+} {
+  return {groupId, inviterUid, inviteeUid, status: 'pending'};
+}
+
+export function groupInviteId(groupId: string, inviteeUid: string): string {
+  return `${groupId}_${inviteeUid}`;
+}
+
+// A member's join time inside a group chat, from the group's
+// memberJoinedAtMs map. A missing entry yields 0, and 0 as a
+// join-forward cutoff does NOT fail closed: it admits all history
+// (every message is at or after epoch 0). That is safe only
+// because every membership-granting callable guarantees the entry
+// exists — createGroupChat writes the creator's entry via
+// buildGroupChatDoc, and the invite-accept path writes
+// memberJoinedAtMs.<uid> in the same transaction that adds the
+// member — so a current member always has an entry and the
+// missing-entry case is unreachable for members.
+export function groupMemberJoinedAtMs(
+  group: Record<string, unknown> | null | undefined,
+  uid: string,
+): number {
+  if (!group) return 0;
+  const joinedMap = group['memberJoinedAtMs'];
+  if (!joinedMap || typeof joinedMap !== 'object') return 0;
+  return timestampToMs(
+    (joinedMap as Record<string, unknown>)[uid],
+  );
+}
+
+// Applies a leave to the group's membership shape: the member and
+// their join entry are removed, and the last member out closes the
+// group (active = false).
+export function applyLeaveGroup(
+  memberUids: readonly string[],
+  memberJoinedAtMs: Readonly<Record<string, number>>,
+  uid: string,
+): {
+  memberUids: string[];
+  memberJoinedAtMs: Record<string, number>;
+  active: boolean;
+} {
+  const remaining = memberUids.filter((memberUid) => memberUid !== uid);
+  const joined: Record<string, number> = {};
+  for (const memberUid of remaining) {
+    const value = memberJoinedAtMs[memberUid];
+    if (typeof value === 'number') joined[memberUid] = value;
+  }
+  return {
+    memberUids: remaining,
+    memberJoinedAtMs: joined,
+    active: remaining.length > 0,
+  };
+}
+
+export interface GroupConversationListItem {
+  kind: 'group';
+  conversationId: string;
+  groupId: string;
+  title: string;
+  memberCount: number;
+  lastMessageAtMs: number;
+  lastMessagePreview: string;
+}
+
+export function toGroupConversationListItem(input: {
+  groupId: string;
+  groupName: unknown;
+  memberCount: unknown;
+  lastMessageAtMs: unknown;
+  lastMessagePreview: unknown;
+}): GroupConversationListItem {
+  // Unlike the Circle item, an empty group preview stays empty:
+  // the value here is exactly what selectVisibleConversationPreview
+  // derived for this viewer (''/0 when nothing is visible to them),
+  // and the client renders its own honest empty label.
+  return {
+    kind: 'group',
+    conversationId: input.groupId,
+    groupId: input.groupId,
+    title: String(input.groupName ?? '').trim() || 'Group chat',
+    memberCount:
+      typeof input.memberCount === 'number' && input.memberCount > 0
+        ? Math.floor(input.memberCount)
+        : 1,
+    lastMessageAtMs:
+      typeof input.lastMessageAtMs === 'number' ? input.lastMessageAtMs : 0,
+    lastMessagePreview: String(input.lastMessagePreview ?? ''),
+  };
+}
+
+export interface GroupChatInviteView {
+  inviteId: string;
+  groupId: string;
+  inviterUid: string;
+  inviteeUid: string;
+  status: string;
+  createdAtMs: number;
+}
+
+export function toGroupChatInviteView(
+  inviteId: string,
+  data: Record<string, unknown>,
+): GroupChatInviteView {
+  return {
+    inviteId,
+    groupId: String(data['groupId'] ?? ''),
+    inviterUid: String(data['inviterUid'] ?? ''),
+    inviteeUid: String(data['inviteeUid'] ?? ''),
+    status: String(data['status'] ?? ''),
+    createdAtMs: timestampToMs(data['createdAt'] ?? data['createdAtMs']),
+  };
+}
+
+export interface PendingGroupInviteView {
+  inviteId: string;
+  groupId: string;
+  groupName: string;
+  inviterDisplayName: string;
+  createdAtMs: number;
+}
+
+export interface GroupInviteShape {
+  inviterUid?: unknown;
+}
+
+// Drops pending group invites whose inviter is in the viewer's
+// blocked set. The set is bilateral (blockedUidsForViewer collects
+// both directions), so this one check covers "viewer blocked the
+// inviter" and "inviter blocked the viewer": in either case the pair
+// is mutually invisible, and the group's name plus the inviter's
+// display name must not surface to the invitee. Order is preserved.
+export function filterGroupInvitesForViewer<T extends GroupInviteShape>(
+  invites: readonly T[],
+  blockedUids: ReadonlySet<string>,
+): T[] {
+  return invites.filter(
+    (invite) => !blockedUids.has(String(invite.inviterUid ?? '')),
+  );
+}
+
+export function toPendingGroupInviteView(input: {
+  inviteId: string;
+  groupId: string;
+  groupName: unknown;
+  inviterDisplayName: unknown;
+  createdAtMs: unknown;
+}): PendingGroupInviteView {
+  return {
+    inviteId: input.inviteId,
+    groupId: input.groupId,
+    groupName: String(input.groupName ?? '').trim() || 'Group chat',
+    inviterDisplayName: String(input.inviterDisplayName ?? '').trim(),
+    createdAtMs:
+      typeof input.createdAtMs === 'number' ? input.createdAtMs : 0,
+  };
+}
+
 export function groupMessagePreview(text: string): string {
   const trimmed = text.trim().replace(/\s+/g, ' ');
   return trimmed.length > GROUP_MESSAGE_PREVIEW_MAX_LENGTH

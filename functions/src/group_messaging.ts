@@ -23,16 +23,29 @@ import {assertActiveCompliantMember} from './account_compliance';
 
 import {
   GROUP_MESSAGES_MAX_PAGE,
+  applyLeaveGroup,
+  blockPairSet,
   blockedUidsForViewer,
+  buildGroupChatDoc,
+  buildGroupChatInviteDoc,
   filterBlockedMembers,
   filterBlockedMessages,
+  filterGroupInvitesForViewer,
   filterMessagesFromJoinForward,
+  groupInviteId,
+  groupMemberJoinedAtMs,
+  hasAnyBlockedPair,
   membershipJoinedAtMs,
   selectVisibleConversationPreview,
   normalizeGroupMessageText,
+  normalizeGroupName,
+  normalizeInviteeUids,
   toCircleConversationListItem,
+  toGroupChatInviteView,
+  toGroupConversationListItem,
   toGroupMemberView,
   toGroupMessageView,
+  toPendingGroupInviteView,
   type GroupMemberView,
   type GroupMessageView,
 } from './group_messaging_fields';
@@ -122,6 +135,120 @@ async function loadViewerBlockedUids(
       blockedUid: doc.get('blockedUid'),
     })),
   );
+}
+
+function pairId(a: string, b: string): string {
+  return [a, b].sort().join('_');
+}
+
+// A confirmed connection is an active matches doc for the pair —
+// the same source of truth the 1:1 messaging paths use.
+async function isConfirmedConnection(
+  db: FirebaseFirestore.Firestore,
+  a: string,
+  b: string,
+): Promise<boolean> {
+  const match = await db.collection('matches').doc(pairId(a, b)).get();
+  return match.exists && match.get('active') === true;
+}
+
+// Loads the set of blocked unordered pairs covering every pair in
+// [uids]: every blocks doc where a candidate is the blocker or the
+// blocked party (the same two-query shape as loadViewerBlockedUids),
+// keeping only pairs whose other end is also a candidate, so the
+// all-pairs check in group_messaging_fields sees a block whichever
+// way it was placed.
+async function loadBlockPairSetForUids(
+  db: FirebaseFirestore.Firestore,
+  uids: readonly string[],
+): Promise<Set<string>> {
+  const unique = [...new Set(uids.filter((uid) => uid))];
+  if (unique.length < 2) return new Set<string>();
+  const candidate = new Set(unique);
+  const [outgoingSnap, incomingSnap] = await Promise.all([
+    db.collection('blocks').where('blockerUid', 'in', unique).get(),
+    db.collection('blocks').where('blockedUid', 'in', unique).get(),
+  ]);
+  return blockPairSet(
+    [...outgoingSnap.docs, ...incomingSnap.docs]
+      .map((doc) => ({
+        blockerUid: doc.get('blockerUid'),
+        blockedUid: doc.get('blockedUid'),
+      }))
+      .filter(
+        (pair) =>
+          candidate.has(String(pair.blockerUid ?? '')) &&
+          candidate.has(String(pair.blockedUid ?? '')),
+      ),
+  );
+}
+
+interface GroupChatContext {
+  groupName: string;
+  creatorUid: string;
+  joinedAtMs: number;
+  memberUids: string[];
+  blockedUids: Set<string>;
+}
+
+// Loads a group chat and proves the caller is a current member.
+// Membership is re-read on every call: leaving (or being the last
+// member out, which closes the group) ends access immediately.
+async function loadGroupChatContext(
+  uid: string,
+  groupId: string,
+): Promise<GroupChatContext> {
+  const db = getFirestore();
+  const groupSnap = await db.collection('group_chats').doc(groupId).get();
+  if (!groupSnap.exists) {
+    throw new HttpsError('not-found', 'Group chat not found.');
+  }
+  if (groupSnap.get('active') !== true) {
+    throw new HttpsError(
+      'failed-precondition',
+      'This group chat is no longer active.',
+    );
+  }
+  const memberUids = (groupSnap.get('memberUids') as unknown[])
+    ?.map((value) => String(value ?? ''))
+    .filter((value) => value) ?? [];
+  if (!memberUids.includes(uid)) {
+    throw new HttpsError(
+      'permission-denied',
+      'Only current group members can use this group chat.',
+    );
+  }
+  const blockedUids = await loadViewerBlockedUids(db, uid);
+  return {
+    groupName: String(groupSnap.get('name') ?? ''),
+    creatorUid: String(groupSnap.get('creatorUid') ?? ''),
+    joinedAtMs: groupMemberJoinedAtMs(groupSnap.data(), uid),
+    memberUids,
+    blockedUids,
+  };
+}
+
+// Resolves profile display names for a set of uids ('' when a
+// profile or name is missing), using the same profiles collection
+// the Circle member list reads.
+async function loadProfileDisplayNames(
+  db: FirebaseFirestore.Firestore,
+  uids: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(uids.filter((uid) => uid))];
+  const names = new Map<string, string>();
+  if (unique.length === 0) return names;
+  const snaps = await db.getAll(
+    ...unique.map((memberUid) => db.collection('profiles').doc(memberUid)),
+  );
+  for (const snap of snaps) {
+    const raw =
+      typeof snap.get('displayName') === 'string'
+        ? snap.get('displayName').trim()
+        : '';
+    names.set(snap.id, raw ? raw.slice(0, 80) : '');
+  }
+  return names;
 }
 
 // Loads the caller's active Circle membership, the Circle itself, the
@@ -219,14 +346,14 @@ export const listMyGroupConversations = onCall(
       }
     }
 
-    if (circleIds.length === 0) {
-      return {conversations: [], groupInvites: []};
-    }
+    const blockedUids = await loadViewerBlockedUids(db, uid);
 
-    const [circleSnaps, blockedUids] = await Promise.all([
-      db.getAll(...circleIds.map((id) => db.collection('circles').doc(id))),
-      loadViewerBlockedUids(db, uid),
-    ]);
+    const circleSnaps =
+      circleIds.length > 0
+        ? await db.getAll(
+            ...circleIds.map((id) => db.collection('circles').doc(id)),
+          )
+        : [];
 
     // Previews are derived per viewer from the messages themselves,
     // never read from a shared per-Circle summary doc: a
@@ -235,7 +362,7 @@ export const listMyGroupConversations = onCall(
     // Cost per Circle: one indexed query (conversationId + createdAt
     // desc) bounded to a page of post-join candidates; in the common
     // case the first candidate is the visible preview.
-    const conversations = (
+    const circleConversations = (
       await Promise.all(
         circleIds.map(async (circleId, index) => {
           const circle = circleSnaps[index];
@@ -273,13 +400,115 @@ export const listMyGroupConversations = onCall(
         }),
       )
     )
-      .filter((item) => item !== null)
+      .filter((item) => item !== null);
+
+    // Free-form group chats (C4-11): the caller's active groups,
+    // with the preview derived per viewer exactly like Circles —
+    // from the messages themselves, inside the member's own
+    // join-forward window and outside their complete blocked set.
+    // Nothing visible to this member yields an empty preview and a
+    // zero timestamp.
+    const groupsSnap = await db
+      .collection('group_chats')
+      .where('memberUids', 'array-contains', uid)
+      .limit(200)
+      .get();
+    const groupConversations = await Promise.all(
+      groupsSnap.docs
+        .filter((doc) => doc.get('active') === true)
+        .map(async (doc) => {
+          const groupId = doc.id;
+          const joinedAtMs = groupMemberJoinedAtMs(doc.data(), uid);
+          const memberUids = (doc.get('memberUids') as unknown[])
+            ?.map((value) => String(value ?? ''))
+            .filter((value) => value) ?? [];
+          const messagesSnap = await db
+            .collection('group_messages')
+            .where('conversationId', '==', groupId)
+            .where(
+              'createdAt',
+              '>=',
+              Timestamp.fromMillis(joinedAtMs),
+            )
+            .orderBy('createdAt', 'desc')
+            .limit(GROUP_MESSAGES_MAX_PAGE)
+            .get();
+          const preview = selectVisibleConversationPreview(
+            messagesSnap.docs
+              .map((messageDoc) =>
+                toGroupMessageView(messageDoc.id, messageDoc.data()),
+              )
+              .filter((view) => view.senderUid !== ''),
+            joinedAtMs,
+            blockedUids,
+          );
+          return toGroupConversationListItem({
+            groupId,
+            groupName: doc.get('name'),
+            memberCount: memberUids.length,
+            lastMessageAtMs: preview.lastMessageAtMs,
+            lastMessagePreview: preview.lastMessagePreview,
+          });
+        }),
+    );
+
+    const conversations = [...circleConversations, ...groupConversations]
       .sort((a, b) => b.lastMessageAtMs - a.lastMessageAtMs);
 
-    // PR 2 extends this same callable with free-form group chats and
-    // pending group invites; the field ships now so the client shape
-    // never changes.
-    return {conversations, groupInvites: []};
+    // The caller's pending group invites. A declined invite never
+    // appears here: declining gives the person zero visibility of
+    // the group, so only pending invites are shaped for the invitee.
+    const invitesSnap = await db
+      .collection('group_chat_invites')
+      .where('inviteeUid', '==', uid)
+      .limit(200)
+      .get();
+    // Block-filter BEFORE shaping: if the inviter and the invitee
+    // have blocked each other (either direction) since the invite
+    // was sent, the pair is mutually invisible, so neither the
+    // group name nor the inviter's display name may surface here.
+    const pendingInviteViews = filterGroupInvitesForViewer(
+      invitesSnap.docs
+        .filter((doc) => doc.get('status') === 'pending')
+        .map((doc) => toGroupChatInviteView(doc.id, doc.data())),
+      blockedUids,
+    );
+    const inviteGroupIds = [
+      ...new Set(pendingInviteViews.map((view) => view.groupId)),
+    ].filter((groupId) => groupId);
+    const inviteGroupSnaps =
+      inviteGroupIds.length > 0
+        ? await db.getAll(
+            ...inviteGroupIds.map((id) =>
+              db.collection('group_chats').doc(id),
+            ),
+          )
+        : [];
+    const inviteGroupById = new Map(
+      inviteGroupSnaps.map((snap) => [snap.id, snap]),
+    );
+    const inviterNames = await loadProfileDisplayNames(
+      db,
+      pendingInviteViews.map((view) => view.inviterUid),
+    );
+    const groupInvites = pendingInviteViews
+      .filter((view) => {
+        const group = inviteGroupById.get(view.groupId);
+        return group?.exists === true && group.get('active') === true;
+      })
+      .map((view) => {
+        const group = inviteGroupById.get(view.groupId);
+        return toPendingGroupInviteView({
+          inviteId: view.inviteId,
+          groupId: view.groupId,
+          groupName: group?.get('name'),
+          inviterDisplayName: inviterNames.get(view.inviterUid),
+          createdAtMs: view.createdAtMs,
+        });
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+    return {conversations, groupInvites};
   },
 );
 
@@ -419,5 +648,531 @@ export const sendCircleConversationMessage = onCall(
     await batch.commit();
 
     return {messageId: messageRef.id, createdAtMs: Date.now()};
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Free-form group chats (Cycle 4 ticket C4-11, spec §5c.2).
+//
+// Membership is invitation-only: creating a group makes the creator
+// its only member and sends one pending invite per invitee; a person
+// becomes a member only by accepting. Every callable below re-checks
+// membership server-side, so leaving or declining takes effect on the
+// very next call.
+// ---------------------------------------------------------------------------
+
+export const createGroupChat = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'create_group_chat', 20, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    let name: string;
+    let inviteeUids: string[];
+    try {
+      name = normalizeGroupName(data['name']);
+      inviteeUids = normalizeInviteeUids(data['inviteeUids'], uid);
+    } catch (error) {
+      throw new HttpsError(
+        'invalid-argument',
+        error instanceof Error ? error.message : 'Invalid group chat.',
+      );
+    }
+
+    // Every invitee must be an active compliant member and a
+    // confirmed connection of the creator: non-connections cannot
+    // be invited, ever.
+    for (const inviteeUid of inviteeUids) {
+      await assertActiveCompliantMember(db, inviteeUid);
+      if (!(await isConfirmedConnection(db, uid, inviteeUid))) {
+        throw new HttpsError(
+          'failed-precondition',
+          'Group invites can only go to your confirmed connections.',
+        );
+      }
+    }
+
+    // All-pairs block check, both directions: the creator against
+    // each invitee and every invitee against every other invitee.
+    const blockedPairs = await loadBlockPairSetForUids(db, [
+      uid,
+      ...inviteeUids,
+    ]);
+    if (hasAnyBlockedPair([uid, ...inviteeUids], blockedPairs)) {
+      throw new HttpsError(
+        'permission-denied',
+        'A blocked pair cannot share a group chat.',
+      );
+    }
+
+    const groupRef = db.collection('group_chats').doc();
+    const groupId = groupRef.id;
+    const batch = db.batch();
+    batch.set(groupRef, {
+      ...buildGroupChatDoc(name, uid, Date.now()),
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    const inviteIds: string[] = [];
+    for (const inviteeUid of inviteeUids) {
+      const inviteId = groupInviteId(groupId, inviteeUid);
+      inviteIds.push(inviteId);
+      batch.set(db.collection('group_chat_invites').doc(inviteId), {
+        ...buildGroupChatInviteDoc(groupId, uid, inviteeUid),
+        createdAt: FieldValue.serverTimestamp(),
+        respondedAt: null,
+      });
+    }
+    await batch.commit();
+
+    return {groupId, inviteIds};
+  },
+);
+
+export const respondToGroupChatInvite = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'respond_group_invite', 30, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const inviteId = requireId(data['inviteId'], 'invite id');
+    if (typeof data['accept'] !== 'boolean') {
+      throw new HttpsError('invalid-argument', 'Invalid invite response.');
+    }
+    const accept = data['accept'];
+
+    const inviteRef = db.collection('group_chat_invites').doc(inviteId);
+    const inviteSnap = await inviteRef.get();
+    if (!inviteSnap.exists) {
+      throw new HttpsError('not-found', 'Group invite not found.');
+    }
+    if (inviteSnap.get('inviteeUid') !== uid) {
+      throw new HttpsError(
+        'permission-denied',
+        'Only the invited member can respond to this invite.',
+      );
+    }
+    if (inviteSnap.get('status') !== 'pending') {
+      throw new HttpsError(
+        'failed-precondition',
+        'This invite has already been answered.',
+      );
+    }
+    const groupId = String(inviteSnap.get('groupId') ?? '');
+
+    if (!accept) {
+      // Declining leaves the invitee with zero visibility of the
+      // group: they are not a member, the group never appears in
+      // their list, and they cannot read its messages.
+      await inviteRef.update({
+        status: 'declined',
+        respondedAt: FieldValue.serverTimestamp(),
+      });
+      return {groupId, accepted: false};
+    }
+
+    const groupRef = db.collection('group_chats').doc(groupId);
+    const groupSnap = await groupRef.get();
+    if (!groupSnap.exists || groupSnap.get('active') !== true) {
+      throw new HttpsError(
+        'failed-precondition',
+        'This group chat is no longer active.',
+      );
+    }
+    await assertActiveCompliantMember(db, uid);
+    const currentMemberUids = (groupSnap.get('memberUids') as unknown[])
+      ?.map((value) => String(value ?? ''))
+      .filter((value) => value) ?? [];
+
+    // Block-pair facts are loaded OUTSIDE the transaction (blocks
+    // are append-only for this purpose), from the roster as last
+    // read plus every block that involves the invitee personally —
+    // the invitee-centric merge means a pair between the invitee
+    // and ANY member is covered even if that member joined after
+    // this pre-read. The roster those pairs are CHECKED against is
+    // re-read inside the transaction below, so two invitees who
+    // blocked each other after invitation cannot both validate
+    // against the same stale roster and end up as co-members.
+    let blockedPairs = new Set<string>();
+    if (!currentMemberUids.includes(uid)) {
+      blockedPairs = await loadBlockPairSetForUids(db, [
+        uid,
+        ...currentMemberUids,
+      ]);
+      const [inviteeOutgoingSnap, inviteeIncomingSnap] = await Promise.all([
+        db.collection('blocks').where('blockerUid', '==', uid).get(),
+        db.collection('blocks').where('blockedUid', '==', uid).get(),
+      ]);
+      for (const pair of blockPairSet(
+        [...inviteeOutgoingSnap.docs, ...inviteeIncomingSnap.docs].map(
+          (doc) => ({
+            blockerUid: doc.get('blockerUid'),
+            blockedUid: doc.get('blockedUid'),
+          }),
+        ),
+      )) {
+        blockedPairs.add(pair);
+      }
+    }
+
+    await db.runTransaction(async (tx) => {
+      const [freshInviteSnap, freshGroupSnap] = await Promise.all([
+        tx.get(inviteRef),
+        tx.get(groupRef),
+      ]);
+      if (!freshInviteSnap.exists) {
+        throw new HttpsError('not-found', 'Group invite not found.');
+      }
+      if (freshInviteSnap.get('inviteeUid') !== uid) {
+        throw new HttpsError(
+          'permission-denied',
+          'Only the invited member can respond to this invite.',
+        );
+      }
+      if (freshInviteSnap.get('status') !== 'pending') {
+        throw new HttpsError(
+          'failed-precondition',
+          'This invite has already been answered.',
+        );
+      }
+      if (!freshGroupSnap.exists || freshGroupSnap.get('active') !== true) {
+        throw new HttpsError(
+          'failed-precondition',
+          'This group chat is no longer active.',
+        );
+      }
+      const memberUids = (freshGroupSnap.get('memberUids') as unknown[])
+        ?.map((value) => String(value ?? ''))
+        .filter((value) => value) ?? [];
+
+      if (!memberUids.includes(uid)) {
+        // Accept re-checks the invitee against ALL current members,
+        // both directions, against the FRESH transactional roster:
+        // a block placed since the invite was sent still keeps the
+        // pair out of the same group.
+        if (hasAnyBlockedPair([uid, ...memberUids], blockedPairs)) {
+          throw new HttpsError(
+            'permission-denied',
+            'A blocked pair cannot share a group chat.',
+          );
+        }
+        tx.update(groupRef, {
+          memberUids: FieldValue.arrayUnion(uid),
+          [`memberJoinedAtMs.${uid}`]: Date.now(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      tx.update(inviteRef, {
+        status: 'accepted',
+        respondedAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return {groupId, accepted: true};
+  },
+);
+
+export const inviteToGroupChat = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'invite_group_chat', 30, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const groupId = requireId(data['groupId'], 'group id');
+    const inviteeUid = requireId(data['inviteeUid'], 'invitee id');
+    if (inviteeUid === uid) {
+      throw new HttpsError(
+        'invalid-argument',
+        'You cannot invite yourself.',
+      );
+    }
+
+    // Any current member may invite (flagged founder default), but
+    // membership is re-checked on this call like every other.
+    const context = await loadGroupChatContext(uid, groupId);
+    if (context.memberUids.includes(inviteeUid)) {
+      throw new HttpsError(
+        'failed-precondition',
+        'That member is already in this group.',
+      );
+    }
+    await assertActiveCompliantMember(db, inviteeUid);
+    if (!(await isConfirmedConnection(db, uid, inviteeUid))) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Group invites can only go to your confirmed connections.',
+      );
+    }
+
+    // The invitee must be block-free against the caller AND every
+    // current member, both directions (the all-pairs set covers the
+    // caller because the caller is a current member).
+    const blockedPairs = await loadBlockPairSetForUids(db, [
+      inviteeUid,
+      ...context.memberUids,
+    ]);
+    if (hasAnyBlockedPair([inviteeUid, ...context.memberUids], blockedPairs)) {
+      throw new HttpsError(
+        'permission-denied',
+        'A blocked pair cannot share a group chat.',
+      );
+    }
+
+    const inviteId = groupInviteId(groupId, inviteeUid);
+    const inviteRef = db.collection('group_chat_invites').doc(inviteId);
+    const existing = await inviteRef.get();
+    if (existing.exists && existing.get('status') === 'pending') {
+      throw new HttpsError(
+        'failed-precondition',
+        'That member already has a pending invite to this group.',
+      );
+    }
+    await inviteRef.set({
+      ...buildGroupChatInviteDoc(groupId, uid, inviteeUid),
+      createdAt: FieldValue.serverTimestamp(),
+      respondedAt: null,
+    });
+
+    return {inviteId};
+  },
+);
+
+export const listGroupChatMessages = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'list_group_messages', 60, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const groupId = requireId(data['groupId'], 'group id');
+
+    const rawLimit = Number(data['limit'] ?? GROUP_MESSAGES_MAX_PAGE);
+    const limit = Math.min(
+      GROUP_MESSAGES_MAX_PAGE,
+      Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50),
+    );
+    const beforeMs = Number(data['beforeMs'] ?? 0);
+
+    const context = await loadGroupChatContext(uid, groupId);
+
+    let query = db
+      .collection('group_messages')
+      .where('conversationId', '==', groupId)
+      .orderBy('createdAt', 'desc');
+    if (beforeMs > 0) {
+      query = query.where(
+        'createdAt',
+        '<',
+        Timestamp.fromMillis(beforeMs),
+      );
+    }
+    const messagesSnap = await query.limit(limit + 1).get();
+    const hasMore = messagesSnap.docs.length > limit;
+
+    const views: GroupMessageView[] = messagesSnap.docs
+      .slice(0, limit)
+      .map((doc) => toGroupMessageView(doc.id, doc.data()))
+      .filter((view) => view.senderUid !== '');
+    // Same composition as the Circle path: join-forward first, then
+    // blocked-author filtering over the viewer's complete block set.
+    const visible = filterBlockedMessages(
+      filterMessagesFromJoinForward(views, context.joinedAtMs),
+      context.blockedUids,
+    );
+    visible.sort((a, b) => a.createdAtMs - b.createdAtMs);
+
+    const profileSnaps =
+      context.memberUids.length > 0
+        ? await db.getAll(
+            ...context.memberUids.map((memberUid) =>
+              db.collection('profiles').doc(memberUid),
+            ),
+          )
+        : [];
+    const profileById = new Map(
+      profileSnaps.map((snap) => [snap.id, snap.data()]),
+    );
+    const members: GroupMemberView[] = filterBlockedMembers(
+      context.memberUids.map((memberUid) =>
+        toGroupMemberView(
+          memberUid,
+          profileById.get(memberUid),
+          memberUid === context.creatorUid ? 'owner' : 'member',
+        ),
+      ),
+      uid,
+      context.blockedUids,
+    );
+
+    return {
+      groupId,
+      groupName: context.groupName,
+      memberCount: context.memberUids.length,
+      messages: visible,
+      members,
+      hasMore,
+    };
+  },
+);
+
+export const sendGroupChatMessage = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'send_group_message', 60, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const groupId = requireId(data['groupId'], 'group id');
+
+    let text: string;
+    try {
+      text = normalizeGroupMessageText(data['text']);
+    } catch (error) {
+      throw new HttpsError(
+        'invalid-argument',
+        error instanceof Error ? error.message : 'Invalid message.',
+      );
+    }
+
+    // Membership (and the group still being active) is enforced on
+    // every send, so leaving the group ends sending immediately.
+    await loadGroupChatContext(uid, groupId);
+
+    const messageRef = db.collection('group_messages').doc();
+    const groupRef = db.collection('group_chats').doc(groupId);
+    const batch = db.batch();
+    batch.set(messageRef, {
+      conversationId: groupId,
+      conversationKind: 'group',
+      senderUid: uid,
+      text,
+      createdAt: FieldValue.serverTimestamp(),
+      isDeleted: false,
+      messageType: 'text',
+    });
+    // No preview text is stored on the shared group doc: previews
+    // are derived per viewer by listMyGroupConversations, because
+    // what a viewer may see depends on their join time and blocks.
+    batch.update(groupRef, {
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+
+    return {messageId: messageRef.id, createdAtMs: Date.now()};
+  },
+);
+
+export const listGroupChatInvites = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'list_group_invites', 60, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const groupId = requireId(data['groupId'], 'group id');
+
+    // Members only: the pending + declined invite states are
+    // visible to the group's members and to no one else (flagged
+    // founder default). A declined person sees nothing of the group.
+    await loadGroupChatContext(uid, groupId);
+
+    const invitesSnap = await db
+      .collection('group_chat_invites')
+      .where('groupId', '==', groupId)
+      .limit(200)
+      .get();
+    const inviteDocs = invitesSnap.docs.filter((doc) => {
+      const status = doc.get('status');
+      return status === 'pending' || status === 'declined';
+    });
+    const inviteeNames = await loadProfileDisplayNames(
+      db,
+      inviteDocs.map((doc) => String(doc.get('inviteeUid') ?? '')),
+    );
+    const invites = inviteDocs
+      .map((doc) => {
+        const view = toGroupChatInviteView(doc.id, doc.data());
+        const inviteeDisplayName = inviteeNames.get(view.inviteeUid) ?? '';
+        return {
+          ...view,
+          ...(inviteeDisplayName ? {inviteeDisplayName} : {}),
+        };
+      })
+      .sort((a, b) => a.createdAtMs - b.createdAtMs);
+
+    return {groupId, invites};
+  },
+);
+
+export const leaveGroupChat = onCall(
+  {enforceAppCheck: true, maxInstances: 20},
+  async (request) => {
+    const uid = requireUid(request.auth);
+    const db = getFirestore();
+    await assertActiveCompliantMember(db, uid);
+    await consumeRateLimit(uid, 'leave_group_chat', 30, 60_000);
+
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const groupId = requireId(data['groupId'], 'group id');
+
+    const groupRef = db.collection('group_chats').doc(groupId);
+
+    // The leave is transactional: the post-leave roster is computed
+    // from the roster re-read INSIDE the transaction, so concurrent
+    // leaves cannot resurrect each other and a concurrent accept
+    // cannot be erased by a stale full-array overwrite.
+    let leaveActive = true;
+    await db.runTransaction(async (tx) => {
+      const groupSnap = await tx.get(groupRef);
+      if (!groupSnap.exists) {
+        throw new HttpsError('not-found', 'Group chat not found.');
+      }
+      const memberUids = (groupSnap.get('memberUids') as unknown[])
+        ?.map((value) => String(value ?? ''))
+        .filter((value) => value) ?? [];
+      if (!memberUids.includes(uid)) {
+        throw new HttpsError(
+          'permission-denied',
+          'Only current group members can leave this group chat.',
+        );
+      }
+      const joinedMap = (groupSnap.get('memberJoinedAtMs') ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const joinedNumbers: Record<string, number> = {};
+      for (const [memberUid, value] of Object.entries(joinedMap)) {
+        if (typeof value === 'number') joinedNumbers[memberUid] = value;
+      }
+      const after = applyLeaveGroup(memberUids, joinedNumbers, uid);
+
+      // Quiet leave: no system message is written. The departed
+      // member loses all access immediately because every callable
+      // re-checks membership; the last member out closes the group.
+      tx.update(groupRef, {
+        memberUids: after.memberUids,
+        [`memberJoinedAtMs.${uid}`]: FieldValue.delete(),
+        active: after.active,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      leaveActive = after.active;
+    });
+
+    return {groupId, left: true, active: leaveActive};
   },
 );

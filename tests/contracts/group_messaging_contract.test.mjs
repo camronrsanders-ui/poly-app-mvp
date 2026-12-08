@@ -214,3 +214,271 @@ test('group_messages has the composite indexes its queries need', () => {
   assert.ok(shapes.includes('conversationId:ASCENDING,createdAt:ASCENDING'));
   assert.ok(shapes.includes('conversationId:ASCENDING,createdAt:DESCENDING'));
 });
+
+// --- C4-11 free-form group chats -------------------------------------------
+
+const groupChatScreen = read('lib/screens/messages/group_chat_screen.dart');
+const createGroupScreen = read('lib/screens/messages/create_group_screen.dart');
+
+const GROUP_CALLABLES = [
+  'createGroupChat',
+  'respondToGroupChatInvite',
+  'inviteToGroupChat',
+  'listGroupChatMessages',
+  'sendGroupChatMessage',
+  'listGroupChatInvites',
+  'leaveGroupChat',
+];
+
+function callableSection(name, nextNames) {
+  const pattern = new RegExp(
+    `export const ${name} = onCall\\([\\s\\S]*?(?=export const (?:${nextNames.join('|')}) = onCall|$)`,
+  );
+  return groupMessaging.match(pattern)?.[0] ?? '';
+}
+
+test('entry exports the seven C4-11 group chat callables', () => {
+  for (const name of GROUP_CALLABLES) {
+    assert.match(entry, new RegExp(`\\b${name}\\b`), `${name} in entry`);
+    assert.match(
+      groupMessaging,
+      new RegExp(`export const ${name} = onCall\\(`),
+      `${name} is an onCall export`,
+    );
+    assert.match(
+      service,
+      new RegExp(`httpsCallable\\('${name}'\\)`),
+      `${name} has a Dart callable literal`,
+    );
+  }
+});
+
+test('createGroupChat creates invites rather than adding members', () => {
+  const section = callableSection('createGroupChat', [
+    'respondToGroupChatInvite',
+  ]);
+  assert.ok(section.length > 0, 'createGroupChat section must be found');
+  // The group doc is built by the pure helper whose memberUids is
+  // the creator ONLY; invitees get pending invite docs instead.
+  assert.match(section, /buildGroupChatDoc\(name, uid, Date\.now\(\)\)/);
+  assert.match(groupFields, /memberUids: \[creatorUid\]/);
+  assert.match(section, /buildGroupChatInviteDoc\(groupId, uid, inviteeUid\)/);
+  assert.match(groupFields, /status: 'pending'/);
+  assert.match(section, /collection\('group_chat_invites'\)\.doc\(inviteId\)/);
+  // No silent adds: the create path never array-unions invitees in.
+  assert.doesNotMatch(section, /arrayUnion/);
+});
+
+test('createGroupChat wires the connection check and all-pairs block check with arguments', () => {
+  const section = callableSection('createGroupChat', [
+    'respondToGroupChatInvite',
+  ]);
+  assert.match(section, /isConfirmedConnection\(db, uid, inviteeUid\)/);
+  assert.match(
+    section,
+    /loadBlockPairSetForUids\(db, \[\s*uid,\s*\.\.\.inviteeUids,\s*\]\)/,
+  );
+  assert.match(
+    section,
+    /hasAnyBlockedPair\(\[uid, \.\.\.inviteeUids\], blockedPairs\)/,
+  );
+  assert.match(section, /assertActiveCompliantMember\(db, inviteeUid\)/);
+  assert.match(section, /normalizeGroupName\(data\['name'\]\)/);
+  assert.match(section, /normalizeInviteeUids\(data\['inviteeUids'\], uid\)/);
+});
+
+test('inviteToGroupChat wires caller-connection and all-members block checks with arguments', () => {
+  const section = callableSection('inviteToGroupChat', [
+    'listGroupChatMessages',
+  ]);
+  assert.ok(section.length > 0, 'inviteToGroupChat section must be found');
+  assert.match(section, /loadGroupChatContext\(uid, groupId\)/);
+  assert.match(section, /isConfirmedConnection\(db, uid, inviteeUid\)/);
+  assert.match(
+    section,
+    /hasAnyBlockedPair\(\[inviteeUid, \.\.\.context\.memberUids\], blockedPairs\)/,
+  );
+  assert.match(section, /context\.memberUids\.includes\(inviteeUid\)/);
+  assert.match(section, /existing\.get\('status'\) === 'pending'/);
+});
+
+test('respondToGroupChatInvite accept re-checks blocks against all current members', () => {
+  const section = callableSection('respondToGroupChatInvite', [
+    'inviteToGroupChat',
+  ]);
+  assert.ok(section.length > 0, 'respond section must be found');
+  assert.match(section, /inviteSnap\.get\('inviteeUid'\) !== uid/);
+  assert.match(section, /inviteSnap\.get\('status'\) !== 'pending'/);
+  assert.match(section, /groupSnap\.get\('active'\) !== true/);
+  assert.match(
+    section,
+    /hasAnyBlockedPair\(\[uid, \.\.\.memberUids\], blockedPairs\)/,
+  );
+  assert.match(section, /memberUids: FieldValue\.arrayUnion\(uid\)/);
+  assert.match(section, /status: 'declined'/);
+  assert.match(section, /status: 'accepted'/);
+});
+
+test('every group chat callable re-checks membership server-side', () => {
+  for (const name of [
+    'inviteToGroupChat',
+    'listGroupChatMessages',
+    'sendGroupChatMessage',
+    'listGroupChatInvites',
+  ]) {
+    const section = callableSection(name, [
+      ...GROUP_CALLABLES,
+      'listMyGroupConversations',
+      'listCircleConversationMessages',
+      'sendCircleConversationMessage',
+    ]);
+    assert.ok(section.length > 0, `${name} section must be found`);
+    assert.match(
+      section,
+      /loadGroupChatContext\(uid, groupId\)/,
+      `${name} must load the membership-governed group context`,
+    );
+  }
+  const leave = callableSection('leaveGroupChat', GROUP_CALLABLES);
+  assert.match(leave, /memberUids\.includes\(uid\)/);
+  assert.match(leave, /applyLeaveGroup\(memberUids, joinedNumbers, uid\)/);
+  assert.match(leave, /active: after\.active/);
+  // The shared context itself refuses non-members and closed groups.
+  assert.match(
+    groupMessaging,
+    /Only current group members can use this group chat\./,
+  );
+  assert.match(groupMessaging, /groupSnap\.get\('active'\) !== true/);
+});
+
+test('listGroupChatMessages composes join-forward then blocked-author filtering', () => {
+  const section = callableSection('listGroupChatMessages', [
+    'sendGroupChatMessage',
+  ]);
+  assert.match(
+    section,
+    /filterBlockedMessages\(\s*filterMessagesFromJoinForward\(views, context\.joinedAtMs\),\s*context\.blockedUids,\s*\)/,
+  );
+  assert.match(section, /conversationKind: 'group'|collection\('group_messages'\)/);
+});
+
+test('sendGroupChatMessage stores no preview text on the shared group doc', () => {
+  const section = callableSection('sendGroupChatMessage', [
+    'listGroupChatInvites',
+  ]);
+  assert.match(section, /conversationKind: 'group'/);
+  assert.match(section, /normalizeGroupMessageText\(data\['text'\]\)/);
+  assert.doesNotMatch(section, /lastMessagePreview/);
+  assert.doesNotMatch(section, /lastMessageText/);
+});
+
+test('listMyGroupConversations merges group rows and pending invites per viewer', () => {
+  const section =
+    groupMessaging.match(
+      /export const listMyGroupConversations[\s\S]*?export const listCircleConversationMessages/,
+    )?.[0] ?? '';
+  assert.match(section, /collection\('group_chats'\)/);
+  assert.match(section, /'memberUids', 'array-contains', uid/);
+  assert.match(section, /toGroupConversationListItem\(\{/);
+  assert.match(section, /groupMemberJoinedAtMs\(doc\.data\(\), uid\)/);
+  assert.match(section, /collection\('group_chat_invites'\)/);
+  assert.match(section, /doc\.get\('status'\) === 'pending'/);
+  assert.match(section, /toPendingGroupInviteView\(\{/);
+  assert.doesNotMatch(section, /groupInvites: \[\]/);
+});
+
+test('the GROUP preview derivation receives joinedAtMs and the viewer block set (group-slice pin)', () => {
+  const section =
+    groupMessaging.match(
+      /export const listMyGroupConversations[\s\S]*?export const listCircleConversationMessages/,
+    )?.[0] ?? '';
+  assert.ok(section.length > 0, 'listMyGroupConversations section must be found');
+  // Slice from the GROUP branch only: the earlier Circle preview
+  // call in the same section must not be able to satisfy this pin
+  // (the whole-section pin above was mutation-verified to survive
+  // an empty-set mutation at the group call site, 2026-12-07).
+  const groupStart = section.indexOf("collection('group_chats')");
+  assert.ok(groupStart > 0, 'group branch must be found in the section');
+  const groupSlice = section.slice(groupStart);
+  // Anchor: this slice is the group branch (per-member join map).
+  assert.match(groupSlice, /groupMemberJoinedAtMs\(doc\.data\(\), uid\)/);
+  assert.match(
+    groupSlice,
+    /selectVisibleConversationPreview\([\s\S]*?joinedAtMs,\s*blockedUids,?\s*\)/,
+  );
+});
+
+test('pending group invites are block-filtered for the viewer before shaping', () => {
+  const section =
+    groupMessaging.match(
+      /export const listMyGroupConversations[\s\S]*?export const listCircleConversationMessages/,
+    )?.[0] ?? '';
+  assert.match(
+    section,
+    /filterGroupInvitesForViewer\([\s\S]*?blockedUids,?\s*\)/,
+  );
+  assert.match(groupFields, /export function filterGroupInvitesForViewer/);
+});
+
+test('respondToGroupChatInvite accept is transactional over invite and group docs', () => {
+  const section = callableSection('respondToGroupChatInvite', [
+    'inviteToGroupChat',
+  ]);
+  assert.ok(section.length > 0, 'respond section must be found');
+  // Mutation pin: reverting the accept path to a non-transactional
+  // batch over a stale roster read must fail this contract.
+  assert.match(section, /runTransaction\(/);
+  assert.match(section, /tx\.get\(inviteRef\)/);
+  assert.match(section, /tx\.get\(groupRef\)/);
+  // The roster-dependent group write happens inside the transaction,
+  // after the transactional re-reads.
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*tx\.get\(groupRef\)[\s\S]*memberUids: FieldValue\.arrayUnion\(uid\)/,
+  );
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*hasAnyBlockedPair\(\[uid, \.\.\.memberUids\], blockedPairs\)/,
+  );
+});
+
+test('leaveGroupChat recomputes the roster inside a transaction', () => {
+  const section = callableSection('leaveGroupChat', GROUP_CALLABLES);
+  assert.ok(section.length > 0, 'leave section must be found');
+  // Mutation pin: reverting leave to a get-then-overwrite outside a
+  // transaction must fail this contract.
+  assert.match(section, /runTransaction\(/);
+  assert.match(section, /tx\.get\(groupRef\)/);
+  assert.match(
+    section,
+    /runTransaction\([\s\S]*applyLeaveGroup\(memberUids, joinedNumbers, uid\)/,
+  );
+  assert.match(section, /runTransaction\([\s\S]*tx\.update\(groupRef,/);
+});
+
+test('group chat screens contain no check-in references and never claim delivery', () => {
+  for (const [label, source] of [
+    ['group_chat_screen.dart', groupChatScreen],
+    ['create_group_screen.dart', createGroupScreen],
+  ]) {
+    assert.doesNotMatch(source, /check_?in/i, `${label} must not reference check-ins`);
+    assert.doesNotMatch(source, /Delivered/, `${label} must not say Delivered`);
+  }
+});
+
+test('messages list renders Group rows, a New group action, and pending invites', () => {
+  assert.match(messagesScreen, /kindLabel: 'Group'/);
+  assert.match(messagesScreen, /GroupChatScreen\(/);
+  assert.match(messagesScreen, /Text\('New group'\)/);
+  assert.match(messagesScreen, /CreateGroupScreen\(/);
+  assert.match(messagesScreen, /respondToGroupChatInvite/);
+  assert.match(messagesScreen, /Text\('Accept'\)/);
+  assert.match(messagesScreen, /Text\('Decline'\)/);
+});
+
+test('create group screen multi-selects confirmed connections only', () => {
+  assert.match(createGroupScreen, /loadConnections/);
+  assert.match(createGroupScreen, /messageableConnections/);
+  assert.match(createGroupScreen, /UgcTextPolicy/);
+  assert.match(createGroupScreen, /createGroupChat/);
+});

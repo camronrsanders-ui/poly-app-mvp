@@ -61,7 +61,14 @@ test('picker states are honest about no connections and none available', () => {
   assert.match(messages, /'Connected to you'/);
 });
 
-test('compose is 1:1 only: no group creation entry ships in this change', () => {
-  assert.doesNotMatch(messages, /createGroup|New group|Group chat/);
+test('compose picker stays 1:1 only; group creation is a separate entry', () => {
+  // C4-11 supersedes the compose change's "no group creation" pin:
+  // Messages now carries a separate labelled New group entry, but
+  // the 1:1 compose picker itself still offers no group creation.
+  const pickerStart = messages.indexOf('class _NewMessagePicker');
+  assert.notEqual(pickerStart, -1);
+  const picker = messages.slice(pickerStart);
+  assert.doesNotMatch(picker, /createGroup|New group|Group chat/);
+  assert.match(messages, /label: const Text\('New group'\)/);
   assert.doesNotMatch(messages, /markRead|readBy/);
 });
