@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../services/profile_media_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/sky_app_bar.dart';
 
 typedef ProfilePhotosLoader = Future<List<ProfileMediaStatus>> Function();
 typedef ProfilePhotoAccessLoader = Future<Uri> Function(String photoId);
@@ -232,9 +234,9 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
     if (photo.status != 'active') return;
     await showDialog<void>(
       context: context,
-      builder: (context) => _ProtectedPhotoViewer(
+      builder: (context) => AppTheme.darkModal(_ProtectedPhotoViewer(
         requestAccess: () => _getAccessUrl(photo.photoId),
-      ),
+      )),
     );
   }
 
@@ -243,7 +245,7 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Delete this photo?'),
         content: const Text(
             'This removes the photo from Polycircle. This action cannot be undone.'),
@@ -255,7 +257,7 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
               onPressed: () => Navigator.pop(context, true),
               child: const Text('Delete')),
         ],
-      ),
+      )),
     );
     if (confirmed != true ||
         !mounted ||
@@ -291,7 +293,7 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile photos')),
+      appBar: const SkyAppBar(title: Text('Profile photos')),
       body: RefreshIndicator(
         onRefresh: _reload,
         child: ListView(

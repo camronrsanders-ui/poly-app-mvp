@@ -9,6 +9,7 @@ import '../../services/account_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/message_state_service.dart';
 import '../../services/profile_service.dart';
+import '../../theme/app_theme.dart';
 import 'profile_photos_screen.dart';
 
 typedef ProfileEditorLoader = Future<Map<String, dynamic>?> Function(
@@ -30,7 +31,7 @@ Future<bool> confirmPermanentAccountDeletion(
 ) async {
   final first = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => AppTheme.darkModal(AlertDialog(
       title: const Text('Delete your account?'),
       content: const Text(
         'This permanently removes your profile and account-owned data. '
@@ -46,7 +47,7 @@ Future<bool> confirmPermanentAccountDeletion(
           child: const Text('Continue'),
         ),
       ],
-    ),
+    )),
   );
 
   if (first != true || !context.mounted) return false;
@@ -55,7 +56,7 @@ Future<bool> confirmPermanentAccountDeletion(
 
   final second = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => AppTheme.darkModal(AlertDialog(
       title: const Text('Final confirmation'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -84,7 +85,7 @@ Future<bool> confirmPermanentAccountDeletion(
           child: const Text('Delete account'),
         ),
       ],
-    ),
+    )),
   );
 
   return second == true;

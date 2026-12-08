@@ -16,6 +16,7 @@ import '../../services/ugc_text_policy.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/check_in_card.dart';
 import '../../widgets/conversation_space_header.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'shared_moments_screen.dart';
 import 'shared_plans_screen.dart';
 
@@ -493,7 +494,7 @@ Future<void> showChatReportFlow({
 
   final submitted = await showDialog<bool>(
     context: context,
-    builder: (context) => StatefulBuilder(
+    builder: (context) => AppTheme.darkModal(StatefulBuilder(
       builder: (context, setLocalState) => AlertDialog(
         title: Text(
           reportingMessage ? 'Report this message' : 'Report $otherDisplayName',
@@ -549,7 +550,7 @@ Future<void> showChatReportFlow({
           ),
         ],
       ),
-    ),
+    )),
   );
 
   if (submitted != true) return;
@@ -1423,7 +1424,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final note = TextEditingController();
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Save to Shared Moments?'),
         content: SingleChildScrollView(
           child: Column(
@@ -1456,7 +1457,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Save message'),
           ),
         ],
-      ),
+      )),
     );
     final noteText = note.text.trim();
     note.dispose();
@@ -1489,7 +1490,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _confirmUnsendMessage(String messageId) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Unsend this message?'),
         content: const Text(
           'The message will be removed for everyone. '
@@ -1505,7 +1506,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Unsend'),
           ),
         ],
-      ),
+      )),
     );
 
     if (confirmed != true) return;
@@ -1539,7 +1540,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
+      builder: (context) => AppTheme.darkModal(SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: Column(
@@ -1570,7 +1571,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-      ),
+      )),
     );
     if (!mounted || action == null) return;
     if (action == 'save') {
@@ -1647,7 +1648,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text('End connection with ${widget.otherDisplayName}?'),
         content: const Text(
           'This closes the conversation and ends the current connection. '
@@ -1664,7 +1665,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('End connection'),
           ),
         ],
-      ),
+      )),
     );
 
     if (confirmed != true || !mounted) return;
@@ -1705,7 +1706,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text('Block ${widget.otherDisplayName}?'),
         content: const Text(
           'They will no longer be able to interact with you through Polycircle. You can manage blocks later.',
@@ -1720,7 +1721,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             child: const Text('Block'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
 
@@ -1961,7 +1962,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     final semantic = PolycircleColors.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: SkyAppBar(
         titleSpacing: 0,
         title: ConversationSpaceHeader(
           otherDisplayName: widget.otherDisplayName,
