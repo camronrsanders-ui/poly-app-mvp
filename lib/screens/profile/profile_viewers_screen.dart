@@ -72,6 +72,13 @@ class _ProfileViewersScreenState extends State<ProfileViewersScreen> {
   bool _viewersLoadFailed = false;
   List<ProfileViewer> _viewers = const [];
 
+  /// Monotonic token for viewers-list requests. A list response is
+  /// applied only while it is still the newest request AND no sharing
+  /// change has happened since it started: an older response that
+  /// lands after the member turned sharing off must never restore
+  /// the ON state or the list it cleared.
+  int _viewersRequestGeneration = 0;
+
   final Map<String, Future<List<VisibleProfilePhoto>>> _photoFutures = {};
 
   @override
@@ -113,13 +120,14 @@ class _ProfileViewersScreenState extends State<ProfileViewersScreen> {
   }
 
   Future<void> _loadViewers() async {
+    final generation = ++_viewersRequestGeneration;
     setState(() {
       _loadingViewers = true;
       _viewersLoadFailed = false;
     });
     try {
       final result = await _requestViewers();
-      if (!mounted) return;
+      if (!mounted || generation != _viewersRequestGeneration) return;
       setState(() {
         _loadingViewers = false;
         // Trust the projection: if the backend says the setting is
@@ -128,7 +136,7 @@ class _ProfileViewersScreenState extends State<ProfileViewersScreen> {
         _viewers = result.viewsSharingEnabled ? result.viewers : const [];
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _viewersRequestGeneration) return;
       setState(() {
         _loadingViewers = false;
         _viewersLoadFailed = true;
@@ -138,6 +146,9 @@ class _ProfileViewersScreenState extends State<ProfileViewersScreen> {
 
   Future<void> _setViewsSharing(bool enabled) async {
     if (_savingSetting) return;
+    // A sharing change invalidates every list request still in
+    // flight: their responses describe the state BEFORE this change.
+    _viewersRequestGeneration++;
     final previous = _viewsSharingEnabled;
     setState(() {
       _savingSetting = true;

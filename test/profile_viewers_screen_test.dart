@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/profile/profile_detail_screen.dart';
+import 'package:polycircle/screens/profile/profile_screen.dart';
 import 'package:polycircle/screens/profile/profile_viewers_screen.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/services/profile_views_service.dart';
@@ -236,6 +239,54 @@ void main() {
       expect(find.text('Mara'), findsNothing);
       expect(find.text('Profile views are off'), findsOneWidget);
     });
+
+    testWidgets('a stale list response cannot undo turning sharing off',
+        (tester) async {
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final pending = Completer<ProfileViewersResult>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileViewersScreen.test(
+            loadSettings: () async =>
+                const ProfileViewSettings(viewsSharingEnabled: true),
+            saveSettings: ({required viewsSharingEnabled}) async =>
+                ProfileViewSettings(viewsSharingEnabled: viewsSharingEnabled),
+            loadViewers: () => pending.future,
+            loadVisiblePhotos: (ownerUid) async =>
+                const <VisibleProfilePhoto>[],
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      // The first list request is still in flight; the member turns
+      // sharing off and the save succeeds.
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Profile views are off'), findsOneWidget);
+
+      // The older response finally lands, claiming sharing is ON
+      // with a viewer in it. It describes the state from BEFORE the
+      // change and must be dropped whole: no switch flip, no list.
+      pending.complete(
+        ProfileViewersResult(
+          viewsSharingEnabled: true,
+          viewers: [_viewer(uid: 'mara', name: 'Mara', bucket: 'today')],
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Mara'), findsNothing);
+      expect(find.text('Profile views are off'), findsOneWidget);
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+    });
   });
 
   group('P10 view recording', () {
@@ -294,6 +345,95 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Target'), findsWidgets);
+    });
+  });
+
+  group('P10 profile entry', () {
+    testWidgets('returning from the viewers screen reloads the setting',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var loads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ProfileScreen.test(
+              currentUid: 'member-1',
+              loadProfile: (uid) async => <String, dynamic>{
+                'displayName': 'Cam',
+                'age': 30,
+                'city': 'Somerville',
+                'region': 'MA',
+                'bio': 'Hello',
+                'headline': 'Open connections',
+                'genderIdentity': 'Man',
+                'pronouns': 'he/him',
+                'orientation': 'Gay',
+                'relationshipStructure': 'Polyamorous',
+                'relationshipStatus': 'Partnered',
+                'partnered': true,
+                'lookingForNote': 'Community',
+                'interests': <String>[],
+                'openToConnections': true,
+                'profileVisibility': 'public',
+                'mapVisibility': 'matches_only',
+                'intentionTags': <String>[],
+                'ageMin': 25,
+                'ageMax': 45,
+                'distanceRadius': 25,
+                'preferredStructures': <String>[],
+                'preferredIntentions': <String>[],
+              },
+              saveProfile: (uid, values) async {},
+              managePhotosAction: () async {},
+              signOutAction: () async {},
+              deleteAccountAction: () async {},
+              loadProfileViewSettings: () async {
+                loads++;
+                // The first load (this screen opening) says OFF; the
+                // reload after returning from the viewers screen says
+                // ON, as if the member turned it on over there.
+                return ProfileViewSettings(viewsSharingEnabled: loads > 1);
+              },
+              saveProfileViewSettings: ({
+                required viewsSharingEnabled,
+              }) async =>
+                  ProfileViewSettings(viewsSharingEnabled: viewsSharingEnabled),
+              openProfileViewersAction: () async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      SwitchListTile sharingTile() => tester.widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Share my profile views'),
+          );
+      // The settings column is a lazy ListView: drag it until the
+      // row is built, then read/tap it.
+      Future<void> scrollUntilBuilt(Finder finder) async {
+        for (var i = 0; i < 24 && finder.evaluate().isEmpty; i++) {
+          await tester.drag(find.byType(ListView), const Offset(0, -400));
+          await tester.pumpAndSettle();
+        }
+        expect(finder, findsOneWidget);
+      }
+
+      await scrollUntilBuilt(
+        find.widgetWithText(SwitchListTile, 'Share my profile views'),
+      );
+      expect(sharingTile().value, isFalse);
+      await scrollUntilBuilt(
+        find.widgetWithText(ListTile, 'Who viewed your planet'),
+      );
+      await tester.tap(find.text('Who viewed your planet'));
+      await tester.pumpAndSettle();
+      // The visit happened AND this screen re-read the setting on
+      // return, so its switch now tells the same truth as the
+      // viewers screen the member just came back from.
+      expect(loads, 2);
+      expect(sharingTile().value, isTrue);
     });
   });
 }

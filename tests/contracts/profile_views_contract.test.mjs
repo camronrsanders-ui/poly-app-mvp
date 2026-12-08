@@ -202,3 +202,63 @@ test('turning the setting off clears the list on the spot', () => {
   // every read is re-gated; neither side waits for the other.
   assert.match(viewersScreen, /if \(!enabled\) _viewers = const \[\];/);
 });
+
+test('account deletion sweeps the who-viewed data in both directions', () => {
+  // A deleted account leaves no browsing history behind: records
+  // where the member was the planet owner AND where they were the
+  // viewer, their sharing setting, and the feature's rate-limit
+  // docs all go in the same deleteMyAccount sweep as every other
+  // collection the account owned.
+  const index = read('functions/src/index.ts');
+  const start = index.indexOf('export const deleteMyAccount');
+  assert.ok(start >= 0, 'deleteMyAccount exists');
+  const region = index.slice(start, index.indexOf('\nexport', start + 10));
+  assert.match(
+    region,
+    /collection\('profile_views'\)\.where\('ownerUid', '==', uid\)/,
+  );
+  assert.match(
+    region,
+    /collection\('profile_views'\)\.where\('viewerUid', '==', uid\)/,
+  );
+  assert.match(region, /deleteDocs\(profileViewsAsOwner\.docs\)/);
+  assert.match(region, /deleteDocs\(profileViewsAsViewer\.docs\)/);
+  assert.match(region, /collection\('profile_view_settings'\)\.doc\(uid\)/);
+  for (const action of [
+    'profile_view_settings_get',
+    'profile_view_settings_update',
+    'profile_view_record',
+    'profile_view_list',
+  ]) {
+    assert.ok(
+      region.includes(`'${action}'`),
+      `deletion sweeps the ${action} rate-limit doc`,
+    );
+  }
+});
+
+test('stale list responses are dropped and Profile reloads on return', () => {
+  // A viewers-list response that lands after the member changed the
+  // sharing setting describes the state BEFORE the change; the
+  // generation token makes the screen drop it whole instead of
+  // restoring the ON state and the cleared list.
+  assert.match(viewersScreen, /int _viewersRequestGeneration = 0;/);
+  assert.match(
+    viewersScreen,
+    /generation != _viewersRequestGeneration\) return;/,
+  );
+  const setSharing = viewersScreen.slice(
+    viewersScreen.indexOf('Future<void> _setViewsSharing'),
+    viewersScreen.indexOf('Future<List<VisibleProfilePhoto>> _photosFor'),
+  );
+  assert.match(setSharing, /_viewersRequestGeneration\+\+;/);
+  // The Profile screen's switch and the viewers screen's switch are
+  // the same setting: returning from the viewers screen reloads it,
+  // so this screen never shows a stale OFF while views are being
+  // recorded under an ON set over there.
+  const open = profile.slice(
+    profile.indexOf('Future<void> _openProfileViewers'),
+    profile.indexOf('String _string('),
+  );
+  assert.match(open, /await _loadProfileViewSettings\(\);/);
+});

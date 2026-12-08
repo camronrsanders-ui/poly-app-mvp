@@ -370,12 +370,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final injected = widget.openProfileViewersAction;
     if (injected != null) {
       await injected();
-      return;
+    } else {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const ProfileViewersScreen()),
+      );
     }
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ProfileViewersScreen()),
-    );
+    // The sharing switch lives on both screens: whatever changed on
+    // the viewers screen is the truth here too, so reload on return
+    // instead of showing the value this screen loaded earlier.
+    if (mounted) await _loadProfileViewSettings();
   }
 
   String _string(Map<String, dynamic> data, String key) {
