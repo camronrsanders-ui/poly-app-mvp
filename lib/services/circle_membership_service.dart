@@ -133,6 +133,20 @@ class CircleMembershipSnapshot {
   final List<ArchivedCircleSummary> archivedCircles;
 }
 
+/// The server refused Circle creation because the caller already owns as
+/// many Circles as their tier allows. This is a plan limit, not a failure:
+/// the UI renders it as a plain limit state. There is no purchase path to
+/// offer instead — billing is not enabled.
+class CircleCreationLimitException implements Exception {
+  const CircleCreationLimitException(this.limit);
+
+  /// Maximum Circles the caller's tier may own (2 on the free tier).
+  final int limit;
+
+  @override
+  String toString() => 'Free profiles can create $limit Circles.';
+}
+
 class CircleMembershipService {
   CircleMembershipService({
     FirebaseAuth? auth,
@@ -162,9 +176,27 @@ class CircleMembershipService {
 
     final callable = _functions.httpsCallable('createCircle');
 
-    final result = await callable.call<Map<String, dynamic>>({
-      'name': cleanName,
-    });
+    final HttpsCallableResult<Map<String, dynamic>> result;
+
+    try {
+      result = await callable.call<Map<String, dynamic>>({
+        'name': cleanName,
+      });
+    } on FirebaseFunctionsException catch (error) {
+      final details = error.details;
+      final reason = details is Map ? details['reason'] : null;
+
+      if (error.code == 'failed-precondition' &&
+          reason == 'circle-creation-limit') {
+        final rawLimit = details is Map ? details['limit'] : null;
+
+        throw CircleCreationLimitException(
+          rawLimit is num ? rawLimit.toInt() : 2,
+        );
+      }
+
+      rethrow;
+    }
 
     final circleId = result.data['circleId']?.toString() ?? '';
 
