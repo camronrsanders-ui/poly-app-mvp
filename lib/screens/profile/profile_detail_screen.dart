@@ -30,8 +30,8 @@ typedef ProfileEnsureConversation = Future<String> Function(String otherUid);
 
 typedef ProfileEndConnectionAction = Future<void> Function(String otherUid);
 
-typedef ProfileShootingStarAvailabilityLoader
-    = Future<ShootingStarAvailability> Function(String otherUid);
+typedef ProfileShootingStarAvailabilityLoader = Future<ShootingStarAvailability>
+    Function(String otherUid);
 
 typedef ProfileShootingStarSender = Future<ShootingStarSendOutcome> Function(
     String otherUid);

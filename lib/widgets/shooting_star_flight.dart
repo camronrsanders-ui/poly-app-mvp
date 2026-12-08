@@ -68,7 +68,8 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
           const OrbitNightSky(),
           if (_reduceMotion)
             const Center(
-              child: _StaticStarBadge(key: ValueKey('shooting-star-static-badge')),
+              child:
+                  _StaticStarBadge(key: ValueKey('shooting-star-static-badge')),
             )
           else
             AnimatedBuilder(
@@ -133,8 +134,8 @@ class _ShootingStarPainter extends CustomPainter {
       final t1 = trailStart + (progress - trailStart) * ((i + 1) / segments);
       final fraction = i / (segments - 1);
       final paint = Paint()
-        ..color = const Color(0xFFFFE9A8)
-            .withValues(alpha: 0.55 * fraction * fade)
+        ..color =
+            const Color(0xFFFFE9A8).withValues(alpha: 0.55 * fraction * fade)
         ..strokeWidth = 0.8 + 2.2 * fraction
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(

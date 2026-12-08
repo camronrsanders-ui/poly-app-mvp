@@ -278,8 +278,7 @@ void main() {
     expect(banner, findsNothing);
   });
 
-  testWidgets('Pass answers silently and asks nothing further',
-      (tester) async {
+  testWidgets('Pass answers silently and asks nothing further', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

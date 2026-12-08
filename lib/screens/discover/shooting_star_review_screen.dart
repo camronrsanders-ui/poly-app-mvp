@@ -41,8 +41,7 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
     _photoFuture = Future.sync(() => loader(widget.star.fromUid));
   }
 
-  String _text(String key) =>
-      widget.star.profile[key]?.toString().trim() ?? '';
+  String _text(String key) => widget.star.profile[key]?.toString().trim() ?? '';
 
   List<String> _strings(String key) {
     final raw = widget.star.profile[key];

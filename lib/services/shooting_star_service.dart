@@ -117,8 +117,7 @@ ShootingStarAvailability shootingStarAvailabilityFor(
   String otherUid,
 ) {
   for (final sent in inbox.sent) {
-    if (sent.toUid == otherUid &&
-        sent.state == ShootingStarSentState.pending) {
+    if (sent.toUid == otherUid && sent.state == ShootingStarSentState.pending) {
       return ShootingStarAvailability(
         state: ShootingStarButtonState.pending,
         nextFreeStarAtMs: inbox.quota.nextFreeStarAtMs,
@@ -293,8 +292,9 @@ class ShootingStarService implements ShootingStarRepository {
         limit: quotaMap == null ? 1 : _asInt(quotaMap['limit']),
         windowMs: quotaMap == null ? 0 : _asInt(quotaMap['windowMs']),
         sentInWindow: quotaMap == null ? 0 : _asInt(quotaMap['sentInWindow']),
-        nextFreeStarAtMs:
-            quotaMap == null ? null : _asNullableInt(quotaMap['nextFreeStarAtMs']),
+        nextFreeStarAtMs: quotaMap == null
+            ? null
+            : _asNullableInt(quotaMap['nextFreeStarAtMs']),
       ),
     );
   }

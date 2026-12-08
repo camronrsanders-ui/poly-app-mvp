@@ -107,8 +107,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     unawaited(_loadShootingStars());
   }
 
-  ShootingStarRepository get _stars =>
-      _starRepository ??= widget.shootingStarRepository ?? ShootingStarService();
+  ShootingStarRepository get _stars => _starRepository ??=
+      widget.shootingStarRepository ?? ShootingStarService();
 
   /// Loads the shooting-star inbox (received stars + quota). Any
   /// failure hides the star affordances for this entry: the banner
@@ -154,8 +154,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             sent: [
               ShootingStarSent(
                 toUid: uid,
-                displayName:
-                    profile['displayName']?.toString() ?? 'Member',
+                displayName: profile['displayName']?.toString() ?? 'Member',
                 state: ShootingStarSentState.pending,
                 createdAtMs: DateTime.now().millisecondsSinceEpoch,
                 expiresAtMs: outcome.expiresAtMs,
