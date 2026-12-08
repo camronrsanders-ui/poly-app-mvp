@@ -301,7 +301,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     );
   }
 
-
   List<String> _strings(String key) {
     final raw = widget.profile[key];
     if (raw is! List) return const [];
