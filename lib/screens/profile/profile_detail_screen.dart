@@ -5,6 +5,7 @@ import '../../services/connection_service.dart';
 import '../../services/farewell_note_policy.dart';
 import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
+import '../../services/profile_views_service.dart';
 import '../../services/safety_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/sky_app_bar.dart';
@@ -39,6 +40,14 @@ typedef ProfileOpenConversationAction = Future<void> Function({
   required String otherDisplayName,
 });
 
+/// Records one full-profile view (P10). Fire-and-forget: the backend
+/// records only under the viewer's own opt-in and every other gate,
+/// and a refused or failed record never disturbs the profile on
+/// screen. Only this screen — the full profile — carries the hook:
+/// orbit presence, scene drift, and hold-to-peek are glances, and a
+/// glance is not a view.
+typedef ProfileViewRecorder = Future<void> Function(String ownerUid);
+
 class ProfileDetailScreen extends StatefulWidget {
   const ProfileDetailScreen({
     super.key,
@@ -51,6 +60,7 @@ class ProfileDetailScreen extends StatefulWidget {
         _ensureConversation = null,
         _endConnectionAction = null,
         _openConversation = null,
+        _recordView = null,
         _showWorldCrossing = true;
 
   @visibleForTesting
@@ -65,12 +75,14 @@ class ProfileDetailScreen extends StatefulWidget {
     ProfileEnsureConversation? ensureConversation,
     ProfileEndConnectionAction? endConnection,
     ProfileOpenConversationAction? openConversation,
+    ProfileViewRecorder? recordView,
   })  : _reportUser = reportUser,
         _loadCircle = loadCircle,
         _loadVisiblePhotos = loadVisiblePhotos,
         _ensureConversation = ensureConversation,
         _endConnectionAction = endConnection,
         _openConversation = openConversation,
+        _recordView = recordView,
         _showWorldCrossing = false;
 
   final Map<String, dynamic> profile;
@@ -90,6 +102,7 @@ class ProfileDetailScreen extends StatefulWidget {
   final ProfileEnsureConversation? _ensureConversation;
   final ProfileEndConnectionAction? _endConnectionAction;
   final ProfileOpenConversationAction? _openConversation;
+  final ProfileViewRecorder? _recordView;
   final bool _showWorldCrossing;
 
   @override
@@ -99,9 +112,11 @@ class ProfileDetailScreen extends StatefulWidget {
 class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   ConnectionService? _connectionService;
   SafetyService? _safetyService;
+  ProfileViewsService? _profileViewsService;
   late final ProfileReportAction _reportUser;
   late final ProfileCircleLoader _loadCircle;
   late final ProfileVisiblePhotosLoader _loadVisiblePhotos;
+  late final ProfileViewRecorder? _recordView;
   late Future<List<VisibleProfilePhoto>> _photoFuture;
   late final Future<List<Map<String, dynamic>>> _circleFuture;
   bool _acting = false;
@@ -128,6 +143,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       _reportUser = injectedReport;
       _loadCircle = injectedCircle;
       _loadVisiblePhotos = injectedPhotos;
+      _recordView = widget._recordView;
     } else {
       final safety = _safety;
       final circle = CircleViewService();
@@ -153,6 +169,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
       _loadCircle = circle.loadForProfile;
       _loadVisiblePhotos = profileMedia.listVisiblePhotos;
+      _recordView =
+          (_profileViewsService ??= ProfileViewsService()).recordProfileView;
     }
 
     _photoFuture = _requestPhotos();
@@ -162,6 +180,14 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     _circleFuture = _uid.isEmpty
         ? Future.value(const <Map<String, dynamic>>[])
         : _loadCircle(_uid);
+    // Opening this screen IS the view P10 counts — the full profile,
+    // reached from a Discover card, the focus panel's View, or the
+    // roster's View. Recorded once per open, fire-and-forget; the
+    // backend's gates decide whether anything is written.
+    final recordView = _recordView;
+    if (recordView != null && _uid.isNotEmpty) {
+      recordView(_uid);
+    }
   }
 
   List<String> _strings(String key) {
