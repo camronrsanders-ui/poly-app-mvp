@@ -5,7 +5,6 @@ import 'package:polycircle/screens/discover/shooting_star_review_screen.dart';
 import 'package:polycircle/screens/profile/profile_detail_screen.dart';
 import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
-import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/services/shooting_star_service.dart';
 import 'package:polycircle/widgets/shooting_star_flight.dart';
 
@@ -118,7 +117,7 @@ ShootingStarInbox _inbox({
 }
 
 ShootingStarReceived _receivedStar() {
-  return ShootingStarReceived(
+  return const ShootingStarReceived(
     fromUid: 'sender-1',
     displayName: 'Sender One',
     createdAtMs: 1000,
