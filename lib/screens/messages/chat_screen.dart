@@ -274,8 +274,9 @@ String latestSentStatusWord(String? projectedState) {
 /// visit. A message whose read ack has landed never needs a second
 /// one, however often its row is rebuilt, recycled, or scrolled past
 /// again; a message whose ack failed keeps its claim released, so a
-/// later visibility pass may retry. Public only as a narrow test seam
-/// for the read-truthfulness fix (observer audit, Dec 2026).
+/// later visibility pass — when the row's gate is next built — may
+/// retry it. Public only as a narrow test seam for the
+/// read-truthfulness fix (observer audit, Dec 2026).
 @visibleForTesting
 class ReadAckLedger {
   final Set<String> _inFlight = <String>{};
@@ -319,8 +320,7 @@ class ReadAckLedger {
 @visibleForTesting
 bool peerStateFailureClearsProjection(Object error) {
   if (error is FirebaseFunctionsException) {
-    return error.code == 'permission-denied' ||
-        error.code == 'unauthenticated';
+    return error.code == 'permission-denied' || error.code == 'unauthenticated';
   }
   final text = error.toString().toLowerCase();
   return text.contains('permission-denied') ||
@@ -1646,7 +1646,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// ever see it through the §4.3 reciprocal projection. The ledger
   /// claims each ack, so a message is acked at most once per visit
   /// however often its row is rebuilt or scrolled past; a failed ack
-  /// releases the claim so a later visibility pass may retry.
+  /// releases the claim, so the ack is retried when the row's gate is
+  /// next built (a row that stays mounted and visible does not retry
+  /// within the visit — it simply stays at its truthful state).
   void _queueMarkRead(String messageId) {
     if (!_readAckLedger.tryClaim(messageId)) return;
     unawaited(() async {
