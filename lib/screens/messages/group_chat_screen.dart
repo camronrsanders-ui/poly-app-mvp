@@ -824,8 +824,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
               : GroupThreadList(
                   messages: thread.messages,
                   currentUid: _currentUid,
-                  senderNameFor: (senderUid) =>
-                      _senderName(senderUid, thread),
+                  senderNameFor: (senderUid) => _senderName(senderUid, thread),
                 ),
         ),
         if (_refreshFailed)
