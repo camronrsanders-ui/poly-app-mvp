@@ -14,10 +14,19 @@ import 'package:polycircle/screens/messages/chat_screen.dart';
 /// A list of fixed-height incoming-message rows behind the gate,
 /// recording acks through a [ReadAckLedger] the way ChatScreen does.
 class _GateHarness extends StatefulWidget {
-  const _GateHarness({super.key, required this.initialIds, this.rowHeight});
+  const _GateHarness({
+    super.key,
+    required this.initialIds,
+    this.rowHeight,
+    this.failFirstAttemptOf = const <String>{},
+  });
 
   final List<String> initialIds;
   final double? rowHeight;
+
+  /// Ids whose first ack attempt fails transiently (the attempt is
+  /// recorded, the ack does not land), modeling a flaky callable.
+  final Set<String> failFirstAttemptOf;
 
   @override
   State<_GateHarness> createState() => _GateHarnessState();
@@ -26,16 +35,24 @@ class _GateHarness extends StatefulWidget {
 class _GateHarnessState extends State<_GateHarness> {
   final ReadAckLedger ledger = ReadAckLedger();
   final List<String> acked = <String>[];
+  final List<String> attempts = <String>[];
   late final List<String> _ids = List<String>.of(widget.initialIds);
 
   void addMessage(String id) {
     setState(() => _ids.add(id));
   }
 
-  void _onBecameVisible(String id) {
-    if (!ledger.tryClaim(id)) return;
+  // Mirrors ChatScreen._queueMarkRead: claim through the ledger,
+  // settle with the attempt's outcome, report whether it landed.
+  Future<bool> _onBecameVisible(String id) async {
+    if (!ledger.tryClaim(id)) return ledger.isAcked(id);
+    attempts.add(id);
+    final fail = widget.failFirstAttemptOf.contains(id) &&
+        attempts.where((a) => a == id).length == 1;
+    ledger.settle(id, success: !fail);
+    if (fail) return false;
     acked.add(id);
-    ledger.settle(id, success: true);
+    return true;
   }
 
   @override
@@ -82,6 +99,7 @@ Future<void> _pumpHarness(
   required GlobalKey<_GateHarnessState> key,
   required List<String> ids,
   double? rowHeight,
+  Set<String> failFirstAttemptOf = const <String>{},
   Size surface = const Size(400, 300),
 }) async {
   tester.view.physicalSize = surface;
@@ -90,7 +108,12 @@ Future<void> _pumpHarness(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      home: _GateHarness(key: key, initialIds: ids, rowHeight: rowHeight),
+      home: _GateHarness(
+        key: key,
+        initialIds: ids,
+        rowHeight: rowHeight,
+        failFirstAttemptOf: failFirstAttemptOf,
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -113,8 +136,8 @@ void main() {
       // shows roughly the first two 100px rows. The cache extent
       // (250) builds several more rows below the fold — they exist
       // in the tree but have never been on screen.
-      expect(find.text('m4'), findsOneWidget); // built, below the fold
-      expect(find.text('m9'), findsNothing); // not even built
+      expect(find.text('m4', skipOffstage: false), findsOneWidget);
+      expect(find.text('m9', skipOffstage: false), findsNothing);
       expect(state.acked, containsAll(<String>['m0', 'm1']));
       expect(state.acked, isNot(contains('m3')));
       expect(state.acked, isNot(contains('m4')));
@@ -176,6 +199,49 @@ void main() {
         1,
         reason: 'the covered-then-revealed row acks exactly once',
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'a failed ack retries exactly once when the still-mounted '
+        'row leaves and re-enters the viewport', (tester) async {
+      final key = GlobalKey<_GateHarnessState>();
+      await _pumpHarness(
+        tester,
+        key: key,
+        ids: [for (var i = 0; i < 10; i++) 'm$i'],
+        failFirstAttemptOf: const {'m1'},
+      );
+      final state = key.currentState!;
+      int attemptsOf(String id) => state.attempts.where((a) => a == id).length;
+
+      // m1 is on screen from the start and its first ack attempt
+      // fails transiently: the attempt happened, no ack landed, and
+      // no retry fires while the row simply rests in the viewport.
+      expect(attemptsOf('m1'), 1);
+      expect(state.acked, isNot(contains('m1')));
+      await tester.pumpAndSettle();
+      expect(attemptsOf('m1'), 1);
+
+      // Scroll m1 out of the viewport — it stays built inside the
+      // cache extent, so the same mounted gate observes the exit and
+      // re-arms — then back in: the next genuine entry retries,
+      // exactly one more attempt, and it lands.
+      await tester.drag(find.byType(ListView), const Offset(0, -250));
+      await tester.pumpAndSettle();
+      expect(state.acked, isNot(contains('m1')));
+      await tester.drag(find.byType(ListView), const Offset(0, 250));
+      await tester.pumpAndSettle();
+      expect(attemptsOf('m1'), 2);
+      expect(state.acked.where((id) => id == 'm1').length, 1);
+
+      // The ack has landed: further exits and entries attempt
+      // nothing more.
+      await tester.drag(find.byType(ListView), const Offset(0, -250));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, 250));
+      await tester.pumpAndSettle();
+      expect(attemptsOf('m1'), 2);
       expect(tester.takeException(), isNull);
     });
   });

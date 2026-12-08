@@ -274,8 +274,10 @@ String latestSentStatusWord(String? projectedState) {
 /// visit. A message whose read ack has landed never needs a second
 /// one, however often its row is rebuilt, recycled, or scrolled past
 /// again; a message whose ack failed keeps its claim released, so a
-/// later visibility pass — when the row's gate is next built — may
-/// retry it. Public only as a narrow test seam for the
+/// later visibility pass may retry it — when the row's gate is next
+/// built, or when a still-mounted row leaves the viewport and
+/// genuinely enters it again (its gate re-arms on exit after a
+/// failure). Public only as a narrow test seam for the
 /// read-truthfulness fix (observer audit, Dec 2026).
 @visibleForTesting
 class ReadAckLedger {
@@ -650,11 +652,17 @@ Future<void> showChatReportFlow({
 /// "the recipient saw the message": the §4.2 honesty rule binds what
 /// the client reports exactly as much as what the server projects.
 /// This gate wraps one incoming message row and calls
-/// [onBecameVisible] exactly once — the first time the row's frame
+/// [onBecameVisible] — the first time the row's frame
 /// actually intersects the scroll viewport while this screen's route
 /// is the foreground route of a resumed app. A sheet or dialog over
 /// the chat, a pushed route, or a backgrounded app all hold the ack
 /// back; when the cover lifts, the route-status rebuild re-checks.
+///
+/// The callback reports whether the ack landed. A failed ack does
+/// not latch the gate for good: once the row has genuinely left the
+/// viewport, the gate re-arms, and the row's next genuine entry
+/// retries — at most one attempt per entry, so a row resting on
+/// screen never spins retries against a failing backend.
 ///
 /// Public only as a narrow regression-test seam: the observer-shaped
 /// control tests (a built-but-offscreen row acks nothing; a row
@@ -666,8 +674,10 @@ class MessageReadVisibilityGate extends StatefulWidget {
     required this.child,
   });
 
-  /// Called once, the first time the row is genuinely visible.
-  final VoidCallback onBecameVisible;
+  /// Called when the row becomes genuinely visible. The returned
+  /// future reports whether the ack landed: false re-arms the gate
+  /// for the row's next entry after it leaves the viewport.
+  final Future<bool> Function() onBecameVisible;
 
   final Widget child;
 
@@ -682,6 +692,7 @@ class _MessageReadVisibilityGateState extends State<MessageReadVisibilityGate>
   ScrollableState? _scrollable;
   ScrollPosition? _scrollPosition;
   bool _reported = false;
+  bool _ackFailed = false;
   bool _checkScheduled = false;
 
   @override
@@ -729,11 +740,15 @@ class _MessageReadVisibilityGateState extends State<MessageReadVisibilityGate>
   }
 
   void _scheduleCheck() {
-    if (_reported || _checkScheduled) return;
+    // A failed ack keeps checks coming so the gate can observe the
+    // row leaving the viewport (which re-arms it); a landed or
+    // in-flight ack needs no further checks.
+    if (_checkScheduled) return;
+    if (_reported && !_ackFailed) return;
     _checkScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkScheduled = false;
-      if (mounted && !_reported) _checkVisibility();
+      if (mounted && (!_reported || _ackFailed)) _checkVisibility();
     });
   }
 
@@ -756,9 +771,27 @@ class _MessageReadVisibilityGateState extends State<MessageReadVisibilityGate>
     final rowRect = box.localToGlobal(Offset.zero) & box.size;
     final viewportRect =
         viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
-    if (!rowRect.overlaps(viewportRect)) return;
+    if (!rowRect.overlaps(viewportRect)) {
+      // A failed ack re-arms only once the row has genuinely left
+      // the viewport: the retry belongs to the row's next entry,
+      // never to a row that merely stays on screen.
+      if (_ackFailed) {
+        _ackFailed = false;
+        _reported = false;
+      }
+      return;
+    }
+    if (_reported) return;
     _reported = true;
-    widget.onBecameVisible();
+    unawaited(() async {
+      var succeeded = false;
+      try {
+        succeeded = await widget.onBecameVisible();
+      } catch (_) {
+        // A throwing ack is a failed ack: re-arm on exit below.
+      }
+      if (mounted && !succeeded) _ackFailed = true;
+    }());
   }
 
   @override
@@ -1646,15 +1679,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// ever see it through the §4.3 reciprocal projection. The ledger
   /// claims each ack, so a message is acked at most once per visit
   /// however often its row is rebuilt or scrolled past; a failed ack
-  /// releases the claim, so the ack is retried when the row's gate is
-  /// next built (a row that stays mounted and visible does not retry
-  /// within the visit — it simply stays at its truthful state).
-  void _queueMarkRead(String messageId) {
-    if (!_readAckLedger.tryClaim(messageId)) return;
-    unawaited(() async {
-      final succeeded = await _ackReceipt(messageId, 'read');
-      _readAckLedger.settle(messageId, success: succeeded);
-    }());
+  /// releases the claim and the row's gate re-arms once the row has
+  /// left the viewport, so the ack is retried on the row's next
+  /// genuine entry (or when its gate is next built). A row that
+  /// stays continuously visible makes no second attempt — it simply
+  /// stays at its truthful state. Returns whether the message is
+  /// acked as far as this call can tell, which is what the gate's
+  /// latch consumes.
+  Future<bool> _queueMarkRead(String messageId) async {
+    if (!_readAckLedger.tryClaim(messageId)) {
+      // Already acked is final. Already in flight means another
+      // gate owns the attempt: report acked only if it has in fact
+      // landed, so this gate re-arms rather than mistaking an
+      // in-flight failure for a success.
+      return _readAckLedger.isAcked(messageId);
+    }
+    final succeeded = await _ackReceipt(messageId, 'read');
+    _readAckLedger.settle(messageId, success: succeeded);
+    return succeeded;
   }
 
   Future<void> _openSharedMoments() async {
