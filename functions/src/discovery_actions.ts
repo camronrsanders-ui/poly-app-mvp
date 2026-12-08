@@ -4,7 +4,10 @@ import {
   assertActiveCompliantMember,
   isActiveCompliantMember,
 } from './account_compliance';
-import {consumeDiscoverDecision} from './entitlement_limits';
+import {
+  consumeDiscoverDecision,
+  parseDiscoverDecisionRequestId,
+} from './entitlement_limits';
 
 function requireUid(auth: {uid: string} | undefined): string {
   if (!auth?.uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -57,15 +60,16 @@ export const passProfile = onCall(
     const db = getFirestore();
     const uid = requireUid(request.auth);
     const toUid = requireTargetUid(request.data?.toUid, uid);
+    const requestId = parseDiscoverDecisionRequestId(
+      request.data?.requestId,
+    );
 
     await assertActiveCompliantMember(db, uid);
-    // Charge the caller before inspecting the target so arbitrary UID probing
-    // cannot bypass the abuse budget.
+    // Charge the caller's anti-abuse budget before inspecting the target
+    // so arbitrary UID probing cannot bypass it. The product allowance
+    // (D10) is NOT charged here: it is charged inside the decision
+    // transaction below, atomically with the recorded Pass.
     await consumeRateLimit(db, uid);
-    // Product limit, separate from the anti-abuse budget above: a Pass is a
-    // Discover decision and counts toward the caller's rolling-24-hour tier
-    // limit (D10). It is charged at the same point for the same reason.
-    await consumeDiscoverDecision(db, uid);
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);
@@ -94,17 +98,34 @@ export const passProfile = onCall(
         throw new HttpsError('failed-precondition', 'This profile is not available in discovery.');
       }
 
+      // The member allowance is charged HERE — inside the decision
+      // transaction, after every validation above has passed and only
+      // when this Pass is not already recorded — so the debit commits
+      // atomically with the decision it pays for. A Pass that fails
+      // validation, targets an unavailable profile, or duplicates the
+      // recorded Pass spends nothing. (PR #120 charged the allowance
+      // before this transaction ran; the 2026-12-08 observer audit
+      // reversed that — don't charge for what didn't happen.)
+      if (!existingPass.exists) {
+        await consumeDiscoverDecision(tx, db, uid);
+      }
+
       // Like and Pass both read the opposing state before writing. Firestore
       // transaction retries therefore make concurrent explicit actions resolve
       // without leaving both documents behind; the last successful action wins.
       if (existingLike.exists) tx.delete(likeRef);
-      tx.set(passRef, {
-        passId: passRef.id,
-        fromUid: uid,
-        toUid,
-        createdAt: FieldValue.serverTimestamp(),
-      }, {merge: false});
-      void existingPass;
+      // An already-recorded Pass is left exactly as it stands: a repeat
+      // or retried Pass (same requestId, or the same decision sent
+      // again) neither re-charges nor refreshes the original record.
+      if (!existingPass.exists) {
+        tx.set(passRef, {
+          passId: passRef.id,
+          fromUid: uid,
+          toUid,
+          createdAt: FieldValue.serverTimestamp(),
+          ...(requestId !== null ? {requestId} : {}),
+        }, {merge: false});
+      }
     });
 
     return {passed: true};

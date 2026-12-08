@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -46,6 +48,22 @@ class ConnectionService {
     throw error;
   }
 
+  /// Generates the idempotency key for one Discover decision action.
+  /// The server records the key on the decision document it creates,
+  /// so a retry of the same action is matched to its recorded outcome
+  /// by key. Independently of the key, the server never charges the
+  /// decision allowance twice for an already-recorded decision.
+  static String _newDecisionRequestId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // UUID version 4.
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // UUID variant 1.
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+        '${hex.substring(20)}';
+  }
+
   Future<bool> likeUser(String toUid) async {
     final fromUid = _auth.currentUser?.uid;
     if (fromUid == null) throw StateError('No signed-in user.');
@@ -53,8 +71,10 @@ class ConnectionService {
 
     final callable = _functions.httpsCallable('likeProfile');
     try {
-      final result =
-          await callable.call<Map<String, dynamic>>({'toUid': toUid});
+      final result = await callable.call<Map<String, dynamic>>({
+        'toUid': toUid,
+        'requestId': _newDecisionRequestId(),
+      });
       return result.data['matched'] == true;
     } on FirebaseFunctionsException catch (error) {
       _throwForDecisionLimit(error);
@@ -68,8 +88,10 @@ class ConnectionService {
 
     final callable = _functions.httpsCallable('passProfile');
     try {
-      final result =
-          await callable.call<Map<String, dynamic>>({'toUid': toUid});
+      final result = await callable.call<Map<String, dynamic>>({
+        'toUid': toUid,
+        'requestId': _newDecisionRequestId(),
+      });
       if (result.data['passed'] != true) {
         throw StateError('Profile was not passed.');
       }

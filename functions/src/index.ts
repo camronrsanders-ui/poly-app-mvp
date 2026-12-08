@@ -10,7 +10,10 @@ import {
 import {assertCanReceiveNewConnection} from './connection_eligibility';
 import {checkInDocIdsForAccountDeletion} from './connection_check_in_fields';
 import {candidateMatchesPreferences} from './discovery_preferences';
-import {consumeDiscoverDecision} from './entitlement_limits';
+import {
+  consumeDiscoverDecision,
+  parseDiscoverDecisionRequestId,
+} from './entitlement_limits';
 import {
   distanceMiles,
   normalizeDiscoveryRadius,
@@ -387,16 +390,18 @@ export const likeProfile = onCall(
     const uid = requireUid(request.auth);
     const toUid = String(request.data?.toUid ?? '').trim();
     if (!toUid || toUid === uid || toUid.length > 128) throw new HttpsError('invalid-argument', 'Invalid target user.');
+    const requestId = parseDiscoverDecisionRequestId(
+      request.data?.requestId,
+    );
 
     await assertActive(uid);
     // Charge the caller before any target-specific lookup so invalid/inactive UID
     // probing cannot bypass the request budget.
     await consumeRateLimit(uid, 'like', 120, 60 * 60_000);
-    // Product limit, separate from the anti-abuse budget above: an interest
-    // is a Discover decision and counts toward the caller's rolling-24-hour
-    // tier limit (D10), shared with Pass so the two cannot each spend a
-    // separate allowance.
-    await consumeDiscoverDecision(db, uid);
+    // The product allowance (D10) is NOT charged here: it is charged
+    // inside the decision transaction below, atomically with the
+    // recorded interest, and shared with Pass so the two cannot each
+    // spend a separate allowance.
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);
@@ -419,6 +424,7 @@ export const likeProfile = onCall(
         targetProfile,
         outgoingBlock,
         incomingBlock,
+        existingLike,
         reverse,
         existingMatch,
         existingPass,
@@ -428,6 +434,7 @@ export const likeProfile = onCall(
         tx.get(targetProfileRef),
         tx.get(outgoingBlockRef),
         tx.get(incomingBlockRef),
+        tx.get(likeRef),
         tx.get(reverseRef),
         tx.get(matchRef),
         tx.get(passRef),
@@ -451,11 +458,37 @@ export const likeProfile = onCall(
         throw new HttpsError('failed-precondition', 'This previous connection cannot be restarted here.');
       }
 
+      // The member allowance is charged HERE — inside the decision
+      // transaction, after every validation above has passed and only
+      // when this interest is not already recorded — so the debit
+      // commits atomically with the decision it pays for. An interest
+      // that fails validation, targets an unavailable profile, or
+      // duplicates the recorded interest spends nothing. (PR #120
+      // charged the allowance before this transaction ran; the
+      // 2026-12-08 observer audit reversed that — don't charge for
+      // what didn't happen.)
+      if (!existingLike.exists) {
+        await consumeDiscoverDecision(tx, db, uid);
+      }
+
       // Reading the pass before deleting it gives concurrent Like/Pass actions
       // deterministic transaction-conflict semantics: the last explicit action
       // that successfully commits wins without leaving both states behind.
       if (existingPass.exists) tx.delete(passRef);
-      tx.set(likeRef, {likeId: likeRef.id, fromUid: uid, toUid, createdAt: FieldValue.serverTimestamp()});
+      // An already-recorded interest is left exactly as it stands: a
+      // repeat or retried interest (same requestId, or the same
+      // decision sent again) neither re-charges nor refreshes the
+      // original record. The match evaluation below still runs, so a
+      // retry after a reverse interest arrived completes the match.
+      if (!existingLike.exists) {
+        tx.set(likeRef, {
+          likeId: likeRef.id,
+          fromUid: uid,
+          toUid,
+          createdAt: FieldValue.serverTimestamp(),
+          ...(requestId !== null ? {requestId} : {}),
+        });
+      }
 
       if (existingMatch.exists && existingMatch.get('active') === true) return true;
       if (!reverse.exists) return false;
