@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -87,10 +89,41 @@ class _GroupChatScreenState extends State<GroupChatScreen>
 
   GroupMessagingService? _service;
   SafetyService? _safety;
-  late Future<GroupChatThread> _future;
+
+  /// The last good thread. Once one exists it stays on screen across
+  /// failed refreshes: a failed READ is surfaced by the refresh
+  /// banner, never by replacing the thread (or the composer) with an
+  /// error panel, and never by reporting an accepted send as failed.
   GroupChatThread? _thread;
+
+  /// The first-load failure, shown only while there is no thread to
+  /// show. A membership/permission denial also lands here, with the
+  /// thread cleared: stale thread data is never kept or persisted
+  /// once access has ended.
+  Object? _loadError;
+  bool _refreshFailed = false;
+
+  /// Load generations: every load takes the next generation, and a
+  /// completion applies only while its generation is still the
+  /// latest — an older poll landing after a newer refresh can never
+  /// resurrect stale state. Polls additionally skip entirely while
+  /// any load is in flight, so fetches never overlap.
+  int _loadGeneration = 0;
+  bool _loadInFlight = false;
+
+  /// The group's invites, loaded INDEPENDENTLY of the thread: an
+  /// invites request never delays, blocks, or fails the message
+  /// list. The members sheet simply shows the last known invites.
   List<GroupChatInvite> _invites = const [];
   Timer? _refreshTimer;
+
+  /// The idempotency id minted for the composer's current draft,
+  /// plus the exact text it was minted for. A retry of the same
+  /// draft after an ambiguous failure (the write landed but the
+  /// response was lost) reuses the id and the backend dedupes it;
+  /// editing the draft retires the id (see _handleDraftChanged).
+  String? _draftMessageId;
+  String? _draftMessageText;
 
   // Services are built lazily so injected test doubles never touch
   // Firebase, and the defaults are created only on first real use.
@@ -105,7 +138,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _future = _load();
+    unawaited(_startLoad());
     _startRefreshTimer();
   }
 
@@ -118,9 +151,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
 
   void _startRefreshTimer() {
     _refreshTimer?.cancel();
-    _refreshTimer = Timer.periodic(threadRefreshInterval, (_) {
-      if (mounted) unawaited(_refresh());
-    });
+    _refreshTimer = Timer.periodic(threadRefreshInterval, (_) => _pollTick());
   }
 
   void _stopRefreshTimer() {
@@ -128,10 +159,24 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     _refreshTimer = null;
   }
 
+  /// A poll fires only while this route is the visible one and the
+  /// app is foregrounded — never from behind a sheet, a dialog, or
+  /// another route — and never while another load is in flight.
+  void _pollTick() {
+    if (!mounted || _loadInFlight) return;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    unawaited(_startLoad());
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (mounted) unawaited(_refresh());
+      if (mounted) unawaited(_startLoad());
       _startRefreshTimer();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
@@ -141,45 +186,121 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     }
   }
 
-  Future<GroupChatThread> _load() async {
-    final thread = widget.loader != null
-        ? await widget.loader!(widget.groupId)
-        : await _serviceOrCreate.listGroupChatMessages(widget.groupId);
-    // Invites ride along for the members sheet; a failed invite
-    // load never takes the thread down with it.
-    var invites = _invites;
+  Future<GroupChatThread> _fetchThread() {
+    return widget.loader != null
+        ? widget.loader!(widget.groupId)
+        : _serviceOrCreate.listGroupChatMessages(widget.groupId);
+  }
+
+  /// Loads the invites on their own track. A failed invites load
+  /// never takes the thread down with it, and a slow one never
+  /// delays the thread: the two state updates land independently.
+  Future<void> _loadInvites() async {
+    // With an injected thread loader but no invites double there is
+    // no invites source to read (widget tests); keep what we have.
+    if (widget.invitesLoader == null && widget.loader != null) return;
     try {
-      invites = widget.invitesLoader != null
+      final invites = widget.invitesLoader != null
           ? await widget.invitesLoader!(widget.groupId)
-          : widget.loader != null
-              ? _invites
-              : await _serviceOrCreate.listGroupChatInvites(widget.groupId);
-    } catch (_) {
-      invites = _invites;
-    }
-    if (mounted) {
+          : await _serviceOrCreate.listGroupChatInvites(widget.groupId);
+      if (!mounted) return;
       setState(() {
-        _thread = thread;
         _invites = invites;
       });
-    } else {
-      _thread = thread;
-      _invites = invites;
+    } catch (_) {
+      // Keep the last known invites; the members sheet is not worth
+      // an error surface of its own.
     }
-    return thread;
   }
 
-  Future<void> _refresh() async {
-    final next = _load();
+  /// Runs one thread load and applies its outcome. This future
+  /// never throws: every failure is classified and reflected in
+  /// state, so no caller — timer, send path, or retry button — can
+  /// surface an unhandled exception from a read.
+  Future<void> _startLoad() async {
+    final generation = ++_loadGeneration;
+    _loadInFlight = true;
+    try {
+      final thread = await _fetchThread();
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _thread = thread;
+        _loadError = null;
+        _refreshFailed = false;
+      });
+      unawaited(_loadInvites());
+    } catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
+      _applyLoadError(error);
+    } finally {
+      if (generation == _loadGeneration) _loadInFlight = false;
+    }
+  }
+
+  Future<void> _refresh() => _startLoad();
+
+  void _applyLoadError(Object error) {
+    if (_isAccessDenied(error)) {
+      // Membership or permission ended (left the group, group
+      // closed, signed out): clear the thread and stop polling.
+      // Stale thread data is neither shown nor kept.
+      setState(() {
+        _thread = null;
+        _invites = const [];
+        _loadError = error;
+        _refreshFailed = false;
+      });
+      _stopRefreshTimer();
+      return;
+    }
     setState(() {
-      _future = next;
+      if (_thread == null) {
+        _loadError = error;
+      } else {
+        // Transient failure with a thread on screen: keep the last
+        // good thread readable and offer the retry in the banner.
+        _refreshFailed = true;
+      }
     });
-    await next;
   }
 
-  /// Sends [text] and reports whether the send was confirmed. The
-  /// composer clears its draft only on a true result, so a failed
-  /// send keeps the member's draft intact alongside the error.
+  /// Whether [error] means access to this conversation has ended,
+  /// as opposed to a transient read failure. The backend reports
+  /// membership loss as permission-denied, a missing group as
+  /// not-found, and a closed group as failed-precondition.
+  bool _isAccessDenied(Object error) {
+    if (error is FirebaseFunctionsException) {
+      return error.code == 'permission-denied' ||
+          error.code == 'not-found' ||
+          error.code == 'failed-precondition' ||
+          error.code == 'unauthenticated';
+    }
+    return false;
+  }
+
+  static String _newClientMessageId() {
+    final random = Random.secure();
+    final suffix = List.generate(
+      24,
+      (_) => random.nextInt(16).toRadixString(16),
+    ).join();
+    return 'cm_$suffix';
+  }
+
+  void _handleDraftChanged(String value) {
+    if (_draftMessageId != null && value.trim() != _draftMessageText) {
+      _draftMessageId = null;
+      _draftMessageText = null;
+    }
+  }
+
+  /// Sends [text] and reports whether the WRITE was accepted. The
+  /// composer clears its draft only on a true result. The refresh
+  /// that follows an accepted write is best-effort and fully
+  /// separated from the send outcome: if the reload fails, the send
+  /// still reports success (the draft clears exactly once, so the
+  /// member is never invited to retry a message that already sent)
+  /// and the failure surfaces as "Could not refresh" instead.
   Future<bool> _send(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return false;
@@ -193,6 +314,11 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       _showMessage(violation.userMessage);
       return false;
     }
+    // Mint (or reuse) the idempotency id for this exact draft text.
+    if (_draftMessageId == null || _draftMessageText != trimmed) {
+      _draftMessageId = _newClientMessageId();
+      _draftMessageText = trimmed;
+    }
     try {
       if (widget.sender != null) {
         await widget.sender!(groupId: widget.groupId, text: trimmed);
@@ -200,13 +326,16 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         await _serviceOrCreate.sendGroupChatMessage(
           groupId: widget.groupId,
           text: trimmed,
+          clientMessageId: _draftMessageId,
         );
       }
     } catch (_) {
       _showMessage('Could not send your message. Try again.');
       return false;
     }
-    await _refresh();
+    _draftMessageId = null;
+    _draftMessageText = null;
+    unawaited(_startLoad());
     return true;
   }
 
@@ -255,6 +384,32 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     );
   }
 
+  /// A successful block hides the member locally at once. The
+  /// refresh that follows a block can fail transiently, and the
+  /// retained last-good thread must never keep a blocked member's
+  /// messages or roster entry on screen while it waits for a read
+  /// to succeed — the block, not the next read, removes them.
+  void _forgetBlockedMember(String uid) {
+    final thread = _thread;
+    if (thread == null) return;
+    setState(() {
+      _thread = GroupChatThread(
+        groupId: thread.groupId,
+        groupName: thread.groupName,
+        memberCount: thread.memberCount,
+        messages: [
+          for (final message in thread.messages)
+            if (message.senderUid != uid) message,
+        ],
+        members: [
+          for (final member in thread.members)
+            if (member.uid != uid) member,
+        ],
+        hasMore: thread.hasMore,
+      );
+    });
+  }
+
   Future<void> _blockMember(GroupMember member) async {
     final name =
         member.displayName.isEmpty ? 'this member' : member.displayName;
@@ -290,6 +445,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       return;
     }
     if (!mounted) return;
+    _forgetBlockedMember(member.uid);
     Navigator.of(context).pop();
     _showMessage('Member blocked.');
     await _refresh();
@@ -576,8 +732,9 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   @override
   Widget build(BuildContext context) {
     final semantic = PolycircleColors.of(context);
-    final title = _thread?.groupName ?? widget.groupName ?? 'Group chat';
-    final memberCount = _thread?.memberCount ?? 0;
+    final thread = _thread;
+    final title = thread?.groupName ?? widget.groupName ?? 'Group chat';
+    final memberCount = thread?.memberCount ?? 0;
     return Scaffold(
       appBar: SkyAppBar(
         title: Column(
@@ -601,108 +758,111 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         actions: [
           IconButton(
             tooltip: 'Group members',
-            onPressed: _thread == null ? null : () => _showMembers(_thread!),
+            onPressed: thread == null ? null : () => _showMembers(thread),
             icon: const Icon(Icons.people_alt_rounded),
           ),
         ],
       ),
-      body: FutureBuilder<GroupChatThread>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting &&
-              !snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.xl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.cloud_off_outlined,
-                      size: 40,
-                      color: semantic.textSecondary,
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    const Text(
-                      'Could not load this group chat',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'If you recently left this group, you no longer '
-                      'have access to its messages.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: semantic.textSecondary),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    FilledButton.tonalIcon(
-                      onPressed: _refresh,
-                      icon: const Icon(Icons.refresh_rounded),
-                      label: const Text('Try again'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
+      body: thread == null
+          ? _buildLoadState(semantic)
+          : _buildThread(semantic, thread),
+    );
+  }
 
-          final thread = snapshot.data!;
-          return Column(
-            children: [
-              Expanded(
-                child: thread.messages.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.xl),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.forum_outlined,
-                                size: 40,
-                                color: semantic.textSecondary,
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              const Text(
-                                'No messages yet',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                'Messages here are shared with everyone '
-                                'in this group.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: semantic.textSecondary,
-                                ),
-                              ),
-                            ],
+  Widget _buildLoadState(PolycircleColors semantic) {
+    if (_loadError == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 40,
+              color: semantic.textSecondary,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            const Text(
+              'Could not load this group chat',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'If you recently left this group, you no longer '
+              'have access to its messages.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: semantic.textSecondary),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            FilledButton.tonalIcon(
+              onPressed: _refresh,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThread(PolycircleColors semantic, GroupChatThread thread) {
+    return Column(
+      children: [
+        Expanded(
+          child: thread.messages.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.forum_outlined,
+                          size: 40,
+                          color: semantic.textSecondary,
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        const Text(
+                          'No messages yet',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                      )
-                    : GroupThreadList(
-                        messages: thread.messages,
-                        currentUid: _currentUid,
-                        senderNameFor: (senderUid) =>
-                            _senderName(senderUid, thread),
-                      ),
-              ),
-              GroupMessageComposer(onSend: _send),
-            ],
-          );
-        },
-      ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Messages here are shared with everyone '
+                          'in this group.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: semantic.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : GroupThreadList(
+                  messages: thread.messages,
+                  currentUid: _currentUid,
+                  senderNameFor: (senderUid) => _senderName(senderUid, thread),
+                ),
+        ),
+        if (_refreshFailed)
+          GroupThreadRefreshBanner(
+            onRetry: () => unawaited(_startLoad()),
+          ),
+        GroupMessageComposer(
+          onSend: _send,
+          onDraftChanged: _handleDraftChanged,
+        ),
+      ],
     );
   }
 }

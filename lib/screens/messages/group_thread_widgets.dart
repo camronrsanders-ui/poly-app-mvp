@@ -127,11 +127,61 @@ class GroupThreadList extends StatelessWidget {
   }
 }
 
+/// Inline state shown above the composer when a thread refresh
+/// fails but the last good thread is still on screen. A failed READ
+/// is reported as exactly that — never as a failed send — and the
+/// thread and composer stay fully usable underneath it.
+class GroupThreadRefreshBanner extends StatelessWidget {
+  const GroupThreadRefreshBanner({
+    super.key,
+    required this.onRetry,
+  });
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = PolycircleColors.of(context);
+    return Material(
+      color: semantic.surfaceMuted,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.xs,
+          AppSpacing.sm,
+          AppSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 18,
+              color: semantic.textSecondary,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                'Could not refresh',
+                style: TextStyle(color: semantic.textPrimary),
+              ),
+            ),
+            TextButton(
+              onPressed: onRetry,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class GroupMessageComposer extends StatefulWidget {
   const GroupMessageComposer({
     super.key,
     required this.onSend,
     this.sending = false,
+    this.onDraftChanged,
   });
 
   /// Sends the draft and reports whether the backend accepted it.
@@ -139,6 +189,11 @@ class GroupMessageComposer extends StatefulWidget {
   /// failed send never destroys what the member typed.
   final Future<bool> Function(String text) onSend;
   final bool sending;
+
+  /// Notified as the draft text changes, so the owning screen can
+  /// retire the idempotency id it minted for a previous draft: an
+  /// edited draft is a different message and must not reuse the id.
+  final ValueChanged<String>? onDraftChanged;
 
   @override
   State<GroupMessageComposer> createState() => _GroupMessageComposerState();
@@ -149,9 +204,19 @@ class _GroupMessageComposerState extends State<GroupMessageComposer> {
   bool _sendingLocal = false;
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_notifyDraftChanged);
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  void _notifyDraftChanged() {
+    widget.onDraftChanged?.call(_controller.text);
   }
 
   Future<void> _submit() async {
@@ -161,6 +226,11 @@ class _GroupMessageComposerState extends State<GroupMessageComposer> {
     try {
       final sent = await widget.onSend(text);
       if (sent) _controller.clear();
+    } catch (_) {
+      // A send callback reports failure by returning false; if one
+      // ever throws instead, the draft still survives and the member
+      // can retry — the composer never lets a send-path error escape
+      // as an unhandled exception or take the draft with it.
     } finally {
       if (mounted) setState(() => _sendingLocal = false);
     }
