@@ -683,7 +683,7 @@ export const deleteMyAccount = onCall(
         incomingBlocks, privateMedia, grantsOwned, grantsReceived, requestsFrom,
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
-        discoverSessionsContainingMember, endedConnections,
+        discoverSessionsContainingMember, endedConnections, shootingStars,
         profileViewsAsOwner, profileViewsAsViewer,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
@@ -711,6 +711,7 @@ export const deleteMyAccount = onCall(
         db.collection('profile_media').where('ownerUid', '==', uid).get(),
         db.collection('_discover_sessions').where('candidateUids', 'array-contains', uid).get(),
         db.collection('ended_connections').where('participantUids', 'array-contains', uid).get(),
+        db.collection('shooting_stars').where('participantUids', 'array-contains', uid).get(),
         db.collection('profile_views').where('ownerUid', '==', uid).get(),
         db.collection('profile_views').where('viewerUid', '==', uid).get(),
       ]);
@@ -758,6 +759,11 @@ export const deleteMyAccount = onCall(
       // farewell-note text/UID and any pending reconnection request
       // involving them; neither may outlive the account.
       deleteDocs(endedConnections.docs);
+      // Shooting Stars (D8/D9) are pair state too: every star the
+      // account sent or received dies with it, and the sender quota
+      // document must not outlive the account either.
+      deleteDocs(shootingStars.docs);
+      writer.delete(db.collection('shooting_star_senders').doc(uid));
       // Who-viewed records (P10) are a private browsing history in
       // both directions — views OF this member and views BY this
       // member — and die with the account like everything else here.
@@ -848,6 +854,7 @@ export const deleteMyAccount = onCall(
         'profile_photo_access', 'profile_photo_delete', 'profile_photo_list', 'profile_photo_moderation_list',
         'past_connections_list', 'past_pass_return', 'past_pass_dismiss',
         'past_reconnect_request', 'past_reconnect_respond', 'past_ended_dismiss',
+        'shooting_star_send', 'shooting_star_respond', 'shooting_stars_list',
         'group_list_conversations', 'group_list_circle_messages',
         'group_send_circle_message',
       ]) {

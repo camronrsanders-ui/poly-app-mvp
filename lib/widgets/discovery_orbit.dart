@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/shooting_star_service.dart';
 import '../theme/app_theme.dart';
 import 'orbit_scene_motion.dart';
 
@@ -145,6 +146,9 @@ class DiscoveryOrbit extends StatefulWidget {
     this.loadingMore = false,
     this.counterLabelBuilder,
     this.counterSemanticsBuilder,
+    this.onShootStar,
+    this.shootingStarStateFor,
+    this.nextFreeStarLabel,
   });
 
   final List<Map<String, dynamic>> profiles;
@@ -159,6 +163,20 @@ class DiscoveryOrbit extends StatefulWidget {
   final bool loadingMore;
   final String Function(int index)? counterLabelBuilder;
   final String Function(int index)? counterSemanticsBuilder;
+
+  /// Shooting Stars (D8): when provided, the focus panel offers a
+  /// "Send a Shooting Star" action for the focused candidate. Null
+  /// hides the action entirely.
+  final ValueChanged<Map<String, dynamic>>? onShootStar;
+
+  /// The send-button state for a candidate uid (available / pending /
+  /// spent). Null — or a null return — renders the action as available;
+  /// the server remains the source of truth for the quota.
+  final ShootingStarButtonState? Function(String uid)? shootingStarStateFor;
+
+  /// Preformatted label like 'Dec 15' for when the next free star
+  /// returns, shown on the spent state.
+  final String? nextFreeStarLabel;
 
   @override
   State<DiscoveryOrbit> createState() => _DiscoveryOrbitState();
@@ -827,6 +845,49 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     );
   }
 
+  /// The Shooting Star action for the focused candidate (D8). The
+  /// button is honest about the quota: available, already sent to this
+  /// person, or spent — with the date the next free star returns. It
+  /// never shows a purchase prompt (billing is locked).
+  Widget _shootingStarAction(
+    Map<String, dynamic> profile,
+    String uid,
+    bool acting,
+  ) {
+    final state = widget.shootingStarStateFor?.call(uid) ??
+        ShootingStarButtonState.available;
+    final label = switch (state) {
+      ShootingStarButtonState.available => 'Send a Shooting Star',
+      ShootingStarButtonState.pending => 'Shooting star sent',
+      ShootingStarButtonState.spent => widget.nextFreeStarLabel == null
+          ? 'Shooting star used this week'
+          : 'Next free star ${widget.nextFreeStarLabel}',
+    };
+    final enabled =
+        state == ShootingStarButtonState.available && !acting && uid.isNotEmpty;
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        key: const ValueKey('discovery-shoot-star'),
+        onPressed: enabled ? () => widget.onShootStar!(profile) : null,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFFFFE9A8),
+          disabledForegroundColor: Colors.white38,
+          backgroundColor: const Color(0x33D9A441),
+          side: BorderSide(
+            color: enabled ? const Color(0xFFD9A441) : const Color(0xFF44364D),
+          ),
+          minimumSize: const Size.fromHeight(AppTheme.minimumTapTarget),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
+          ),
+        ),
+        icon: const Icon(Icons.star_rounded, size: 18),
+        label: Text(label, softWrap: false),
+      ),
+    );
+  }
+
   Widget _selectedCard() {
     final profile = widget.profiles[_selectedIndex];
     final uid = profile['uid']?.toString() ?? '';
@@ -1029,6 +1090,10 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                   label: const Text('Enter their profile world'),
                 ),
               ),
+              if (widget.onShootStar != null) ...[
+                const SizedBox(height: 9),
+                _shootingStarAction(profile, uid, acting),
+              ],
               const SizedBox(height: 9),
               Row(
                 children: [
