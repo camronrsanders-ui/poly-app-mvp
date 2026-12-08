@@ -319,8 +319,7 @@ void main() {
     test('the message list keys each read gate by message id', () {
       final source =
           File('lib/screens/messages/chat_screen.dart').readAsStringSync();
-      final construction =
-          source.indexOf('return MessageReadVisibilityGate(');
+      final construction = source.indexOf('return MessageReadVisibilityGate(');
       expect(
         construction,
         isNonNegative,
@@ -330,8 +329,7 @@ void main() {
       expect(
         source.substring(construction, end),
         contains('key: ValueKey(doc.id)'),
-        reason:
-            'an unkeyed gate lets a position-recycled gate state '
+        reason: 'an unkeyed gate lets a position-recycled gate state '
             'swallow the read ack of the message that replaces its '
             'row after older history loads; the gate must be keyed '
             'by message id',
