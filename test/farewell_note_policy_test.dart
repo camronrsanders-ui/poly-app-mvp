@@ -132,6 +132,71 @@ void main() {
           isNull);
     });
 
+    test('generated NFKD table closes the exotic evasion classes', () {
+      // Each of these is refused by the server (NFKD + \p{M} strip +
+      // lowercase, then the confusable/leet folds) and must be refused
+      // here too — the classes the delta-QA differential harness
+      // caught: mathematical letters, enclosed letters, modifier
+      // letters, ordinal indicators, dot-below letters, Roman
+      // numerals, superscript digits, the micro sign, and combining
+      // marks outside the Latin ranges.
+      const refused = <String>[
+        '\u{1D41F}\u{1D42E}\u{1D41C}\u{1D424}', // 𝐟𝐮𝐜𝐤 (math bold)
+        '\u{1D5D9}\u{1D5E8}\u{1D5BC}\u{1D5C4}', // sans bold fuck
+        'ⓕⓤⓒⓚ', // circled
+        '🄵🅄🄲🄺', // squared capitals (U+1F130 block decomposes)
+        'ᶠuck', // modifier letter f
+        'bitcʰ', // modifier letter h
+        'bastªrd', // feminine ordinal -> a
+        'asshºle', // masculine ordinal -> o
+        'Ḅitch', // B with dot below
+        'fucǩ', // k with caron
+        'ⅽock', // small Roman numeral c
+        '⁵hit', // superscript five -> 5 -> s
+        'cµnts', // micro sign -> mu -> u
+        's\u064Fvck', // Arabic vowel mark inside a word
+        'd\u05B0ick', // Hebrew point inside a word
+        't\u093Cwat', // Devanagari nukta inside a word
+        's\uFE0Fluts', // variation selector inside a word
+        'fück', // precomposed u-umlaut (the TS comment's own case)
+        'shït',
+        'àsshole',
+      ];
+      for (final note in refused) {
+        expect(
+          FarewellNotePolicy.refusalFor(note),
+          FarewellNotePolicy.refusalCopy,
+          reason: 'expected refusal for: $note',
+        );
+      }
+    });
+
+    test('letters NFKD does not decompose are NOT folded (server allows)', () {
+      // ħ, ł, đ, ı, ð, þ, œ have no NFKD decomposition and are not in
+      // the server's confusable map, so the server tokenizes around
+      // them and allows these spellings; the client mirror must not
+      // be stricter than the server here.
+      const allowed = <String>[
+        'słuts',
+        'bitcħ',
+        'đickhead',
+        'bıtch',
+        'bullshıt',
+        'moðer',
+        'œuvre',
+        // Negative squared capitals (U+1F170 block) have no NFKD
+        // decomposition either; the server allows this spelling.
+        '🅵🆄🅲🅺',
+      ];
+      for (final note in allowed) {
+        expect(
+          FarewellNotePolicy.refusalFor(note),
+          isNull,
+          reason: 'expected allowance for: $note',
+        );
+      }
+    });
+
     test('vocabulary constants carry the exact server values', () {
       expect(FarewellNotePolicy.maxLength, 120);
       expect(

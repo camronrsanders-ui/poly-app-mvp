@@ -69,6 +69,23 @@ test('Dart policy carries the exact bound and refusal copy', () => {
   assert.match(fieldsTs, /You can reword it or end the connection without a note\./);
 });
 
+test('Dart policy mirrors the TS NFKD normalization via the generated fold table', () => {
+  // The TS module normalizes with NFKD + \p{M} stripping + lowercase
+  // before folding. Dart has neither, so the client carries a
+  // generated per-code-point table for that pipeline; dropping it
+  // reopens the evasion classes (mathematical letters, modifier
+  // letters, dot-below letters, non-Latin combining marks) that the
+  // differential parity harness caught. Pin its presence and a few
+  // representative entries: U+1D41F MATHEMATICAL BOLD SMALL F -> f,
+  // U+00B5 MICRO SIGN -> Greek mu (then the confusable fold -> u),
+  // U+1E04 LATIN CAPITAL LETTER B WITH DOT BELOW -> b.
+  assert.match(policyDart, /_nfkdFoldData/);
+  assert.match(policyDart, /1d41f=f/);
+  assert.match(policyDart, /b5=μ/);
+  assert.match(policyDart, /1e04=b/);
+  assert.match(policyDart, /_parseNfkdFold/);
+});
+
 test('Dart policy runs UgcTextPolicy first and does not widen it', () => {
   const ugc = read('lib/services/ugc_text_policy.dart');
   assert.match(policyDart, /UgcTextPolicy\.ensureAllowed/);
