@@ -102,11 +102,18 @@ export const cleanupCircleDataForDeletingAccount = onDocumentUpdated(
       ownMemberships,
       incomingInvites,
       outgoingInvites,
+      sentGroupMessages,
+      groupConversationMetadata,
     ] = await Promise.all([
       db.collection('circles').where('ownerUid', '==', uid).get(),
       db.collection('circle_memberships').where('uid', '==', uid).get(),
       db.collection('circle_invites').where('inviteeUid', '==', uid).get(),
       db.collection('circle_invites').where('inviterUid', '==', uid).get(),
+      db.collection('group_messages').where('senderUid', '==', uid).get(),
+      db
+        .collection('circle_conversations')
+        .where('lastMessageSenderUid', '==', uid)
+        .get(),
     ]);
 
     const ownedCircleIds = ownedCircles.docs.map((doc) => doc.id);
@@ -156,6 +163,32 @@ export const cleanupCircleDataForDeletingAccount = onDocumentUpdated(
     };
 
     for (const circle of ownedCircles.docs) deleteDoc(circle);
+    // An owned Circle's conversation metadata dies with the Circle.
+    for (const circleId of ownedCircleIds) {
+      const metadataRef = db.collection('circle_conversations').doc(circleId);
+      if (!deletedPaths.has(metadataRef.path)) {
+        deletedPaths.add(metadataRef.path);
+        writer.delete(metadataRef);
+      }
+    }
+    // Circle conversation messages (C4-10) die with the account under
+    // the same senderUid sweep deleteMyAccount applies to 1:1 messages.
+    for (const message of sentGroupMessages.docs) deleteDoc(message);
+    // In surviving Circles, shared conversation metadata whose latest
+    // message was this account's must not retain that message's text:
+    // scrub the preview-bearing fields (pre-fix docs may carry them).
+    for (const doc of groupConversationMetadata.docs) {
+      if (deletedPaths.has(doc.ref.path)) continue;
+      writer.set(
+        doc.ref,
+        {
+          lastMessagePreview: FieldValue.delete(),
+          lastMessageId: FieldValue.delete(),
+          lastMessageSenderUid: FieldValue.delete(),
+        },
+        {merge: true},
+      );
+    }
     for (const membership of ownedMemberships) deleteDoc(membership);
     for (const invite of ownedInvites) deleteDoc(invite);
     for (const invite of incomingInvites.docs) deleteDoc(invite);

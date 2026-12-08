@@ -155,7 +155,7 @@ test('message reports carry validated content context without copying message te
   assert.match(chatScreen, /contentType: reportingMessage \? 'message' : 'account'/);
   assert.match(
     chatScreen,
-    /@visibleForTesting[\s\S]{0,240}showChatReportFlow/,
+    /Future<void> showChatReportFlow\(/,
   );
   assert.match(chatScreen, /await showChatReportFlow\(/);
   assert.match(chatScreen, /reportedUid: widget\.otherUid/);

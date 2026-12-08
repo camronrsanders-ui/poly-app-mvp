@@ -672,7 +672,8 @@ export const deleteMyAccount = onCall(
     try {
       const [
         cards, outgoingLikes, incomingLikes, outgoingPasses, incomingPasses,
-        matchesA, matchesB, conversations, sentMessages, outgoingBlocks,
+        matchesA, matchesB, conversations, sentMessages, sentGroupMessages,
+        groupConversationMetadata, outgoingBlocks,
         incomingBlocks, privateMedia, grantsOwned, grantsReceived, requestsFrom,
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
@@ -687,6 +688,8 @@ export const deleteMyAccount = onCall(
         db.collection('matches').where('userBUid', '==', uid).get(),
         db.collection('conversations').where('participantUids', 'array-contains', uid).get(),
         db.collection('messages').where('senderUid', '==', uid).get(),
+        db.collection('group_messages').where('senderUid', '==', uid).get(),
+        db.collection('circle_conversations').where('lastMessageSenderUid', '==', uid).get(),
         db.collection('blocks').where('blockerUid', '==', uid).get(),
         db.collection('blocks').where('blockedUid', '==', uid).get(),
         db.collection('private_media').where('ownerUid', '==', uid).get(),
@@ -719,6 +722,19 @@ export const deleteMyAccount = onCall(
       deleteDocs(outgoingPasses.docs);
       deleteDocs(incomingPasses.docs);
       deleteDocs(sentMessages.docs);
+      // Circle conversation messages (C4-10) die with the account too,
+      // under the same senderUid sweep as 1:1 messages.
+      deleteDocs(sentGroupMessages.docs);
+      // Shared Circle conversation metadata whose latest message was
+      // this account's must not retain that message's text: scrub the
+      // preview-bearing fields (pre-fix docs may still carry them).
+      for (const doc of groupConversationMetadata.docs) {
+        writer.set(doc.ref, {
+          lastMessagePreview: FieldValue.delete(),
+          lastMessageId: FieldValue.delete(),
+          lastMessageSenderUid: FieldValue.delete(),
+        }, {merge: true});
+      }
       deleteDocs(outgoingBlocks.docs);
       deleteDocs(incomingBlocks.docs);
       deleteDocs(privateMedia.docs);
@@ -741,6 +757,16 @@ export const deleteMyAccount = onCall(
         conversations.docs.map((doc) => doc.id),
       )) {
         writer.delete(db.collection('connection_check_ins').doc(checkInDocId));
+      }
+
+      // Cycle 4 §4 state is backend-only and dies with the account: the
+      // member's messaging settings and presence heartbeat, plus the
+      // receipt markers of every conversation they belonged to, so no
+      // delivery/read state outlives the account either.
+      writer.delete(db.collection('messaging_settings').doc(uid));
+      writer.delete(db.collection('presence_heartbeats').doc(uid));
+      for (const doc of conversations.docs) {
+        writer.delete(db.collection('conversation_receipts').doc(doc.id));
       }
 
       for (const doc of [...matchesA.docs, ...matchesB.docs]) {
@@ -789,6 +815,8 @@ export const deleteMyAccount = onCall(
         'shared_plan_create', 'shared_plan_list', 'shared_plan_update', 'shared_plan_cancel',
         'check_in_get', 'check_in_state_set', 'check_in_state_clear',
         'check_in_note_set', 'check_in_note_clear',
+        'message_settings_get', 'message_settings_update', 'presence_touch',
+        'presence_peers', 'message_peer_state', 'message_receipt_ack',
         'moderation_list', 'moderation_review', 'moderation_account',
         'private_media_request', 'private_media_request_response', 'private_media_request_cancel',
         'private_media_preference_clear',
@@ -800,6 +828,8 @@ export const deleteMyAccount = onCall(
         'profile_photo_access', 'profile_photo_delete', 'profile_photo_list', 'profile_photo_moderation_list',
         'past_connections_list', 'past_pass_return', 'past_pass_dismiss',
         'past_reconnect_request', 'past_reconnect_respond', 'past_ended_dismiss',
+        'group_list_conversations', 'group_list_circle_messages',
+        'group_send_circle_message',
       ]) {
         writer.delete(db.collection('_rate_limits').doc(`${action}_${uid}`));
       }

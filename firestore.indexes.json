@@ -55,8 +55,34 @@
       "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "senderUid", "order": "ASCENDING"},
+        {"fieldPath": "messageType", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
         {"fieldPath": "messageType", "order": "ASCENDING"},
         {"fieldPath": "plannedFor", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "group_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "group_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "conversationId", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
       ]
     },
     {

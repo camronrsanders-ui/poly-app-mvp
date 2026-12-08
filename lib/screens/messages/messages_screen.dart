@@ -1,19 +1,53 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../services/connection_service.dart';
+import '../../services/group_messaging_service.dart';
+import '../../services/message_state_service.dart';
 import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
 import '../../theme/app_theme.dart';
 import 'chat_screen.dart';
+import 'circle_conversation_screen.dart';
+import 'create_group_screen.dart';
+import 'group_chat_screen.dart';
 
 typedef ConversationListLoader = Future<List<Map<String, dynamic>>> Function();
+
+typedef GroupConversationListLoader = Future<List<GroupConversationSummary>>
+    Function();
+
+/// Loads the subset of [uids] the backend projects as "Active now" for
+/// the signed-in viewer (Cycle 4 §4.1). Uids the viewer may not see are
+/// absent from the result — there is no per-person negative signal.
+typedef ActiveNowLoader = Future<Set<String>> Function(List<String> uids);
 
 typedef OpenConversationAction = Future<void> Function({
   required String conversationId,
   required String otherUid,
   required String otherDisplayName,
 });
+
+typedef OpenGroupConversationAction = Future<void> Function({
+  required String circleId,
+  required String circleName,
+});
+
+typedef GroupInviteListLoader = Future<List<GroupChatInviteSummary>> Function();
+
+typedef GroupInviteRespondAction = Future<void> Function({
+  required String inviteId,
+  required bool accept,
+});
+
+typedef OpenGroupChatAction = Future<void> Function({
+  required String groupId,
+  required String groupName,
+});
+
+typedef OpenCreateGroupAction = Future<void> Function();
 
 typedef EnsureConversationAction = Future<String> Function(String otherUid);
 
@@ -54,15 +88,29 @@ class MessagesScreen extends StatefulWidget {
     this.loadConnections,
     this.loadBlockedUsers,
     this.openConversation,
+    this.loadGroupConversations,
+    this.openGroupConversation,
+    this.loadActiveNowUids,
     this.ensureConversation,
     this.loadVisiblePhotos,
+    this.loadGroupInvites,
+    this.respondToGroupInvite,
+    this.openGroupChat,
+    this.openCreateGroup,
   });
 
   final ConversationListLoader? loadConnections;
   final ConversationListLoader? loadBlockedUsers;
   final OpenConversationAction? openConversation;
+  final GroupConversationListLoader? loadGroupConversations;
+  final OpenGroupConversationAction? openGroupConversation;
+  final ActiveNowLoader? loadActiveNowUids;
   final EnsureConversationAction? ensureConversation;
   final PickerPhotoLoader? loadVisiblePhotos;
+  final GroupInviteListLoader? loadGroupInvites;
+  final GroupInviteRespondAction? respondToGroupInvite;
+  final OpenGroupChatAction? openGroupChat;
+  final OpenCreateGroupAction? openCreateGroup;
 
   @override
   State<MessagesScreen> createState() => _MessagesScreenState();
@@ -71,9 +119,22 @@ class MessagesScreen extends StatefulWidget {
 class _MessagesScreenState extends State<MessagesScreen> {
   late final ConnectionService _connections;
   late final SafetyService _safety;
+  GroupMessagingService? _groupMessaging;
   ProfileMediaService? _media;
   late Future<List<Map<String, dynamic>>> _future;
   bool _startingConversation = false;
+
+  /// Peers the backend currently projects as "Active now" for this
+  /// viewer. Empty until a projection lands, and empty is also the
+  /// correct steady state whenever nobody is entitled-and-active: the
+  /// list shows presence only as a positive signal (§4.1).
+  Set<String> _activeNowUids = const {};
+
+  /// The signed-in member's pending group invites, loaded with the
+  /// conversation rows. Accepting one joins the group (it appears
+  /// as a row after the reload); declining removes the invite and
+  /// nothing else changes for the member.
+  List<GroupChatInviteSummary> _groupInvites = const [];
 
   @override
   void initState() {
@@ -84,7 +145,41 @@ class _MessagesScreenState extends State<MessagesScreen> {
     if (widget.loadBlockedUsers == null) {
       _safety = SafetyService();
     }
-    _future = _loadConversations();
+    _future = _startLoad();
+  }
+
+  Future<List<Map<String, dynamic>>> _startLoad() async {
+    final conversations = await _loadConversations();
+    // Presence never blocks the list: the rows render first, and the
+    // "Active now" lines land when the projection returns.
+    unawaited(_loadPresence(conversations));
+    return conversations;
+  }
+
+  Future<void> _loadPresence(List<Map<String, dynamic>> conversations) async {
+    final uids = conversations
+        .map((profile) => profile['uid']?.toString().trim() ?? '')
+        .where((uid) => uid.isNotEmpty)
+        .toList(growable: false);
+    if (uids.isEmpty) return;
+    try {
+      final injected = widget.loadActiveNowUids;
+      final Set<String> active;
+      if (injected != null) {
+        active = await injected(uids);
+      } else if (widget.loadConnections == null) {
+        // Production path only: injected list loaders in tests stand in
+        // for the whole backend, so presence stays unloaded there unless
+        // a presence loader is injected too.
+        active = await MessageStateService().loadActiveNowPeers(uids);
+      } else {
+        return;
+      }
+      if (mounted) setState(() => _activeNowUids = active);
+    } catch (_) {
+      // Presence is a positive-only signal; a failed projection simply
+      // shows nothing, which is indistinguishable from "not active".
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadConnectionMaps() =>
@@ -107,14 +202,49 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+  Future<GroupConversationData> _loadGroupConversationData() async {
+    try {
+      if (widget.loadGroupConversations != null) {
+        final rows = await widget.loadGroupConversations!();
+        final invites = widget.loadGroupInvites != null
+            ? await widget.loadGroupInvites!()
+            : const <GroupChatInviteSummary>[];
+        return GroupConversationData(
+          conversations: rows,
+          groupInvites: invites,
+        );
+      }
+      // Constructed lazily inside the guard: group rows are additive,
+      // and a group load failure must never take down the one-to-one
+      // conversation list.
+      _groupMessaging ??= GroupMessagingService();
+      return await _groupMessaging!.listMyGroupConversationData();
+    } catch (_) {
+      return const GroupConversationData(
+        conversations: [],
+        groupInvites: [],
+      );
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _loadConversations() async {
     final connectionFuture = _loadConnectionMaps();
     final blockedFuture = _loadBlockedMaps();
+    final groupFuture = _loadGroupConversationData();
 
     final results = await Future.wait<List<Map<String, dynamic>>>([
       connectionFuture,
       blockedFuture,
     ]);
+    final groupData = await groupFuture;
+    if (mounted) {
+      setState(() => _groupInvites = groupData.groupInvites);
+    } else {
+      _groupInvites = groupData.groupInvites;
+    }
+    final groupRows = groupData.conversations
+        .map((summary) => summary.toListRow())
+        .toList(growable: false);
 
     final connections = results[0];
     final blockedUids = results[1]
@@ -131,8 +261,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
       }
 
       return conversationId.isNotEmpty;
-    }).toList(growable: false);
+    }).toList();
 
+    conversations.addAll(groupRows);
     conversations.sort((a, b) {
       final aTime = (a['lastMessageAtMs'] as num?)?.toInt() ?? 0;
       final bTime = (b['lastMessageAtMs'] as num?)?.toInt() ?? 0;
@@ -142,7 +273,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _refresh() async {
-    final next = _loadConversations();
+    final next = _startLoad();
     setState(() {
       _future = next;
     });
@@ -238,6 +369,78 @@ class _MessagesScreenState extends State<MessagesScreen> {
     await _startConversation(person);
   }
 
+  /// Opens a free-form group chat and reloads the list on return,
+  /// so membership or invite changes made inside it land here.
+  Future<void> _openGroupChat({
+    required String groupId,
+    required String groupName,
+  }) async {
+    final injectedOpen = widget.openGroupChat;
+    if (injectedOpen != null) {
+      await injectedOpen(groupId: groupId, groupName: groupName);
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => GroupChatScreen(
+            groupId: groupId,
+            groupName: groupName,
+          ),
+        ),
+      );
+    }
+    if (!mounted) return;
+    await _refresh();
+  }
+
+  /// Opens the create-group screen; on return the list reloads so
+  /// a freshly created group appears with its Group label.
+  Future<void> _openCreateGroup() async {
+    final injectedOpen = widget.openCreateGroup;
+    if (injectedOpen != null) {
+      await injectedOpen();
+    } else {
+      await Navigator.of(context).push(
+        MaterialPageRoute<bool>(
+          builder: (_) => const CreateGroupScreen(),
+        ),
+      );
+    }
+    if (!mounted) return;
+    await _refresh();
+  }
+
+  /// Answers a pending group invite. Accepting joins the group,
+  /// which appears as a row after the reload; declining removes
+  /// the invite row and nothing else changes for this member.
+  Future<void> _respondToGroupInvite(
+    GroupChatInviteSummary invite,
+    bool accept,
+  ) async {
+    try {
+      final injectedRespond = widget.respondToGroupInvite;
+      if (injectedRespond != null) {
+        await injectedRespond(inviteId: invite.inviteId, accept: accept);
+      } else {
+        _groupMessaging ??= GroupMessagingService();
+        await _groupMessaging!.respondToGroupChatInvite(
+          inviteId: invite.inviteId,
+          accept: accept,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not respond to this invite right now.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    await _refresh();
+  }
+
   String _previewFor(Map<String, dynamic> profile) {
     for (final key in const [
       'lastMessagePreview',
@@ -311,7 +514,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         }
 
         final conversations = snapshot.data ?? const <Map<String, dynamic>>[];
-        if (conversations.isEmpty) {
+        if (conversations.isEmpty && _groupInvites.isEmpty) {
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
@@ -333,6 +536,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         _startingConversation ? null : _openNewMessagePicker,
                   ),
                 ),
+                const SizedBox(height: AppSpacing.sm),
+                Center(
+                  child: _NewGroupAction(onPressed: _openCreateGroup),
+                ),
               ],
             ),
           );
@@ -347,14 +554,57 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 AppSpacing.sm,
                 0,
               ),
-              child: SizedBox(
-                width: double.infinity,
-                child: _NewMessageAction(
-                  onPressed:
-                      _startingConversation ? null : _openNewMessagePicker,
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _NewMessageAction(
+                      onPressed:
+                          _startingConversation ? null : _openNewMessagePicker,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: _NewGroupAction(onPressed: _openCreateGroup),
+                  ),
+                ],
               ),
             ),
+            if (_groupInvites.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.sm,
+                  AppSpacing.sm,
+                  AppSpacing.sm,
+                  0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(left: AppSpacing.xs),
+                      child: Text(
+                        'Group invites',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    for (final invite in _groupInvites)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: AppSpacing.xs,
+                        ),
+                        child: _GroupInviteTile(
+                          invite: invite,
+                          onAccept: () => _respondToGroupInvite(invite, true),
+                          onDecline: () => _respondToGroupInvite(invite, false),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _refresh,
@@ -371,6 +621,77 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       const SizedBox(height: AppSpacing.xs),
                   itemBuilder: (context, index) {
                     final profile = conversations[index];
+                    if (profile['kind']?.toString() == 'group') {
+                      final rawGroupId = profile['groupId']?.toString() ?? '';
+                      final groupId = rawGroupId.isNotEmpty
+                          ? rawGroupId
+                          : profile['conversationId']?.toString() ?? '';
+                      if (groupId.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      final groupName =
+                          profile['title']?.toString().trim() ?? '';
+                      final name = groupName.isEmpty ? 'Group chat' : groupName;
+                      final preview = profile['lastMessagePreview']
+                                  ?.toString()
+                                  .trim()
+                                  .isNotEmpty ==
+                              true
+                          ? profile['lastMessagePreview'].toString().trim()
+                          : 'No messages yet';
+                      return _ConversationRow(
+                        name: name,
+                        preview: preview,
+                        timestamp:
+                            _formatConversationTime(profile['lastMessageAtMs']),
+                        kindLabel: 'Group',
+                        onTap: () => _openGroupChat(
+                          groupId: groupId,
+                          groupName: name,
+                        ),
+                      );
+                    }
+                    if (profile['kind']?.toString() == 'circle') {
+                      final circleId = profile['circleId']?.toString() ?? '';
+                      if (circleId.isEmpty) return const SizedBox.shrink();
+                      final circleName =
+                          profile['title']?.toString().trim() ?? '';
+                      final name = circleName.isEmpty ? 'Circle' : circleName;
+                      final preview = profile['lastMessagePreview']
+                                  ?.toString()
+                                  .trim()
+                                  .isNotEmpty ==
+                              true
+                          ? profile['lastMessagePreview'].toString().trim()
+                          : 'No messages yet';
+                      return _ConversationRow(
+                        name: name,
+                        preview: preview,
+                        timestamp:
+                            _formatConversationTime(profile['lastMessageAtMs']),
+                        kindLabel: 'Circle',
+                        onTap: () async {
+                          final injectedOpen = widget.openGroupConversation;
+                          if (injectedOpen != null) {
+                            await injectedOpen(
+                              circleId: circleId,
+                              circleName: name,
+                            );
+                          } else {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CircleConversationScreen(
+                                  circleId: circleId,
+                                  circleName: name,
+                                ),
+                              ),
+                            );
+                          }
+                          if (!mounted) return;
+                          await _refresh();
+                        },
+                      );
+                    }
                     final otherUid = profile['uid']?.toString() ?? '';
                     final conversationId =
                         profile['conversationId']?.toString() ?? '';
@@ -390,6 +711,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       name: name,
                       preview: preview,
                       timestamp: timestamp,
+                      activeNow: _activeNowUids.contains(otherUid),
                       onTap: () => _openConversation(
                         conversationId: conversationId,
                         otherUid: otherUid,
@@ -413,12 +735,21 @@ class _ConversationRow extends StatelessWidget {
     required this.preview,
     required this.timestamp,
     required this.onTap,
+    this.kindLabel,
+    this.activeNow = false,
   });
 
   final String name;
   final String preview;
   final String timestamp;
   final VoidCallback onTap;
+  final String? kindLabel;
+
+  /// Cycle 4 §4.1: presence renders in this list as a dot PLUS the words
+  /// "Active now" — never color alone — and only for peers the backend
+  /// projected as entitled-and-active. It never sorts or decorates the
+  /// row beyond this one line.
+  final bool activeNow;
 
   @override
   Widget build(BuildContext context) {
@@ -429,8 +760,10 @@ class _ConversationRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: [
+        if (kindLabel != null) '$kindLabel conversation',
         'Conversation with $name',
         preview,
+        if (activeNow) 'Active now',
         if (timestamp.isNotEmpty) timestamp,
       ].join(', '),
       child: Material(
@@ -477,14 +810,45 @@ class _ConversationRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: semantic.textPrimary,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: semantic.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            if (kindLabel != null) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.xs,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: semantic.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.pill,
+                                  ),
+                                  border: Border.all(
+                                    color: semantic.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  kindLabel!,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: semantic.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: AppSpacing.xxs),
                         Text(
@@ -495,6 +859,30 @@ class _ConversationRow extends StatelessWidget {
                             color: semantic.textSecondary,
                           ),
                         ),
+                        if (activeNow) ...[
+                          const SizedBox(height: AppSpacing.xxs),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF2E7D32),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Active now',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: semantic.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -677,6 +1065,99 @@ class _NewMessageAction extends StatelessWidget {
       onPressed: onPressed,
       icon: const Icon(Icons.edit_rounded),
       label: const Text('New message'),
+    );
+  }
+}
+
+/// The labelled group-creation entry, sitting alongside the 1:1
+/// compose entry in the same visual language: text, never icon-only.
+class _NewGroupAction extends StatelessWidget {
+  const _NewGroupAction({required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: const Icon(Icons.group_add_rounded),
+      label: const Text('New group'),
+    );
+  }
+}
+
+/// One pending group invite in the Messages list, with its Accept
+/// and Decline actions. Declining removes this row and nothing else
+/// changes for the member — the group stays invisible to them.
+class _GroupInviteTile extends StatelessWidget {
+  const _GroupInviteTile({
+    required this.invite,
+    required this.onAccept,
+    required this.onDecline,
+  });
+
+  final GroupChatInviteSummary invite;
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final semantic = PolycircleColors.of(context);
+    final name = invite.groupName.isEmpty ? 'Group chat' : invite.groupName;
+    final inviter = invite.inviterDisplayName;
+    return Material(
+      color: semantic.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: BorderSide(color: semantic.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: semantic.textPrimary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    inviter.isEmpty ? 'Group invite' : 'Invited by $inviter',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: semantic.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            TextButton(
+              onPressed: onDecline,
+              child: const Text('Decline'),
+            ),
+            FilledButton.tonal(
+              onPressed: onAccept,
+              child: const Text('Accept'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

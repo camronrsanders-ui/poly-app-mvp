@@ -4,9 +4,18 @@ class ConversationSpaceHeader extends StatelessWidget {
   const ConversationSpaceHeader({
     super.key,
     required this.otherDisplayName,
+    this.peerActiveNow = false,
   });
 
   final String otherDisplayName;
+
+  /// Cycle 4 §4.1: presence renders in the conversation header (and the
+  /// Messages conversation list) and nowhere else. This flag is true only
+  /// when the backend projected the peer as active for this viewer; when
+  /// it is false the header says nothing about activity at all — absence
+  /// of signal, never a negative one. The dot is always paired with the
+  /// words "Active now"; presence is never communicated by color alone.
+  final bool peerActiveNow;
 
   String get _initial {
     final trimmed = otherDisplayName.trim();
@@ -23,7 +32,9 @@ class ConversationSpaceHeader extends StatelessWidget {
 
     return Semantics(
       container: true,
-      label: 'Conversation space with $name. Create a world together.',
+      label: peerActiveNow
+          ? 'Conversation space with $name. Active now.'
+          : 'Conversation space with $name. Create a world together.',
       child: SizedBox(
         key: const Key('conversation-space-identity'),
         height: 52,
@@ -97,15 +108,42 @@ class ConversationSpaceHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    'Conversation space · Create a world together',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      height: 1.05,
+                  if (peerActiveNow)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          key: const Key('conversation-presence-dot'),
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Color(0xFF2E7D32),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Active now',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                            height: 1.05,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Text(
+                      'Conversation space · Create a world together',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.05,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),

@@ -114,7 +114,11 @@ class MessagingService {
       'createdAt': FieldValue.serverTimestamp(),
       'isDeleted': false,
       'messageType': 'text',
-      'readBy': [senderUid],
+      // No readBy (Cycle 4 §4): delivery/read markers live only in the
+      // functions-only conversation_receipts collection, written by the
+      // ackConversationReceipt callable. A marker on this document would
+      // be directly readable by the sender even when the §4.3 reciprocal
+      // matrix says the read state must not be visible.
     });
     // Firestore rules bind these two fields to the exact message created in this
     // same atomic batch. A modified client cannot fake conversation activity by
@@ -142,12 +146,5 @@ class MessagingService {
     if (result.data['unsent'] != true) {
       throw StateError('Message was not unsent.');
     }
-  }
-
-  Future<void> markRead(String messageId) async {
-    final uid = _requireUid();
-    await _firestore.collection('messages').doc(messageId).update({
-      'readBy': FieldValue.arrayUnion([uid]),
-    });
   }
 }
