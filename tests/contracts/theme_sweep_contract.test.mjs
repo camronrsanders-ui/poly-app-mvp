@@ -41,6 +41,10 @@ test('the app theme defines the single modal theme', () => {
   assert.match(theme, /dialogTheme: DialogThemeData\(/);
   assert.match(theme, /bottomSheetTheme: BottomSheetThemeData\(/);
   assert.match(theme, /popupMenuTheme: PopupMenuThemeData\(/);
+  // Material 3 menu items resolve labels from labelTextStyle; the pin
+  // must be present or light-mode menus render dark labels on the
+  // pinned dark surface.
+  assert.match(theme, /labelTextStyle: WidgetStateProperty/);
   assert.match(theme, /static Widget darkModal\(/);
   // The modal chrome is pinned to the dark token set, not the
   // brightness-matched semantic set.

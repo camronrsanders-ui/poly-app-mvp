@@ -590,7 +590,10 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                 memberCount == 1 ? '1 member' : '$memberCount members',
                 style: TextStyle(
                   fontSize: 12,
-                  color: semantic.textSecondary,
+                  // The header band is dark in both modes (SkyAppBar),
+                  // so the subtitle resolves the dark palette, not the
+                  // page's brightness-matched one.
+                  color: PolycircleColors.dark.textSecondary,
                 ),
               ),
           ],

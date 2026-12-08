@@ -449,6 +449,17 @@ class AppTheme {
         textStyle: overlayTypography.bodyLarge?.copyWith(
           color: overlay.textPrimary,
         ),
+        // Material 3 menu items resolve their label style from
+        // labelTextStyle, not textStyle; without this pin the labels
+        // fall back to the ambient (light) scheme's onSurface and
+        // render dark-on-dark on the pinned dark menu surface.
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => overlayTypography.bodyLarge?.copyWith(
+            color: states.contains(WidgetState.disabled)
+                ? overlay.textSecondary
+                : overlay.textPrimary,
+          ),
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
           side: BorderSide(color: overlay.border),

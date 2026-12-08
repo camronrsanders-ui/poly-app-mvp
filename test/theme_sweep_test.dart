@@ -41,6 +41,17 @@ void main() {
           theme.popupMenuTheme.textStyle?.color,
           PolycircleColors.dark.textPrimary,
         );
+        // Material 3 menu items read labelTextStyle; pin its enabled
+        // and disabled resolutions to the dark foreground tokens.
+        expect(
+          theme.popupMenuTheme.labelTextStyle?.resolve({})?.color,
+          PolycircleColors.dark.textPrimary,
+        );
+        expect(
+          theme.popupMenuTheme.labelTextStyle
+              ?.resolve({WidgetState.disabled})?.color,
+          PolycircleColors.dark.textSecondary,
+        );
       });
     }
   });
@@ -167,6 +178,46 @@ void main() {
       final titleElement = tester.element(find.text('Safety center'));
       expect(
         DefaultTextStyle.of(titleElement).style.color,
+        PolycircleColors.dark.textPrimary,
+      );
+    },
+  );
+
+  testWidgets(
+    'an opened popup menu under the light app theme renders the dark '
+    'surface with a light label',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: PopupMenuButton<String>(
+              itemBuilder: (context) => const [
+                PopupMenuItem<String>(
+                  value: 'entry',
+                  child: Text('Menu entry'),
+                ),
+              ],
+              child: const Text('open menu'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open menu'));
+      await tester.pumpAndSettle();
+
+      final item = find.text('Menu entry');
+      expect(item, findsOneWidget);
+      final menuMaterials = tester.widgetList<Material>(
+        find.ancestor(of: item, matching: find.byType(Material)),
+      );
+      expect(
+        menuMaterials.map((material) => material.color),
+        contains(PolycircleColors.dark.surfaceRaised),
+      );
+      expect(
+        DefaultTextStyle.of(tester.element(item)).style.color,
         PolycircleColors.dark.textPrimary,
       );
     },
