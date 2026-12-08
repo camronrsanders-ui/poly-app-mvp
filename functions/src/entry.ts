@@ -19,6 +19,11 @@ export {
   clearSharedCheckInNote,
 } from './connection_check_ins';
 export {
+  listMyGroupConversations,
+  listCircleConversationMessages,
+  sendCircleConversationMessage,
+} from './group_messaging';
+export {
   getMyMessagingSettings,
   updateMyMessagingSettings,
   touchPresence,

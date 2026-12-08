@@ -3,14 +3,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/connection_service.dart';
+import '../../services/group_messaging_service.dart';
 import '../../services/message_state_service.dart';
 import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
 import '../../theme/app_theme.dart';
 import 'chat_screen.dart';
+import 'circle_conversation_screen.dart';
 
 typedef ConversationListLoader = Future<List<Map<String, dynamic>>> Function();
+
+typedef GroupConversationListLoader = Future<List<GroupConversationSummary>>
+    Function();
 
 /// Loads the subset of [uids] the backend projects as "Active now" for
 /// the signed-in viewer (Cycle 4 §4.1). Uids the viewer may not see are
@@ -21,6 +26,11 @@ typedef OpenConversationAction = Future<void> Function({
   required String conversationId,
   required String otherUid,
   required String otherDisplayName,
+});
+
+typedef OpenGroupConversationAction = Future<void> Function({
+  required String circleId,
+  required String circleName,
 });
 
 typedef EnsureConversationAction = Future<String> Function(String otherUid);
@@ -62,6 +72,8 @@ class MessagesScreen extends StatefulWidget {
     this.loadConnections,
     this.loadBlockedUsers,
     this.openConversation,
+    this.loadGroupConversations,
+    this.openGroupConversation,
     this.loadActiveNowUids,
     this.ensureConversation,
     this.loadVisiblePhotos,
@@ -70,6 +82,8 @@ class MessagesScreen extends StatefulWidget {
   final ConversationListLoader? loadConnections;
   final ConversationListLoader? loadBlockedUsers;
   final OpenConversationAction? openConversation;
+  final GroupConversationListLoader? loadGroupConversations;
+  final OpenGroupConversationAction? openGroupConversation;
   final ActiveNowLoader? loadActiveNowUids;
   final EnsureConversationAction? ensureConversation;
   final PickerPhotoLoader? loadVisiblePhotos;
@@ -81,6 +95,7 @@ class MessagesScreen extends StatefulWidget {
 class _MessagesScreenState extends State<MessagesScreen> {
   late final ConnectionService _connections;
   late final SafetyService _safety;
+  GroupMessagingService? _groupMessaging;
   ProfileMediaService? _media;
   late Future<List<Map<String, dynamic>>> _future;
   bool _startingConversation = false;
@@ -157,14 +172,33 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+  Future<List<GroupConversationSummary>> _loadGroupConversationRows() async {
+    try {
+      if (widget.loadGroupConversations != null) {
+        return await widget.loadGroupConversations!();
+      }
+      // Constructed lazily inside the guard: group rows are additive,
+      // and a group load failure must never take down the one-to-one
+      // conversation list.
+      _groupMessaging ??= GroupMessagingService();
+      return await _groupMessaging!.listMyGroupConversations();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _loadConversations() async {
     final connectionFuture = _loadConnectionMaps();
     final blockedFuture = _loadBlockedMaps();
+    final groupFuture = _loadGroupConversationRows();
 
     final results = await Future.wait<List<Map<String, dynamic>>>([
       connectionFuture,
       blockedFuture,
     ]);
+    final groupRows = (await groupFuture)
+        .map((summary) => summary.toListRow())
+        .toList(growable: false);
 
     final connections = results[0];
     final blockedUids = results[1]
@@ -181,8 +215,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
       }
 
       return conversationId.isNotEmpty;
-    }).toList(growable: false);
+    }).toList();
 
+    conversations.addAll(groupRows);
     conversations.sort((a, b) {
       final aTime = (a['lastMessageAtMs'] as num?)?.toInt() ?? 0;
       final bTime = (b['lastMessageAtMs'] as num?)?.toInt() ?? 0;
@@ -421,6 +456,47 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       const SizedBox(height: AppSpacing.xs),
                   itemBuilder: (context, index) {
                     final profile = conversations[index];
+                    if (profile['kind']?.toString() == 'circle') {
+                      final circleId = profile['circleId']?.toString() ?? '';
+                      if (circleId.isEmpty) return const SizedBox.shrink();
+                      final circleName =
+                          profile['title']?.toString().trim() ?? '';
+                      final name = circleName.isEmpty ? 'Circle' : circleName;
+                      final preview = profile['lastMessagePreview']
+                                  ?.toString()
+                                  .trim()
+                                  .isNotEmpty ==
+                              true
+                          ? profile['lastMessagePreview'].toString().trim()
+                          : 'No messages yet';
+                      return _ConversationRow(
+                        name: name,
+                        preview: preview,
+                        timestamp:
+                            _formatConversationTime(profile['lastMessageAtMs']),
+                        kindLabel: 'Circle',
+                        onTap: () async {
+                          final injectedOpen = widget.openGroupConversation;
+                          if (injectedOpen != null) {
+                            await injectedOpen(
+                              circleId: circleId,
+                              circleName: name,
+                            );
+                          } else {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => CircleConversationScreen(
+                                  circleId: circleId,
+                                  circleName: name,
+                                ),
+                              ),
+                            );
+                          }
+                          if (!mounted) return;
+                          await _refresh();
+                        },
+                      );
+                    }
                     final otherUid = profile['uid']?.toString() ?? '';
                     final conversationId =
                         profile['conversationId']?.toString() ?? '';
@@ -464,6 +540,7 @@ class _ConversationRow extends StatelessWidget {
     required this.preview,
     required this.timestamp,
     required this.onTap,
+    this.kindLabel,
     this.activeNow = false,
   });
 
@@ -471,6 +548,7 @@ class _ConversationRow extends StatelessWidget {
   final String preview;
   final String timestamp;
   final VoidCallback onTap;
+  final String? kindLabel;
 
   /// Cycle 4 §4.1: presence renders in this list as a dot PLUS the words
   /// "Active now" — never color alone — and only for peers the backend
@@ -487,6 +565,7 @@ class _ConversationRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: [
+        if (kindLabel != null) '$kindLabel conversation',
         'Conversation with $name',
         preview,
         if (activeNow) 'Active now',
@@ -536,14 +615,45 @@ class _ConversationRow extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: semantic.textPrimary,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: semantic.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            if (kindLabel != null) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.xs,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: semantic.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.pill,
+                                  ),
+                                  border: Border.all(
+                                    color: semantic.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  kindLabel!,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: semantic.textSecondary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: AppSpacing.xxs),
                         Text(

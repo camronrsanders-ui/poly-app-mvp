@@ -1,0 +1,315 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  GROUP_MESSAGE_MAX_LENGTH,
+  GROUP_MESSAGES_MAX_PAGE,
+  GROUP_NAME_MAX_LENGTH,
+  blockPairKey,
+  blockPairSet,
+  blockedUidsForViewer,
+  filterBlockedMembers,
+  filterBlockedMessages,
+  filterMessagesFromJoinForward,
+  groupMessagePreview,
+  groupTextAllowed,
+  hasAnyBlockedPair,
+  membershipJoinedAtMs,
+  normalizeGroupMessageText,
+  normalizeGroupName,
+  selectVisibleConversationPreview,
+  timestampToMs,
+  toCircleConversationListItem,
+  toGroupMemberView,
+  toGroupMessageView,
+} = require('../lib/group_messaging_fields.js');
+
+const ALICE = 'alice';
+const BOB = 'bob';
+const CAROL = 'carol';
+
+test('group text policy allows ordinary conversation', () => {
+  assert.equal(groupTextAllowed('Hello everyone, welcome!'), true);
+  assert.equal(groupTextAllowed('We are meeting the kids at the park.'), true);
+  assert.equal(groupTextAllowed(''), true);
+});
+
+test('group text policy mirrors the rules threat pattern', () => {
+  assert.equal(groupTextAllowed('I will kill you'), false);
+  assert.equal(groupTextAllowed('i am going to hurt u'), false);
+  assert.equal(groupTextAllowed('I WILL RAPE YOU'), false);
+  assert.equal(groupTextAllowed('just kill yourself already'), false);
+});
+
+test('group text policy mirrors the rules minor-solicitation patterns', () => {
+  assert.equal(groupTextAllowed('looking for a minor to chat'), false);
+  assert.equal(groupTextAllowed('dm me if you are an underage kid'), false);
+  assert.equal(groupTextAllowed('send sex with a child'), false);
+  assert.equal(groupTextAllowed('nudes from a minor'), false);
+  assert.equal(groupTextAllowed('that kid sent explicit stuff'), false);
+});
+
+test('normalizeGroupMessageText trims and enforces length and policy', () => {
+  assert.equal(normalizeGroupMessageText('  hi there  '), 'hi there');
+  assert.throws(() => normalizeGroupMessageText('   '), /between 1 and/);
+  assert.throws(
+    () => normalizeGroupMessageText('x'.repeat(GROUP_MESSAGE_MAX_LENGTH + 1)),
+    /between 1 and/,
+  );
+  assert.equal(
+    normalizeGroupMessageText('x'.repeat(GROUP_MESSAGE_MAX_LENGTH)).length,
+    GROUP_MESSAGE_MAX_LENGTH,
+  );
+  assert.throws(
+    () => normalizeGroupMessageText('I will kill you'),
+    /prohibited/,
+  );
+});
+
+test('normalizeGroupName trims, collapses whitespace, and enforces policy', () => {
+  assert.equal(normalizeGroupName('  Weekend   Crew '), 'Weekend Crew');
+  assert.throws(() => normalizeGroupName(''), /between 1 and/);
+  assert.throws(
+    () => normalizeGroupName('x'.repeat(GROUP_NAME_MAX_LENGTH + 1)),
+    /between 1 and/,
+  );
+  assert.throws(() => normalizeGroupName('kill yourself club'), /prohibited/);
+});
+
+test('timestampToMs handles millis, Dates, and Firestore-shaped values', () => {
+  assert.equal(timestampToMs(1234), 1234);
+  assert.equal(timestampToMs(new Date(5000)), 5000);
+  assert.equal(timestampToMs({toMillis: () => 777}), 777);
+  assert.equal(timestampToMs({_seconds: 3}), 3000);
+  assert.equal(timestampToMs(null), 0);
+  assert.equal(timestampToMs('nope'), 0);
+});
+
+test('membershipJoinedAtMs prefers rejoinedAt over joinedAt', () => {
+  assert.equal(
+    membershipJoinedAtMs({joinedAt: 100, rejoinedAt: 900}),
+    900,
+  );
+  assert.equal(membershipJoinedAtMs({joinedAt: 100}), 100);
+  assert.equal(membershipJoinedAtMs({joinedAt: {toMillis: () => 42}}), 42);
+  assert.equal(membershipJoinedAtMs(null), 0);
+  assert.equal(membershipJoinedAtMs({}), 0);
+});
+
+test('blockedUidsForViewer collects both block directions', () => {
+  const blocked = blockedUidsForViewer(ALICE, [
+    {blockerUid: ALICE, blockedUid: BOB},
+    {blockerUid: CAROL, blockedUid: ALICE},
+    {blockerUid: BOB, blockedUid: CAROL},
+    null,
+    {},
+  ]);
+  assert.deepEqual([...blocked].sort(), [BOB, CAROL]);
+});
+
+test('filterBlockedMessages drops blocked senders and keeps the rest', () => {
+  const messages = [
+    {senderUid: ALICE, createdAtMs: 1, text: 'a'},
+    {senderUid: BOB, createdAtMs: 2, text: 'b'},
+    {senderUid: CAROL, createdAtMs: 3, text: 'c'},
+  ];
+  const visible = filterBlockedMessages(messages, new Set([BOB]));
+  assert.deepEqual(
+    visible.map((message) => message.text),
+    ['a', 'c'],
+  );
+});
+
+test('filterBlockedMembers drops blocked members but always keeps the viewer', () => {
+  const members = [{uid: ALICE}, {uid: BOB}, {uid: CAROL}];
+  const visible = filterBlockedMembers(
+    members,
+    ALICE,
+    new Set([ALICE, BOB]),
+  );
+  assert.deepEqual(
+    visible.map((member) => member.uid),
+    [ALICE, CAROL],
+  );
+});
+
+test('filterMessagesFromJoinForward keeps only messages at or after the join', () => {
+  const messages = [
+    {senderUid: BOB, createdAtMs: 99},
+    {senderUid: BOB, createdAtMs: 100},
+    {senderUid: BOB, createdAtMs: 101},
+  ];
+  assert.deepEqual(
+    filterMessagesFromJoinForward(messages, 100).map((m) => m.createdAtMs),
+    [100, 101],
+  );
+  // The rejoinedAt case: a member who left and rejoined sees nothing
+  // from before the rejoin, including their own earlier messages.
+  const rejoined = membershipJoinedAtMs({joinedAt: 10, rejoinedAt: 100});
+  assert.equal(filterMessagesFromJoinForward(messages, rejoined).length, 2);
+});
+
+test('block pair keys are unordered and the set builder skips junk', () => {
+  assert.equal(blockPairKey(BOB, ALICE), blockPairKey(ALICE, BOB));
+  const pairs = blockPairSet([
+    {blockerUid: ALICE, blockedUid: BOB},
+    {blockerUid: ALICE, blockedUid: ALICE},
+    {blockerUid: '', blockedUid: BOB},
+    null,
+  ]);
+  assert.deepEqual([...pairs], [blockPairKey(ALICE, BOB)]);
+});
+
+test('hasAnyBlockedPair checks every pair in both directions', () => {
+  const pairs = blockPairSet([{blockerUid: CAROL, blockedUid: BOB}]);
+  assert.equal(hasAnyBlockedPair([ALICE, BOB, CAROL], pairs), true);
+  assert.equal(hasAnyBlockedPair([ALICE, BOB], pairs), false);
+  assert.equal(hasAnyBlockedPair([ALICE], pairs), false);
+  assert.equal(hasAnyBlockedPair([], pairs), false);
+  assert.equal(hasAnyBlockedPair([ALICE, ALICE, BOB], new Set()), false);
+});
+
+test('view shaping produces the client message and member shapes', () => {
+  assert.deepEqual(
+    toGroupMessageView('m1', {
+      senderUid: BOB,
+      text: 'hello',
+      createdAt: {toMillis: () => 55},
+    }),
+    {messageId: 'm1', senderUid: BOB, text: 'hello', createdAtMs: 55},
+  );
+  assert.deepEqual(
+    toGroupMemberView(BOB, {displayName: '  Bob  '}, 'member'),
+    {uid: BOB, displayName: 'Bob', role: 'member'},
+  );
+  assert.deepEqual(toGroupMemberView(BOB, null, undefined), {
+    uid: BOB,
+    role: 'member',
+  });
+});
+
+test('circle conversation list items default the preview honestly', () => {
+  assert.deepEqual(
+    toCircleConversationListItem({
+      circleId: 'circle-1',
+      circleName: 'House',
+      memberCount: 3,
+      lastMessageAtMs: 0,
+      lastMessagePreview: '',
+    }),
+    {
+      kind: 'circle',
+      conversationId: 'circle-1',
+      circleId: 'circle-1',
+      title: 'House',
+      memberCount: 3,
+      lastMessageAtMs: 0,
+      lastMessagePreview: 'No messages yet',
+    },
+  );
+});
+
+test('groupMessagePreview collapses whitespace and truncates', () => {
+  assert.equal(groupMessagePreview('  hi\n\nthere  '), 'hi there');
+  assert.equal(groupMessagePreview('x'.repeat(500)).length, 140);
+});
+
+test('preview derivation ignores pre-join messages and picks the latest visible one', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: BOB, text: 'before you joined', createdAtMs: 50},
+    {messageId: 'm2', senderUid: CAROL, text: 'first visible', createdAtMs: 150},
+    {messageId: 'm3', senderUid: BOB, text: 'latest overall', createdAtMs: 300},
+  ];
+  // Viewer joined at 100: m1 is outside the window; the preview is
+  // the latest message inside it, not the shared latest.
+  assert.deepEqual(selectVisibleConversationPreview(messages, 100, new Set()), {
+    lastMessageAtMs: 300,
+    lastMessagePreview: 'latest overall',
+  });
+  // A viewer who joined at 250 sees only m3.
+  assert.deepEqual(selectVisibleConversationPreview(messages, 250, new Set()), {
+    lastMessageAtMs: 300,
+    lastMessagePreview: 'latest overall',
+  });
+  // A viewer who joined at 100 but in a thread whose only in-window
+  // message predates the newest overall still gets the in-window one:
+  const inWindowOnly = [
+    {messageId: 'm1', senderUid: BOB, text: 'before you joined', createdAtMs: 50},
+    {messageId: 'm2', senderUid: CAROL, text: 'first visible', createdAtMs: 150},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(inWindowOnly, 100, new Set()),
+    {lastMessageAtMs: 150, lastMessagePreview: 'first visible'},
+  );
+});
+
+test('preview derivation skips a blocked author\'s latest message', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: CAROL, text: 'visible one', createdAtMs: 150},
+    {messageId: 'm2', senderUid: BOB, text: 'blocked latest', createdAtMs: 300},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(messages, 100, new Set([BOB])),
+    {lastMessageAtMs: 150, lastMessagePreview: 'visible one'},
+  );
+});
+
+test('preview derivation is empty when no message is visible to the viewer', () => {
+  const messages = [
+    {messageId: 'm1', senderUid: BOB, text: 'pre-join', createdAtMs: 50},
+    {messageId: 'm2', senderUid: BOB, text: 'blocked', createdAtMs: 300},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(messages, 100, new Set([BOB])),
+    {lastMessageAtMs: 0, lastMessagePreview: ''},
+  );
+  assert.deepEqual(selectVisibleConversationPreview([], 0, new Set()), {
+    lastMessageAtMs: 0,
+    lastMessagePreview: '',
+  });
+});
+
+test('a departed author in the block set is filtered from messages and previews', () => {
+  // Dave has left the Circle, so he is not in the current member set;
+  // the viewer's complete block set still contains him, and his past
+  // messages must stay hidden.
+  const currentMemberUids = [ALICE, CAROL];
+  const blocked = blockedUidsForViewer(ALICE, [
+    {blockerUid: ALICE, blockedUid: 'dave'},
+    {blockerUid: 'erin', blockedUid: ALICE},
+  ]);
+  assert.ok(blocked.has('dave'));
+  assert.ok(!currentMemberUids.includes('dave'));
+  const messages = [
+    {messageId: 'm1', senderUid: CAROL, text: 'still here', createdAtMs: 120},
+    {messageId: 'm2', senderUid: 'dave', text: 'departed words', createdAtMs: 400},
+    {messageId: 'm3', senderUid: 'erin', text: 'blocked the viewer', createdAtMs: 500},
+  ];
+  assert.deepEqual(
+    filterBlockedMessages(messages, blocked).map((m) => m.text),
+    ['still here'],
+  );
+  assert.deepEqual(selectVisibleConversationPreview(messages, 100, blocked), {
+    lastMessageAtMs: 120,
+    lastMessagePreview: 'still here',
+  });
+});
+
+test('blockedUidsForViewer shapes the full bilateral set from both query directions', () => {
+  // The callable loads every blocks doc where the viewer is blocker
+  // (outgoing query) plus every doc where the viewer is blocked
+  // (incoming query); the shaped set must cover both directions and
+  // ignore pairs that do not involve the viewer.
+  const outgoing = [{blockerUid: ALICE, blockedUid: BOB}];
+  const incoming = [{blockerUid: CAROL, blockedUid: ALICE}];
+  const unrelated = [{blockerUid: BOB, blockedUid: CAROL}];
+  const blocked = blockedUidsForViewer(ALICE, [
+    ...outgoing,
+    ...incoming,
+    ...unrelated,
+  ]);
+  assert.deepEqual([...blocked].sort(), [BOB, CAROL]);
+});
+
+test('page cap constant matches the design contract', () => {
+  assert.equal(GROUP_MESSAGES_MAX_PAGE, 100);
+});
