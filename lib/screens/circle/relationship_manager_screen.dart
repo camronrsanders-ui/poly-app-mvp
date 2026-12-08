@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../services/relationship_card_service.dart';
+import '../../theme/app_theme.dart';
 
 typedef RelationshipUidProvider = String? Function();
 
@@ -403,7 +404,7 @@ class _RelationshipManagerScreenState extends State<RelationshipManagerScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (modalContext) => StatefulBuilder(
+      builder: (modalContext) => AppTheme.darkModal(StatefulBuilder(
         builder: (modalContext, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(
               20, 20, 20, MediaQuery.of(modalContext).viewInsets.bottom + 20),
@@ -565,13 +566,13 @@ class _RelationshipManagerScreenState extends State<RelationshipManagerScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 
   Future<bool?> _confirmDelete() => showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => AppTheme.darkModal(AlertDialog(
           title: const Text('Delete relationship card?'),
           content: const Text(
               'This permanently removes this card from your circle.'),
@@ -583,7 +584,7 @@ class _RelationshipManagerScreenState extends State<RelationshipManagerScreen> {
                 onPressed: () => Navigator.pop(context, true),
                 child: const Text('Delete')),
           ],
-        ),
+        )),
       );
 }
 

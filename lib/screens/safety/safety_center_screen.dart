@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../content/learn_content.dart';
 import '../../services/profile_photo_moderation_service.dart';
 import '../../services/safety_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'profile_photo_moderation_screen.dart';
 
 typedef BlockedUsersLoader = Future<List<Map<String, dynamic>>> Function();
@@ -229,7 +231,7 @@ class SafetyCenterScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Safety center')),
+      appBar: const SkyAppBar(title: Text('Safety center')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -383,7 +385,7 @@ class _BlockedMembersScreenState extends State<BlockedMembersScreen> {
     final label = name.isEmpty ? 'this member' : name;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: Text('Unblock $label?'),
         content: const Text(
           'Unblocking allows future eligible interaction, but it does not restore a previous match, conversation, or private-media access.',
@@ -396,7 +398,7 @@ class _BlockedMembersScreenState extends State<BlockedMembersScreen> {
               onPressed: () => Navigator.pop(context, true),
               child: const Text('Unblock')),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
 
@@ -421,7 +423,7 @@ class _BlockedMembersScreenState extends State<BlockedMembersScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Blocked members')),
+        appBar: const SkyAppBar(title: Text('Blocked members')),
         body: FutureBuilder<List<Map<String, dynamic>>>(
           future: _future,
           builder: (context, snapshot) {

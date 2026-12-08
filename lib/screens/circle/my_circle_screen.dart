@@ -492,7 +492,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => _WorldPeopleSheet(
+      builder: (context) => AppTheme.darkModal(_WorldPeopleSheet(
         worldName: world.name,
         people: world.people,
         allConnections: model.connections,
@@ -523,7 +523,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           isConfirmedConnection: true,
         ),
         onInvitePeople: onInvitePeople,
-      ),
+      )),
     );
 
     if (!mounted || person == null) return;
@@ -625,7 +625,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const _CreateCircleSheet(),
+      builder: (_) => AppTheme.darkModal(const _CreateCircleSheet()),
     );
 
     if (!mounted || name == null || name.trim().isEmpty) {
@@ -705,10 +705,10 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _InviteCircleMemberSheet(
+      builder: (_) => AppTheme.darkModal(_InviteCircleMemberSheet(
         circleName: circle.name,
         connections: connections,
-      ),
+      )),
     );
 
     if (!mounted || person == null) return;
@@ -877,7 +877,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppTheme.darkModal(AlertDialog(
         title: Text(title),
         content: Text(message),
         actions: [
@@ -890,7 +890,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             child: Text(confirmLabel),
           ),
         ],
-      ),
+      )),
     );
 
     return confirmed ?? false;
@@ -1129,7 +1129,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => _ArchivedCirclesSheet(
+      builder: (sheetContext) => AppTheme.darkModal(_ArchivedCirclesSheet(
         archivedCircles: model.archivedCircles,
         onRestore: (circle) async {
           final restored = await _unarchiveCircle(circle);
@@ -1138,7 +1138,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             Navigator.of(sheetContext).pop();
           }
         },
-      ),
+      )),
     );
   }
 
