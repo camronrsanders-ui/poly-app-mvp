@@ -209,7 +209,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       if (!mounted) return;
       setState(() {
         _starAvailability = ShootingStarAvailability(
-          state: ShootingStarButtonState.spent,
+          state: ShootingStarButtonState.pending,
           nextFreeStarAtMs: outcome.nextFreeStarAtMs,
         );
       });

@@ -330,20 +330,38 @@ void main() {
     );
   });
 
-  testWidgets('with motion allowed the star flies: no static badge',
-      (tester) async {
+  testWidgets('with motion allowed the star actually flies', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(body: ShootingStarFlight()),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
 
     expect(find.byType(ShootingStarFlight), findsOneWidget);
     expect(
       find.byKey(const ValueKey('shooting-star-static-badge')),
       findsNothing,
     );
+
+    // The regression this guards: the flight controller must START on
+    // first mount — the painter's progress has to leave zero.
+    final painterFinder = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.painter != null &&
+          widget.painter.runtimeType.toString() == '_ShootingStarPainter',
+    );
+    expect(painterFinder, findsOneWidget);
+    double progressOf() {
+      final painter =
+          tester.widget<CustomPaint>(painterFinder).painter as dynamic;
+      return painter.progress as double;
+    }
+
+    expect(progressOf(), 0);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(progressOf(), greaterThan(0));
     // Let the one-shot flight finish so no timer is left pending.
     await tester.pump(const Duration(seconds: 2));
   });
@@ -397,7 +415,7 @@ void main() {
 
     expect(sentTo, ['target-1']);
     expect(find.text('Shooting star sent.'), findsOneWidget);
-    expect(find.text('Shooting star used this week'), findsOneWidget);
+    expect(find.text('Shooting star sent'), findsOneWidget);
   });
 
   testWidgets('profile screen shows the spent state with its return date',

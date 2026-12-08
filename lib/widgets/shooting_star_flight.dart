@@ -23,6 +23,7 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   bool _reduceMotion = false;
+  bool _started = false;
 
   @override
   void initState() {
@@ -37,11 +38,16 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduce = OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
-    if (reduce == _reduceMotion) return;
     _reduceMotion = reduce;
     if (reduce) {
       _controller.stop();
-    } else if (_controller.value == 0 && !_controller.isAnimating) {
+      return;
+    }
+    // The flight plays once, when the band first appears with motion
+    // allowed (including a mid-session toggle away from reduced
+    // motion). It does not replay on later dependency changes.
+    if (!_started) {
+      _started = true;
       _controller.forward();
     }
   }

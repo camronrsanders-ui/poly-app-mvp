@@ -834,6 +834,7 @@ export const deleteMyAccount = onCall(
         'profile_photo_access', 'profile_photo_delete', 'profile_photo_list', 'profile_photo_moderation_list',
         'past_connections_list', 'past_pass_return', 'past_pass_dismiss',
         'past_reconnect_request', 'past_reconnect_respond', 'past_ended_dismiss',
+        'shooting_star_send', 'shooting_star_respond', 'shooting_stars_list',
         'group_list_conversations', 'group_list_circle_messages',
         'group_send_circle_message',
       ]) {

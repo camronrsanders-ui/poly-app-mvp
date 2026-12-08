@@ -185,6 +185,17 @@ test('account deletion sweeps shooting stars and the quota document', () => {
   );
   assert.match(deletion, /deleteDocs\(shootingStars\.docs\)/);
   assert.match(deletion, /writer\.delete\(db\.collection\('shooting_star_senders'\)\.doc\(uid\)\)/);
+  for (const action of [
+    'shooting_star_send',
+    'shooting_star_respond',
+    'shooting_stars_list',
+  ]) {
+    assert.match(
+      deletion,
+      new RegExp(`'${action}'`),
+      `deleteMyAccount must sweep the ${action} rate-limit doc`,
+    );
+  }
 });
 
 test('stars never touch the orbit: no star state is written to circle projections', () => {
