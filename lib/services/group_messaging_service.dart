@@ -4,8 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'ugc_text_policy.dart';
 
 /// One row of the merged conversation list: a group conversation the
-/// signed-in member belongs to. In this build every row is a Circle
-/// conversation; free-form group chats join the same shape later.
+/// signed-in member belongs to — a Circle conversation or a free-form
+/// group chat.
 class GroupConversationSummary {
   const GroupConversationSummary({
     required this.kind,
@@ -15,6 +15,7 @@ class GroupConversationSummary {
     required this.memberCount,
     required this.lastMessageAtMs,
     required this.lastMessagePreview,
+    this.groupId = '',
   });
 
   final String kind;
@@ -24,8 +25,10 @@ class GroupConversationSummary {
   final int memberCount;
   final int lastMessageAtMs;
   final String lastMessagePreview;
+  final String groupId;
 
   bool get isCircle => kind == 'circle';
+  bool get isGroup => kind == 'group';
 
   factory GroupConversationSummary.fromMap(Map<String, dynamic> data) {
     return GroupConversationSummary(
@@ -36,6 +39,7 @@ class GroupConversationSummary {
       memberCount: (data['memberCount'] as num?)?.toInt() ?? 0,
       lastMessageAtMs: (data['lastMessageAtMs'] as num?)?.toInt() ?? 0,
       lastMessagePreview: data['lastMessagePreview']?.toString() ?? '',
+      groupId: data['groupId']?.toString() ?? '',
     );
   }
 
@@ -43,11 +47,109 @@ class GroupConversationSummary {
         'kind': kind,
         'conversationId': conversationId,
         'circleId': circleId,
+        'groupId': groupId,
         'title': title,
         'memberCount': memberCount,
         'lastMessageAtMs': lastMessageAtMs,
         'lastMessagePreview': lastMessagePreview,
       };
+}
+
+/// A pending invite to a free-form group chat, addressed to the
+/// signed-in member. Only pending invites are ever shaped for the
+/// invitee: declining one leaves the person with no trace of the
+/// group at all.
+class GroupChatInviteSummary {
+  const GroupChatInviteSummary({
+    required this.inviteId,
+    required this.groupId,
+    required this.groupName,
+    required this.inviterDisplayName,
+    required this.createdAtMs,
+  });
+
+  final String inviteId;
+  final String groupId;
+  final String groupName;
+  final String inviterDisplayName;
+  final int createdAtMs;
+
+  factory GroupChatInviteSummary.fromMap(Map<String, dynamic> data) {
+    return GroupChatInviteSummary(
+      inviteId: data['inviteId']?.toString() ?? '',
+      groupId: data['groupId']?.toString() ?? '',
+      groupName: data['groupName']?.toString() ?? '',
+      inviterDisplayName: data['inviterDisplayName']?.toString() ?? '',
+      createdAtMs: (data['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// One invite as a group's members see it: pending or declined,
+/// with the invitee's display name where it resolves.
+class GroupChatInvite {
+  const GroupChatInvite({
+    required this.inviteId,
+    required this.groupId,
+    required this.inviterUid,
+    required this.inviteeUid,
+    required this.inviteeDisplayName,
+    required this.status,
+    required this.createdAtMs,
+  });
+
+  final String inviteId;
+  final String groupId;
+  final String inviterUid;
+  final String inviteeUid;
+  final String inviteeDisplayName;
+  final String status;
+  final int createdAtMs;
+
+  bool get isPending => status == 'pending';
+  bool get isDeclined => status == 'declined';
+
+  factory GroupChatInvite.fromMap(Map<String, dynamic> data) {
+    return GroupChatInvite(
+      inviteId: data['inviteId']?.toString() ?? '',
+      groupId: data['groupId']?.toString() ?? '',
+      inviterUid: data['inviterUid']?.toString() ?? '',
+      inviteeUid: data['inviteeUid']?.toString() ?? '',
+      inviteeDisplayName: data['inviteeDisplayName']?.toString() ?? '',
+      status: data['status']?.toString() ?? '',
+      createdAtMs: (data['createdAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// The full conversation-list payload: merged rows plus the
+/// caller's pending group invites.
+class GroupConversationData {
+  const GroupConversationData({
+    required this.conversations,
+    required this.groupInvites,
+  });
+
+  final List<GroupConversationSummary> conversations;
+  final List<GroupChatInviteSummary> groupInvites;
+}
+
+class GroupChatThread {
+  const GroupChatThread({
+    required this.groupId,
+    required this.groupName,
+    required this.memberCount,
+    required this.messages,
+    required this.members,
+    required this.hasMore,
+  });
+
+  final String groupId;
+  final String groupName;
+  final int memberCount;
+  final List<GroupMessage> messages;
+  final List<GroupMember> members;
+  final bool hasMore;
 }
 
 class GroupMessage {
@@ -130,17 +232,34 @@ class GroupMessagingService {
   }
 
   Future<List<GroupConversationSummary>> listMyGroupConversations() async {
+    final data = await listMyGroupConversationData();
+    return data.conversations;
+  }
+
+  Future<GroupConversationData> listMyGroupConversationData() async {
     _requireUid();
     final callable = _functions.httpsCallable('listMyGroupConversations');
     final result = await callable.call<Map<String, dynamic>>();
     final raw = result.data['conversations'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map>()
-        .map((item) =>
-            GroupConversationSummary.fromMap(Map<String, dynamic>.from(item)))
-        .where((item) => item.conversationId.isNotEmpty)
-        .toList(growable: false);
+    final rawInvites = result.data['groupInvites'];
+    return GroupConversationData(
+      conversations: raw is List
+          ? raw
+              .whereType<Map>()
+              .map((item) => GroupConversationSummary.fromMap(
+                  Map<String, dynamic>.from(item)))
+              .where((item) => item.conversationId.isNotEmpty)
+              .toList(growable: false)
+          : const [],
+      groupInvites: rawInvites is List
+          ? rawInvites
+              .whereType<Map>()
+              .map((item) => GroupChatInviteSummary.fromMap(
+                  Map<String, dynamic>.from(item)))
+              .where((item) => item.inviteId.isNotEmpty)
+              .toList(growable: false)
+          : const [],
+    );
   }
 
   Future<CircleConversationThread> listCircleConversationMessages(
@@ -193,6 +312,133 @@ class GroupMessagingService {
     await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       'text': trimmed,
+    });
+  }
+
+  /// Creates a group chat with the caller as its only member and
+  /// one pending invite per invitee. Invitees join the group only
+  /// by accepting; there are no silent adds.
+  Future<String> createGroupChat({
+    required String name,
+    required List<String> inviteeUids,
+  }) async {
+    _requireUid();
+    final trimmed = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (trimmed.isEmpty || trimmed.length > 80) {
+      throw ArgumentError('Group names must be between 1 and 80 characters.');
+    }
+    UgcTextPolicy.ensureAllowed(trimmed);
+    if (inviteeUids.isEmpty || inviteeUids.length > 20) {
+      throw ArgumentError('Choose between 1 and 20 connections to invite.');
+    }
+
+    final callable = _functions.httpsCallable('createGroupChat');
+    final result = await callable.call<Map<String, dynamic>>({
+      'name': trimmed,
+      'inviteeUids': inviteeUids,
+    });
+    return result.data['groupId']?.toString() ?? '';
+  }
+
+  Future<void> respondToGroupChatInvite({
+    required String inviteId,
+    required bool accept,
+  }) async {
+    _requireUid();
+    final callable = _functions.httpsCallable('respondToGroupChatInvite');
+    await callable.call<Map<String, dynamic>>({
+      'inviteId': inviteId,
+      'accept': accept,
+    });
+  }
+
+  Future<void> inviteToGroupChat({
+    required String groupId,
+    required String inviteeUid,
+  }) async {
+    _requireUid();
+    final callable = _functions.httpsCallable('inviteToGroupChat');
+    await callable.call<Map<String, dynamic>>({
+      'groupId': groupId,
+      'inviteeUid': inviteeUid,
+    });
+  }
+
+  Future<GroupChatThread> listGroupChatMessages(
+    String groupId, {
+    int? beforeMs,
+    int? limit,
+  }) async {
+    _requireUid();
+    final callable = _functions.httpsCallable('listGroupChatMessages');
+    final result = await callable.call<Map<String, dynamic>>({
+      'groupId': groupId,
+      if (beforeMs != null) 'beforeMs': beforeMs,
+      if (limit != null) 'limit': limit,
+    });
+    final rawMessages = result.data['messages'];
+    final rawMembers = result.data['members'];
+    return GroupChatThread(
+      groupId: result.data['groupId']?.toString() ?? groupId,
+      groupName: result.data['groupName']?.toString() ?? '',
+      memberCount: (result.data['memberCount'] as num?)?.toInt() ?? 0,
+      messages: rawMessages is List
+          ? rawMessages
+              .whereType<Map>()
+              .map((item) =>
+                  GroupMessage.fromMap(Map<String, dynamic>.from(item)))
+              .toList(growable: false)
+          : const [],
+      members: rawMembers is List
+          ? rawMembers
+              .whereType<Map>()
+              .map((item) =>
+                  GroupMember.fromMap(Map<String, dynamic>.from(item)))
+              .where((member) => member.uid.isNotEmpty)
+              .toList(growable: false)
+          : const [],
+      hasMore: result.data['hasMore'] == true,
+    );
+  }
+
+  Future<void> sendGroupChatMessage({
+    required String groupId,
+    required String text,
+  }) async {
+    _requireUid();
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (trimmed.length > 2000) throw ArgumentError('Message is too long.');
+    UgcTextPolicy.ensureAllowed(trimmed);
+
+    final callable = _functions.httpsCallable('sendGroupChatMessage');
+    await callable.call<Map<String, dynamic>>({
+      'groupId': groupId,
+      'text': trimmed,
+    });
+  }
+
+  Future<List<GroupChatInvite>> listGroupChatInvites(String groupId) async {
+    _requireUid();
+    final callable = _functions.httpsCallable('listGroupChatInvites');
+    final result = await callable.call<Map<String, dynamic>>({
+      'groupId': groupId,
+    });
+    final raw = result.data['invites'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) =>
+            GroupChatInvite.fromMap(Map<String, dynamic>.from(item)))
+        .where((item) => item.inviteId.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<void> leaveGroupChat({required String groupId}) async {
+    _requireUid();
+    final callable = _functions.httpsCallable('leaveGroupChat');
+    await callable.call<Map<String, dynamic>>({
+      'groupId': groupId,
     });
   }
 }

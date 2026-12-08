@@ -313,3 +313,168 @@ test('blockedUidsForViewer shapes the full bilateral set from both query directi
 test('page cap constant matches the design contract', () => {
   assert.equal(GROUP_MESSAGES_MAX_PAGE, 100);
 });
+
+// --- C4-11 free-form group chats -------------------------------------------
+
+const {
+  GROUP_CHAT_MAX_INVITEES,
+  applyLeaveGroup,
+  buildGroupChatDoc,
+  buildGroupChatInviteDoc,
+  groupInviteId,
+  groupMemberJoinedAtMs,
+  normalizeInviteeUids,
+  toGroupChatInviteView,
+  toGroupConversationListItem,
+  toPendingGroupInviteView,
+} = require('../lib/group_messaging_fields.js');
+
+const DAVE = 'dave';
+
+test('create shaping: the group starts with the creator as its only member', () => {
+  const doc = buildGroupChatDoc('Weekend Crew', ALICE, 1234);
+  assert.deepEqual(doc, {
+    name: 'Weekend Crew',
+    creatorUid: ALICE,
+    memberUids: [ALICE],
+    memberJoinedAtMs: {[ALICE]: 1234},
+    active: true,
+  });
+  // Invitees are NOT members at creation: membership comes only
+  // from accepting an invite.
+  assert.ok(!doc.memberUids.includes(BOB));
+  assert.ok(!doc.memberUids.includes(CAROL));
+});
+
+test('create shaping: every invite doc starts pending', () => {
+  assert.deepEqual(buildGroupChatInviteDoc('g1', ALICE, BOB), {
+    groupId: 'g1',
+    inviterUid: ALICE,
+    inviteeUid: BOB,
+    status: 'pending',
+  });
+  assert.equal(groupInviteId('g1', BOB), 'g1_bob');
+});
+
+test('normalizeInviteeUids dedupes, bounds the list, and rejects the creator', () => {
+  assert.deepEqual(
+    normalizeInviteeUids([BOB, BOB, ' carol ', ''], ALICE),
+    [BOB, CAROL],
+  );
+  assert.throws(() => normalizeInviteeUids([], ALICE), /between 1 and/);
+  assert.throws(() => normalizeInviteeUids('bob', ALICE), /list/);
+  assert.throws(
+    () =>
+      normalizeInviteeUids(
+        Array.from({length: GROUP_CHAT_MAX_INVITEES + 1}, (_, i) => `u${i}`),
+        ALICE,
+      ),
+    /between 1 and/,
+  );
+  assert.throws(() => normalizeInviteeUids([ALICE, BOB], ALICE), /own invitee/);
+});
+
+test('all-pairs block check catches creator-invitee and invitee-invitee pairs', () => {
+  // Creator blocked an invitee (either direction counts).
+  const creatorPair = blockPairSet([{blockerUid: BOB, blockedUid: ALICE}]);
+  assert.equal(hasAnyBlockedPair([ALICE, BOB, CAROL], creatorPair), true);
+  // Two invitees blocked each other; the creator is clean with both.
+  const inviteePair = blockPairSet([{blockerUid: CAROL, blockedUid: DAVE}]);
+  assert.equal(hasAnyBlockedPair([ALICE, CAROL, DAVE], inviteePair), true);
+  assert.equal(hasAnyBlockedPair([ALICE, CAROL], inviteePair), false);
+  // Accept-time shape: the invitee against every current member.
+  const acceptPair = blockPairSet([{blockerUid: DAVE, blockedUid: CAROL}]);
+  assert.equal(hasAnyBlockedPair([DAVE, ALICE, CAROL], acceptPair), true);
+  assert.equal(hasAnyBlockedPair([DAVE, ALICE], acceptPair), false);
+});
+
+test('groupMemberJoinedAtMs reads the per-member join map and fails closed', () => {
+  const group = {memberJoinedAtMs: {[ALICE]: 100, [BOB]: {toMillis: () => 250}}};
+  assert.equal(groupMemberJoinedAtMs(group, ALICE), 100);
+  assert.equal(groupMemberJoinedAtMs(group, BOB), 250);
+  assert.equal(groupMemberJoinedAtMs(group, CAROL), 0);
+  assert.equal(groupMemberJoinedAtMs(null, ALICE), 0);
+  assert.equal(groupMemberJoinedAtMs({}, ALICE), 0);
+});
+
+test('applyLeaveGroup removes the member and closes an emptied group', () => {
+  const before = {
+    memberUids: [ALICE, BOB, CAROL],
+    memberJoinedAtMs: {[ALICE]: 1, [BOB]: 2, [CAROL]: 3},
+  };
+  const afterBob = applyLeaveGroup(before.memberUids, before.memberJoinedAtMs, BOB);
+  assert.deepEqual(afterBob, {
+    memberUids: [ALICE, CAROL],
+    memberJoinedAtMs: {[ALICE]: 1, [CAROL]: 3},
+    active: true,
+  });
+  const solo = applyLeaveGroup([ALICE], {[ALICE]: 1}, ALICE);
+  assert.deepEqual(solo, {memberUids: [], memberJoinedAtMs: {}, active: false});
+});
+
+test('group conversation list items keep an empty preview empty', () => {
+  assert.deepEqual(
+    toGroupConversationListItem({
+      groupId: 'g1',
+      groupName: 'Weekend Crew',
+      memberCount: 2,
+      lastMessageAtMs: 0,
+      lastMessagePreview: '',
+    }),
+    {
+      kind: 'group',
+      conversationId: 'g1',
+      groupId: 'g1',
+      title: 'Weekend Crew',
+      memberCount: 2,
+      lastMessageAtMs: 0,
+      lastMessagePreview: '',
+    },
+  );
+  // The group preview derivation reuses the Circle path: a member
+  // who joined late with a blocked latest author sees nothing.
+  const messages = [
+    {messageId: 'm1', senderUid: BOB, text: 'pre-join', createdAtMs: 50},
+    {messageId: 'm2', senderUid: CAROL, text: 'blocked latest', createdAtMs: 300},
+  ];
+  assert.deepEqual(
+    selectVisibleConversationPreview(messages, 100, new Set([CAROL])),
+    {lastMessageAtMs: 0, lastMessagePreview: ''},
+  );
+});
+
+test('invite view shaping covers member-visible and invitee-facing shapes', () => {
+  assert.deepEqual(
+    toGroupChatInviteView('g1_bob', {
+      groupId: 'g1',
+      inviterUid: ALICE,
+      inviteeUid: BOB,
+      status: 'declined',
+      createdAt: {toMillis: () => 42},
+    }),
+    {
+      inviteId: 'g1_bob',
+      groupId: 'g1',
+      inviterUid: ALICE,
+      inviteeUid: BOB,
+      status: 'declined',
+      createdAtMs: 42,
+    },
+  );
+  assert.deepEqual(
+    toPendingGroupInviteView({
+      inviteId: 'g1_bob',
+      groupId: 'g1',
+      groupName: ' Weekend Crew ',
+      inviterDisplayName: ' Alice ',
+      createdAtMs: 99,
+    }),
+    {
+      inviteId: 'g1_bob',
+      groupId: 'g1',
+      groupName: 'Weekend Crew',
+      inviterDisplayName: 'Alice',
+      createdAtMs: 99,
+    },
+  );
+});
