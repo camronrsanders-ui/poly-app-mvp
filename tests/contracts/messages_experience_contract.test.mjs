@@ -36,6 +36,16 @@ test('Conversation Space preserves authoritative messaging and safety controls',
   assert.match(chat, /conversation-message-composer/);
 });
 
+test('Read acks are queued only from the visibility gate (observer audit)', () => {
+  // _queueMarkRead must be invoked only by MessageReadVisibilityGate's
+  // onBecameVisible callback: the two `_queueMarkRead(` occurrences in
+  // chat_screen.dart are the method definition and that single call site.
+  // A direct builder-path call — the regression the read-truthfulness fix
+  // removed — would add a third occurrence and a second doc.id call.
+  assert.equal((chat.match(/_queueMarkRead\(/g) ?? []).length, 2);
+  assert.equal((chat.match(/_queueMarkRead\(doc\.id\)/g) ?? []).length, 1);
+});
+
 test('Moments and Plans remain hidden until their explicit client gates are enabled', () => {
   assert.match(flags, /sharedMomentsEnabled = false/);
   assert.match(flags, /sharedPlansEnabled = false/);
