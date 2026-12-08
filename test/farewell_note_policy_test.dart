@@ -161,6 +161,11 @@ void main() {
         'fück', // precomposed u-umlaut (the TS comment's own case)
         'shït',
         'àsshole',
+        // Letterlike symbols whose NFKD output mixes an ASCII letter
+        // with a non-ASCII separator (the round-3 QA class).
+        '℃ock', // DEGREE CELSIUS -> '°c' + 'ock'
+        '℉uck', // DEGREE FAHRENHEIT -> '°f' + 'uck'
+        '℀unt', // ACCOUNT OF -> 'a/c', leaving the token 'cunt'
       ];
       for (final note in refused) {
         expect(
