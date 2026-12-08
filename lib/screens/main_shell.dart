@@ -96,7 +96,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   Timer? _presenceTimer;
   bool _appForegrounded = true;
 
-  PushNotificationService? _pushService;
   StreamSubscription<RemoteMessage>? _pushOpenedSubscription;
 
   static const _titles = [
@@ -158,7 +157,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   /// them rather than duplicating them.
   void _initPush() {
     final service = widget.pushService ?? PushNotificationService();
-    _pushService = service;
     unawaited(service.syncTokenIfPermitted());
     try {
       service.startTokenRefreshSync();
