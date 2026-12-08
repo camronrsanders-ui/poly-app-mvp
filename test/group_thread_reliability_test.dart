@@ -335,7 +335,7 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.people_alt_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Bailey'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Bailey'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(TextButton, 'Block'));
       await tester.pumpAndSettle();
@@ -353,8 +353,8 @@ void main() {
       // The roster no longer lists the blocked member either.
       await tester.tap(find.byIcon(Icons.people_alt_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Bailey'), findsNothing);
-      expect(find.text('Alice (you)'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Bailey'), findsNothing);
+      expect(find.widgetWithText(ListTile, 'Alice (you)'), findsOneWidget);
     },
   );
 
@@ -381,7 +381,7 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.people_alt_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Bailey'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Bailey'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(TextButton, 'Block'));
       await tester.pumpAndSettle();
@@ -395,8 +395,8 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.people_alt_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('Bailey'), findsNothing);
-      expect(find.text('Alice (you)'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Bailey'), findsNothing);
+      expect(find.widgetWithText(ListTile, 'Alice (you)'), findsOneWidget);
     },
   );
 
