@@ -434,6 +434,94 @@ export function applyLeaveGroup(
   };
 }
 
+export interface GroupAccountRemoval {
+  memberUids: string[];
+  memberJoinedAtMs: Record<string, number>;
+  creatorUid: string;
+  active: boolean;
+  disband: boolean;
+}
+
+// The member who has been in the group the longest: the earliest
+// join timestamp wins, and a tie breaks toward the lexicographically
+// smallest uid, so the choice is deterministic for a given roster.
+// A member with no join entry counts as joined at 0, matching
+// groupMemberJoinedAtMs (whose contract guarantees a current member
+// always has an entry). Returns null for an empty roster.
+export function selectGroupOwnershipSuccessor(
+  memberUids: readonly string[],
+  memberJoinedAtMs: Readonly<Record<string, number>>,
+): string | null {
+  let successor: string | null = null;
+  let successorJoinedAtMs = Number.POSITIVE_INFINITY;
+  for (const memberUid of memberUids) {
+    if (!memberUid) continue;
+    const joinedAtMs =
+      typeof memberJoinedAtMs[memberUid] === 'number'
+        ? memberJoinedAtMs[memberUid]
+        : 0;
+    if (
+      successor === null ||
+      joinedAtMs < successorJoinedAtMs ||
+      (joinedAtMs === successorJoinedAtMs && memberUid < successor)
+    ) {
+      successor = memberUid;
+      successorJoinedAtMs = joinedAtMs;
+    }
+  }
+  return successor;
+}
+
+// Applies an account deletion to a group's membership shape, under
+// the founder's 2026-12-08 ruling: groups live on, and ownership
+// passes to the longest-standing remaining member.
+//
+// - The departing account leaves the roster and the join map.
+// - If the departing account created the group and members remain,
+//   creatorUid moves to the longest-standing remaining member.
+// - If the departing account created the group and nobody remains,
+//   the group disbands (disband = true): the caller deletes the
+//   group doc and everything scoped to it.
+// - If the departing account was the last member of a group whose
+//   creator already left, the group closes (active = false),
+//   mirroring applyLeaveGroup's last-member-out rule.
+// A group NAME is the group's own content: it never changes here,
+// even when it happens to contain the creator's name.
+export function applyGroupAccountRemoval(
+  memberUids: readonly string[],
+  memberJoinedAtMs: Readonly<Record<string, number>>,
+  creatorUid: string,
+  departingUid: string,
+): GroupAccountRemoval {
+  const remaining = memberUids.filter(
+    (memberUid) => memberUid !== departingUid,
+  );
+  const joined: Record<string, number> = {};
+  for (const memberUid of remaining) {
+    const value = memberJoinedAtMs[memberUid];
+    if (typeof value === 'number') joined[memberUid] = value;
+  }
+  if (remaining.length === 0) {
+    return {
+      memberUids: remaining,
+      memberJoinedAtMs: joined,
+      creatorUid,
+      active: false,
+      disband: creatorUid === departingUid,
+    };
+  }
+  return {
+    memberUids: remaining,
+    memberJoinedAtMs: joined,
+    creatorUid:
+      creatorUid === departingUid
+        ? selectGroupOwnershipSuccessor(remaining, joined) ?? creatorUid
+        : creatorUid,
+    active: true,
+    disband: false,
+  };
+}
+
 export interface GroupConversationListItem {
   kind: 'group';
   conversationId: string;
