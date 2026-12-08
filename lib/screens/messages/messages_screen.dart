@@ -35,8 +35,7 @@ typedef OpenGroupConversationAction = Future<void> Function({
   required String circleName,
 });
 
-typedef GroupInviteListLoader = Future<List<GroupChatInviteSummary>>
-    Function();
+typedef GroupInviteListLoader = Future<List<GroupChatInviteSummary>> Function();
 
 typedef GroupInviteRespondAction = Future<void> Function({
   required String inviteId,
@@ -559,9 +558,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 children: [
                   Expanded(
                     child: _NewMessageAction(
-                      onPressed: _startingConversation
-                          ? null
-                          : _openNewMessagePicker,
+                      onPressed:
+                          _startingConversation ? null : _openNewMessagePicker,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
@@ -601,8 +599,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         child: _GroupInviteTile(
                           invite: invite,
                           onAccept: () => _respondToGroupInvite(invite, true),
-                          onDecline: () =>
-                              _respondToGroupInvite(invite, false),
+                          onDecline: () => _respondToGroupInvite(invite, false),
                         ),
                       ),
                   ],
@@ -625,8 +622,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   itemBuilder: (context, index) {
                     final profile = conversations[index];
                     if (profile['kind']?.toString() == 'group') {
-                      final rawGroupId =
-                          profile['groupId']?.toString() ?? '';
+                      final rawGroupId = profile['groupId']?.toString() ?? '';
                       final groupId = rawGroupId.isNotEmpty
                           ? rawGroupId
                           : profile['conversationId']?.toString() ?? '';
@@ -635,8 +631,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       }
                       final groupName =
                           profile['title']?.toString().trim() ?? '';
-                      final name =
-                          groupName.isEmpty ? 'Group chat' : groupName;
+                      final name = groupName.isEmpty ? 'Group chat' : groupName;
                       final preview = profile['lastMessagePreview']
                                   ?.toString()
                                   .trim()
@@ -1141,9 +1136,7 @@ class _GroupInviteTile extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.xxs),
                   Text(
-                    inviter.isEmpty
-                        ? 'Group invite'
-                        : 'Invited by $inviter',
+                    inviter.isEmpty ? 'Group invite' : 'Invited by $inviter',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(

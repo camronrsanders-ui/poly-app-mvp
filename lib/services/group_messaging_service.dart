@@ -428,8 +428,7 @@ class GroupMessagingService {
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
-        .map((item) =>
-            GroupChatInvite.fromMap(Map<String, dynamic>.from(item)))
+        .map((item) => GroupChatInvite.fromMap(Map<String, dynamic>.from(item)))
         .where((item) => item.inviteId.isNotEmpty)
         .toList(growable: false);
   }

@@ -152,8 +152,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
           ? await widget.invitesLoader!(widget.groupId)
           : widget.loader != null
               ? _invites
-              : await _serviceOrCreate
-                  .listGroupChatInvites(widget.groupId);
+              : await _serviceOrCreate.listGroupChatInvites(widget.groupId);
     } catch (_) {
       invites = _invites;
     }
@@ -368,9 +367,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
                       final uid = person['uid']?.toString() ?? '';
                       final rawName =
                           person['displayName']?.toString().trim() ?? '';
-                      final name = rawName.isEmpty
-                          ? 'Polycircle connection'
-                          : rawName;
+                      final name =
+                          rawName.isEmpty ? 'Polycircle connection' : rawName;
                       return CheckboxListTile(
                         value: selected.contains(uid),
                         title: Text(name),

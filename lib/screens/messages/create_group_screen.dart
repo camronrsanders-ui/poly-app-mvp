@@ -80,8 +80,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       _name.length <= 80 &&
       UgcTextPolicy.violationFor(_name) == null;
 
-  bool get _canCreate =>
-      _nameValid && _selected.isNotEmpty && !_creating;
+  bool get _canCreate => _nameValid && _selected.isNotEmpty && !_creating;
 
   Future<void> _create() async {
     if (!_canCreate) return;
@@ -184,8 +183,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                     child: Text('Could not load your connections.'),
                   );
                 }
-                final people =
-                    snapshot.data ?? const <Map<String, dynamic>>[];
+                final people = snapshot.data ?? const <Map<String, dynamic>>[];
                 if (people.isEmpty) {
                   return const Center(
                     child: Padding(
