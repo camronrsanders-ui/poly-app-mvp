@@ -160,7 +160,7 @@ void main() {
       expect(find.text('three'), findsOneWidget);
       // Oldest at the visual top, newest at the bottom; the three
       // same-timestamp messages order by id between them.
-      final dy = (String text) => tester.getTopLeft(find.text(text)).dy;
+      double dy(String text) => tester.getTopLeft(find.text(text)).dy;
       expect(dy('three') < dy('five oh'), isTrue);
       expect(dy('five oh') < dy('five a'), isTrue);
       expect(dy('five a') < dy('five b'), isTrue);
