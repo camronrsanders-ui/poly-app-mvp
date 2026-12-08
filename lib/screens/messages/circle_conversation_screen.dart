@@ -489,7 +489,6 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
     );
   }
 
-
   /// A successful block hides the member locally at once. The
   /// refresh that follows a block can fail transiently, and the
   /// retained last-good thread must never keep a blocked member's
@@ -754,8 +753,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
               : GroupThreadList(
                   messages: messages,
                   currentUid: _currentUid,
-                  senderNameFor: (senderUid) =>
-                      _senderName(senderUid, thread),
+                  senderNameFor: (senderUid) => _senderName(senderUid, thread),
                   hasMoreEarlier: _hasMoreEarlier,
                   loadingEarlier: _loadingEarlier,
                   earlierLoadFailed: _earlierLoadFailed,
