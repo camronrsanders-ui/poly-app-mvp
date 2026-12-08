@@ -119,6 +119,36 @@ test('the service forwards the client message id to both send callables', () => 
   assert.match(service, /sendGroupChatMessage\(\{[^}]*clientMessageId/);
 });
 
+test('a successful block hides the member locally before any refresh', () => {
+  for (const [label, source] of screens) {
+    assert.match(source, /void _forgetBlockedMember\(String uid\) \{/, label);
+    assert.match(
+      source,
+      /message\.senderUid != uid/,
+      `${label}: the local filter must drop the blocked member's messages`,
+    );
+    assert.match(
+      source,
+      /member\.uid != uid/,
+      `${label}: the local filter must drop the blocked member's roster entry`,
+    );
+    // The filter runs on block success, before the follow-up refresh
+    // whose transient failure would otherwise retain the member.
+    const blockSection =
+      source.match(
+        /Future<void> _blockMember\(GroupMember member\) async \{[\s\S]*?\n  \}/,
+      )?.[0] ?? '';
+    assert.ok(blockSection.length > 0, `${label}: _blockMember must be found`);
+    const forgetAt = blockSection.indexOf('_forgetBlockedMember(member.uid);');
+    const refreshAt = blockSection.indexOf('await _refresh();');
+    assert.ok(forgetAt >= 0, `${label}: _blockMember must apply the filter`);
+    assert.ok(
+      refreshAt > forgetAt,
+      `${label}: the local filter must run before the refresh`,
+    );
+  }
+});
+
 test('the backend dedupes sends carrying a client message id', () => {
   assert.match(groupMessaging, /function parseClientMessageId/);
   assert.match(groupMessaging, /cm_\[A-Za-z0-9_-\]\{8,96\}/);

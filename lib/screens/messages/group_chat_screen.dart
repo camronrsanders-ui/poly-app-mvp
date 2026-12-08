@@ -384,6 +384,32 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     );
   }
 
+  /// A successful block hides the member locally at once. The
+  /// refresh that follows a block can fail transiently, and the
+  /// retained last-good thread must never keep a blocked member's
+  /// messages or roster entry on screen while it waits for a read
+  /// to succeed — the block, not the next read, removes them.
+  void _forgetBlockedMember(String uid) {
+    final thread = _thread;
+    if (thread == null) return;
+    setState(() {
+      _thread = GroupChatThread(
+        groupId: thread.groupId,
+        groupName: thread.groupName,
+        memberCount: thread.memberCount,
+        messages: [
+          for (final message in thread.messages)
+            if (message.senderUid != uid) message,
+        ],
+        members: [
+          for (final member in thread.members)
+            if (member.uid != uid) member,
+        ],
+        hasMore: thread.hasMore,
+      );
+    });
+  }
+
   Future<void> _blockMember(GroupMember member) async {
     final name =
         member.displayName.isEmpty ? 'this member' : member.displayName;
@@ -419,6 +445,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       return;
     }
     if (!mounted) return;
+    _forgetBlockedMember(member.uid);
     Navigator.of(context).pop();
     _showMessage('Member blocked.');
     await _refresh();

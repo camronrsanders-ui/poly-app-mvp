@@ -53,6 +53,7 @@ Future<void> _pumpCircle(
   WidgetTester tester, {
   required CircleConversationLoader loader,
   CircleConversationSender? sender,
+  CircleConversationBlockAction? blockAction,
 }) async {
   _bigView(tester);
   await tester.pumpWidget(
@@ -64,6 +65,7 @@ Future<void> _pumpCircle(
         loader: loader,
         sender: sender ??
             ({required String circleId, required String text}) async {},
+        blockAction: blockAction,
       ),
     ),
   );
@@ -75,6 +77,7 @@ Future<void> _pumpGroup(
   required GroupChatLoader loader,
   GroupChatSender? sender,
   GroupChatInvitesLoader? invitesLoader,
+  GroupChatBlockAction? blockAction,
 }) async {
   _bigView(tester);
   await tester.pumpWidget(
@@ -87,6 +90,7 @@ Future<void> _pumpGroup(
         sender: sender ??
             ({required String groupId, required String text}) async {},
         invitesLoader: invitesLoader,
+        blockAction: blockAction,
       ),
     ),
   );
@@ -305,6 +309,94 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.text('Welcome in!'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'circle: a successful block hides the member locally even when '
+    'the follow-up refresh fails',
+    (tester) async {
+      var failReads = false;
+      await _pumpCircle(
+        tester,
+        loader: (_) async {
+          if (failReads) throw Exception('read unavailable');
+          return _circleThread([
+            _msg('m1', 'bailey', 'Welcome in!', 1000),
+            _msg('m2', 'alice', 'Glad to be here', 2000),
+          ]);
+        },
+        blockAction: (_) async {
+          failReads = true;
+        },
+      );
+
+      expect(find.text('Welcome in!'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.people_alt_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Bailey'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Block'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      // The follow-up refresh failed, so the retention banner is
+      // showing — but the blocked member's messages are already
+      // gone: the block itself removed them locally, not the read.
+      expect(find.text('Could not refresh'), findsOneWidget);
+      expect(find.text('Welcome in!'), findsNothing);
+      expect(find.text('Glad to be here'), findsOneWidget);
+
+      // The roster no longer lists the blocked member either.
+      await tester.tap(find.byIcon(Icons.people_alt_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Bailey'), findsNothing);
+      expect(find.text('Alice (you)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'group: a successful block hides the member locally even when '
+    'the follow-up refresh fails',
+    (tester) async {
+      var failReads = false;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          if (failReads) throw Exception('read unavailable');
+          return _groupThread([
+            _msg('m1', 'bailey', 'Welcome in!', 1000),
+            _msg('m2', 'alice', 'Glad to be here', 2000),
+          ]);
+        },
+        blockAction: (_) async {
+          failReads = true;
+        },
+      );
+
+      expect(find.text('Welcome in!'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.people_alt_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Bailey'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Block'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Could not refresh'), findsOneWidget);
+      expect(find.text('Welcome in!'), findsNothing);
+      expect(find.text('Glad to be here'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.people_alt_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Bailey'), findsNothing);
+      expect(find.text('Alice (you)'), findsOneWidget);
     },
   );
 
