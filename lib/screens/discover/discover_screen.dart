@@ -13,8 +13,11 @@ import '../../services/profile_media_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
+import '../../widgets/learn_entry_button.dart';
+import '../../widgets/safety_entry_button.dart';
 import '../../widgets/orbit_night_sky.dart';
 import '../profile/profile_detail_screen.dart';
+import '../learn/learn_screen.dart';
 import '../safety/safety_center_screen.dart';
 import 'shooting_star_review_screen.dart';
 
@@ -31,6 +34,7 @@ class DiscoverScreen extends StatefulWidget {
     this.profileImageBuilder,
     this.profilePhotosLoader,
     this.shootingStarRepository,
+    this.openLearnAction,
   });
 
   final DiscoverRepository? discovery;
@@ -44,6 +48,11 @@ class DiscoverScreen extends StatefulWidget {
   /// [PastConnectionsService.returnPassedProfile].
   final Future<void> Function(String uid)? returnPassedProfile;
   final ValueChanged<Map<String, dynamic>>? onViewProfile;
+
+  /// Overrides the header Learn entry's action in tests. Production
+  /// leaves this null: the entry pushes the Learn screen itself.
+  final VoidCallback? openLearnAction;
+
   final Widget Function(String uid)? profileImageBuilder;
   final Future<List<VisibleProfilePhoto>> Function(String uid)?
       profilePhotosLoader;
@@ -833,6 +842,19 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
+  void _openLearn() {
+    final injectedAction = widget.openLearnAction;
+    if (injectedAction != null) {
+      injectedAction();
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const LearnPage(),
+      ),
+    );
+  }
+
   Future<void> _retryLocation() async {
     if (_initializing) return;
     setState(() {
@@ -1089,6 +1111,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       data: AppTheme.dark,
       child: _DiscoverWorld(
         onOpenSafetyCenter: _openSafetyCenter,
+        onOpenLearn: _openLearn,
         distanceMiles: _distanceMiles,
         distanceBusy: _savingDistance,
         onChangeDistance: _showDistancePicker,
@@ -1277,6 +1300,7 @@ class _DiscoverDecisionLimitBanner extends StatelessWidget {
 class _DiscoverWorld extends StatelessWidget {
   const _DiscoverWorld({
     required this.onOpenSafetyCenter,
+    required this.onOpenLearn,
     required this.distanceMiles,
     required this.distanceBusy,
     required this.onChangeDistance,
@@ -1284,6 +1308,7 @@ class _DiscoverWorld extends StatelessWidget {
   });
 
   final VoidCallback onOpenSafetyCenter;
+  final VoidCallback onOpenLearn;
   final int distanceMiles;
   final bool distanceBusy;
   final VoidCallback onChangeDistance;
@@ -1395,21 +1420,40 @@ class _DiscoverWorld extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.xs),
-                      SizedBox.square(
-                        dimension: AppTheme.minimumTapTarget,
-                        child: IconButton(
-                          key: const ValueKey('discover-safety-center'),
-                          tooltip: 'Safety center',
-                          onPressed: onOpenSafetyCenter,
-                          style: IconButton.styleFrom(
-                            foregroundColor: semantic.textPrimary,
-                            backgroundColor:
-                                semantic.surfaceRaised.withValues(alpha: 0.72),
-                            side: BorderSide(color: semantic.border),
-                          ),
-                          icon: const Icon(Icons.shield_outlined),
-                        ),
+                    ],
+                  ),
+                ),
+                // Founder direction + refinement, 2026-12-07: the
+                // header carries BOTH labeled entries — Learn and
+                // Safety — high-contrast in the dark theme's
+                // textPrimary (0xFFF8F1FF, near-white) on the night
+                // sky, never muted purple-on-purple. They get their
+                // own row so the labels keep full width at 200%
+                // text scale instead of squeezing the title column.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.xs,
+                    AppSpacing.sm,
+                    AppSpacing.xs,
+                  ),
+                  child: Row(
+                    children: [
+                      LearnEntryButton(
+                        onPressed: onOpenLearn,
+                        foregroundColor: semantic.textPrimary,
+                        backgroundColor:
+                            semantic.surfaceRaised.withValues(alpha: 0.70),
+                        borderColor: semantic.borderStrong,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      SafetyEntryButton(
+                        key: const ValueKey('discover-safety-center'),
+                        onPressed: onOpenSafetyCenter,
+                        foregroundColor: semantic.textPrimary,
+                        backgroundColor:
+                            semantic.surfaceRaised.withValues(alpha: 0.70),
+                        borderColor: semantic.borderStrong,
                       ),
                     ],
                   ),
@@ -1677,13 +1721,21 @@ class _StateMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final semantic = PolycircleColors.of(context);
+    // Tighter vertical padding than the original card: the
+    // Discover header now also carries the labeled Learn/Safety
+    // entries row, and on a short viewport the state card's
+    // actions must stay on screen (they fell below the fold of
+    // an 800x600 test surface once the row was added).
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(AppSpacing.xl),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xl,
+          vertical: AppSpacing.xs,
+        ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 430),
           child: Container(
-            padding: const EdgeInsets.all(AppSpacing.xl),
+            padding: const EdgeInsets.all(AppSpacing.md),
             decoration: BoxDecoration(
               color: semantic.surfaceRaised.withValues(alpha: 0.84),
               borderRadius: BorderRadius.circular(AppRadius.xl),
@@ -1700,8 +1752,8 @@ class _StateMessage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  width: 72,
-                  height: 72,
+                  width: 64,
+                  height: 64,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,

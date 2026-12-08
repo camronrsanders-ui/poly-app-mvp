@@ -13,12 +13,15 @@ import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/celestial_portrait.dart';
+import '../../widgets/learn_entry_button.dart';
+import '../../widgets/safety_entry_button.dart';
 import '../../widgets/orbit_night_sky.dart';
 import '../../widgets/orbit_scene_motion.dart';
 import '../../widgets/polycircle_spatial_orbit.dart';
 import 'confirmed_connection_topology.dart';
 import '../messages/circle_conversation_screen.dart';
 import '../profile/profile_detail_screen.dart';
+import '../learn/learn_screen.dart';
 import '../safety/safety_center_screen.dart';
 import 'relationship_manager_screen.dart';
 
@@ -72,6 +75,7 @@ class MyCircleScreen extends StatefulWidget {
     this.loadSnapshot,
     this.loadVisiblePhotos,
     this.openSafetyAction,
+    this.openLearnAction,
     this.openManagerAction,
     this.openProfileAction,
     this.createCircleAction,
@@ -91,6 +95,7 @@ class MyCircleScreen extends StatefulWidget {
   final MyCircleSnapshotLoader? loadSnapshot;
   final MyCirclePhotosLoader? loadVisiblePhotos;
   final MyCircleAction? openSafetyAction;
+  final MyCircleAction? openLearnAction;
   final MyCircleAction? openManagerAction;
   final MyCircleProfileOpenAction? openProfileAction;
   final MyCircleCreateAction? createCircleAction;
@@ -1189,6 +1194,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       world: active,
       count: active.memberCount ?? active.people.length,
       onSafety: _openSafety,
+      onLearn: _openLearn,
       onManage: _openManager,
       onOpenCircleConversation: conversation,
       onInviteToCircle: invite,
@@ -1230,6 +1236,20 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const SafetyCenterScreen(),
+      ),
+    );
+  }
+
+  Future<void> _openLearn() async {
+    final injectedAction = widget.openLearnAction;
+    if (injectedAction != null) {
+      await injectedAction();
+      return;
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const LearnPage(),
       ),
     );
   }
@@ -1661,6 +1681,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           photoFuture: _photosFor(model.uid),
           onManage: _openManager,
           onSafety: _openSafety,
+          onLearn: _openLearn,
           onFindPeople: widget.onFindPeople,
           onCreateCircle: _creatingCircle ? null : _createCircle,
           worldDock: worlds.length > 1
@@ -3291,6 +3312,7 @@ class _SpatialHeader extends StatelessWidget {
     required this.world,
     required this.count,
     required this.onSafety,
+    required this.onLearn,
     required this.onManage,
     this.onOpenCircleConversation,
     this.onInviteToCircle,
@@ -3302,6 +3324,7 @@ class _SpatialHeader extends StatelessWidget {
   final _CircleWorld world;
   final int count;
   final VoidCallback onSafety;
+  final VoidCallback onLearn;
   final VoidCallback onManage;
   final VoidCallback? onOpenCircleConversation;
   final VoidCallback? onInviteToCircle;
@@ -3339,27 +3362,47 @@ class _SpatialHeader extends StatelessWidget {
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 6,
-            ),
-            decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              '$count',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
+          Flexible(
+            // The trailing controls wrap instead of overflowing:
+            // with both entries labeled (founder, 2026-12-07) the
+            // row no longer fits a 320px phone at 200% text scale
+            // on one line.
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
                   ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Safety center',
-            onPressed: onSafety,
-            icon: const Icon(
-              Icons.shield_outlined,
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                ),
+                // Founder direction + refinement, 2026-12-07: the
+                // labeled Learn and Safety entries sit in this
+                // header too, high-contrast in the scene theme's
+                // onSurface (near-white) on the night sky — never
+                // muted purple-on-purple.
+                LearnEntryButton(
+                  onPressed: onLearn,
+                  foregroundColor: colors.onSurface,
+                ),
+                SafetyEntryButton(
+                  onPressed: onSafety,
+                  foregroundColor: colors.onSurface,
+                ),
+              ],
             ),
           ),
           PopupMenuButton<String>(
@@ -4478,6 +4521,7 @@ class _EmptyUniverse extends StatelessWidget {
     required this.photoFuture,
     required this.onManage,
     required this.onSafety,
+    required this.onLearn,
     this.onFindPeople,
     this.onCreateCircle,
     this.worldDock,
@@ -4492,6 +4536,7 @@ class _EmptyUniverse extends StatelessWidget {
   final Future<List<VisibleProfilePhoto>> photoFuture;
   final VoidCallback onManage;
   final VoidCallback onSafety;
+  final VoidCallback onLearn;
   final VoidCallback? onFindPeople;
   final VoidCallback? onCreateCircle;
   final Widget? worldDock;
@@ -4515,15 +4560,22 @@ class _EmptyUniverse extends StatelessWidget {
         SafeArea(
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.topRight,
-                child: IconButton(
-                  onPressed: onSafety,
-                  tooltip: 'Safety center',
-                  icon: const Icon(
-                    Icons.shield_outlined,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  // Founder direction + refinement, 2026-12-07:
+                  // the labeled Learn and Safety entries sit in
+                  // this header too, high-contrast near-white
+                  // (the scene theme's onSurface) on the night sky.
+                  LearnEntryButton(
+                    onPressed: onLearn,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
                   ),
-                ),
+                  SafetyEntryButton(
+                    onPressed: onSafety,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ],
               ),
               if (worldDock != null) worldDock!,
               if (invites.isNotEmpty && onRespondInvite != null)
