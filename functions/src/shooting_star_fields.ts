@@ -26,27 +26,26 @@ export const SHOOTING_STAR_TTL_MS = 30 * 24 * 60 * 60_000;
 export const SHOOTING_STAR_INBOX_PAGE_SIZE = 50;
 export const SHOOTING_STAR_INBOX_SCAN_PAGES = 5;
 
-// The free tier: one shooting star per quota window.
-export const SHOOTING_STAR_FREE_LIMIT = 1;
-
 export interface ShootingStarAllowance {
   limit: number;
   windowMs: number;
 }
 
-export const FREE_SHOOTING_STAR_ALLOWANCE: ShootingStarAllowance = {
-  limit: SHOOTING_STAR_FREE_LIMIT,
-  windowMs: SHOOTING_STAR_QUOTA_WINDOW_MS,
-};
-
-// THE one place the shooting-star quota is resolved. The callables call
-// this and nothing else decides how many stars a member may send. Paid
-// subscriptions carry more stars: the entitlements build plugs tier
-// allowances in HERE (keyed off the member's resolved entitlement) —
-// until then every member resolves to the free allowance, because
-// billing is locked and no paid tier can exist yet.
-export function resolveShootingStarAllowance(): ShootingStarAllowance {
-  return FREE_SHOOTING_STAR_ALLOWANCE;
+// THE adapter between the tier-limits table and the star callables.
+// The quota NUMBER itself lives in exactly one place: the tier table
+// behind resolveTierLimits in monetization_entitlements.ts (X6) —
+// free tier: shootingStarsPerWeek = 1, plus = 5, premium = unlimited.
+// This function only translates that per-week count into the
+// allowance shape the star callables consume, over the rolling quota
+// window above; a null count (unlimited tier) stays unlimited. No
+// tier number is hard-coded here, so the table stays single-source.
+export function resolveShootingStarAllowance(limits: {
+  shootingStarsPerWeek: number | null;
+}): ShootingStarAllowance {
+  return {
+    limit: limits.shootingStarsPerWeek ?? Number.POSITIVE_INFINITY,
+    windowMs: SHOOTING_STAR_QUOTA_WINDOW_MS,
+  };
 }
 
 export type ShootingStarStatus = 'pending' | 'accepted' | 'declined';

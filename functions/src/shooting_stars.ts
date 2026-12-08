@@ -5,6 +5,8 @@ import {
   isActiveCompliantMember,
 } from './account_compliance';
 import {assertCanReceiveNewConnection} from './connection_eligibility';
+import {loadCallerTierLimits} from './entitlement_limits';
+import {resolveTierLimits} from './monetization_entitlements';
 import {pairIdFor} from './past_connection_fields';
 import {canViewOwnerProfile} from './profile_access';
 import {toProfileView} from './profile_view_fields';
@@ -22,8 +24,10 @@ import {
 // Shooting Stars callables (checklist D8/D9).
 //
 // A shooting star is the app's like / super-like: the sender spends
-// their star (quota resolved in ONE place — resolveShootingStarAllowance
-// in shooting_star_fields.ts), the recipient reviews the sender's
+// their star (the quota NUMBER resolves in ONE place — the tier-limits
+// table behind resolveTierLimits in monetization_entitlements.ts,
+// adapted by resolveShootingStarAllowance in shooting_star_fields.ts),
+// the recipient reviews the sender's
 // profile and chooses Connect or Pass. Accept forms the connection
 // through the EXISTING match machinery: the same like documents and the
 // same match document likeProfile creates, plus the conversation in the
@@ -156,7 +160,6 @@ export const sendShootingStar = onCall(
     ]);
     const nowMs = Date.now();
     const pair = pairId(uid, toUid);
-    const allowance = resolveShootingStarAllowance();
 
     const callerUserRef = db.collection('users').doc(uid);
     const targetUserRef = db.collection('users').doc(toUid);
@@ -167,6 +170,7 @@ export const sendShootingStar = onCall(
     const matchRef = db.collection('matches').doc(pair);
     const starRef = db.collection('shooting_stars').doc(pair);
     const quotaRef = db.collection('shooting_star_senders').doc(uid);
+    const billingRef = db.collection('_billing_entitlements').doc(uid);
     const ownPassRef = db.collection('profile_passes').doc(`${uid}_${toUid}`);
     const reversePassRef = db
       .collection('profile_passes')
@@ -183,6 +187,7 @@ export const sendShootingStar = onCall(
         match,
         starSnap,
         quotaSnap,
+        billingSnap,
         ownPass,
         reversePass,
       ] = await Promise.all([
@@ -195,9 +200,19 @@ export const sendShootingStar = onCall(
         tx.get(matchRef),
         tx.get(starRef),
         tx.get(quotaRef),
+        tx.get(billingRef),
         tx.get(ownPassRef),
         tx.get(reversePassRef),
       ]);
+
+      // The star quota resolves through the ONE tier-limits source
+      // (resolveTierLimits, X6): the free tier's shootingStarsPerWeek
+      // is 1. A star send is governed by this weekly quota alone — it
+      // never consumes a Discover decision; that counter is charged
+      // by passes and interests only.
+      const allowance = resolveShootingStarAllowance(
+        resolveTierLimits(billingSnap.data(), nowMs).limits,
+      );
 
       // The block surface closes the pair first, with one generic
       // refusal. A past pass by the target closes it the same way: a
@@ -528,7 +543,8 @@ export const listMyShootingStars = onCall(
       enforceRateLimit(uid, 'shooting_stars_list', 60, 60_000),
     ]);
     const nowMs = Date.now();
-    const allowance = resolveShootingStarAllowance();
+    const callerTier = await loadCallerTierLimits(db, uid);
+    const allowance = resolveShootingStarAllowance(callerTier.limits);
 
     const [sentSnapshot, quotaSnap] = await Promise.all([
       db

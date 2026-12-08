@@ -1,8 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  FREE_SHOOTING_STAR_ALLOWANCE,
-  SHOOTING_STAR_FREE_LIMIT,
   SHOOTING_STAR_INBOX_PAGE_SIZE,
   SHOOTING_STAR_INBOX_SCAN_PAGES,
   SHOOTING_STAR_QUOTA_WINDOW_MS,
@@ -12,12 +10,18 @@ const {
   resolveShootingStarAllowance,
   shootingStarQuotaVerdict,
 } = require('../lib/shooting_star_fields.js');
+const {limitsForTier} = require('../lib/monetization_entitlements.js');
+
+// The free allowance, resolved from the SINGLE source: the tier table
+// in monetization_entitlements.ts (free: shootingStarsPerWeek = 1).
+const FREE_SHOOTING_STAR_ALLOWANCE = resolveShootingStarAllowance(
+  limitsForTier('free'),
+);
 
 const NOW = 1_760_000_000_000;
 const DAY = 24 * 60 * 60_000;
 
 test('the named constants carry the founder numbers', () => {
-  assert.equal(SHOOTING_STAR_FREE_LIMIT, 1);
   assert.equal(SHOOTING_STAR_QUOTA_WINDOW_MS, 7 * DAY);
   assert.equal(SHOOTING_STAR_TTL_MS, 30 * DAY);
   assert.deepEqual(FREE_SHOOTING_STAR_ALLOWANCE, {
@@ -35,10 +39,29 @@ test('the inbox scan is bounded and can look past a full filtered page', () => {
   assert.ok(SHOOTING_STAR_INBOX_SCAN_PAGES >= 2);
 });
 
-test('the quota resolves in one place to the free allowance', () => {
-  // Billing is locked, so until the entitlements build plugs paid tiers
-  // into resolveShootingStarAllowance, every member gets the free one.
-  assert.deepEqual(resolveShootingStarAllowance(), FREE_SHOOTING_STAR_ALLOWANCE);
+test('the allowance adapter translates the tier table and nothing else', () => {
+  // Single-source check (X6): the numbers come from limitsForTier —
+  // free 1/week, plus 5/week, premium unlimited — and the adapter adds
+  // only the rolling 7-day window. If the table changes, these move.
+  assert.deepEqual(resolveShootingStarAllowance(limitsForTier('free')), {
+    limit: 1,
+    windowMs: 7 * DAY,
+  });
+  assert.deepEqual(resolveShootingStarAllowance(limitsForTier('plus')), {
+    limit: 5,
+    windowMs: 7 * DAY,
+  });
+  assert.deepEqual(resolveShootingStarAllowance(limitsForTier('premium')), {
+    limit: Number.POSITIVE_INFINITY,
+    windowMs: 7 * DAY,
+  });
+  // An unlimited allowance never refuses, however long the history.
+  const verdict = shootingStarQuotaVerdict(
+    [NOW - 1000, NOW - 2000, NOW - 3000],
+    resolveShootingStarAllowance(limitsForTier('premium')),
+    NOW,
+  );
+  assert.equal(verdict.allowed, true);
 });
 
 test('a first send inside the window is allowed', () => {

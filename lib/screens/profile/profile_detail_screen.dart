@@ -32,16 +32,16 @@ typedef ProfileVisiblePhotosLoader = Future<List<VisibleProfilePhoto>> Function(
 
 typedef ProfileEnsureConversation = Future<String> Function(String otherUid);
 
-typedef ProfileEndConnectionAction = Future<void> Function(
-  String otherUid, {
-  String? farewellNote,
-});
-
 typedef ProfileShootingStarAvailabilityLoader = Future<ShootingStarAvailability>
     Function(String otherUid);
 
 typedef ProfileShootingStarSender = Future<ShootingStarSendOutcome> Function(
     String otherUid);
+
+typedef ProfileEndConnectionAction = Future<void> Function(
+  String otherUid, {
+  String? farewellNote,
+});
 
 typedef ProfileOpenConversationAction = Future<void> Function({
   required String conversationId,
@@ -86,9 +86,9 @@ class ProfileDetailScreen extends StatefulWidget {
     ProfileEnsureConversation? ensureConversation,
     ProfileEndConnectionAction? endConnection,
     ProfileOpenConversationAction? openConversation,
+    ProfileViewRecorder? recordView,
     this.loadShootingStarAvailability,
     this.sendShootingStar,
-    ProfileViewRecorder? recordView,
   })  : _reportUser = reportUser,
         _loadCircle = loadCircle,
         _loadVisiblePhotos = loadVisiblePhotos,
@@ -210,11 +210,13 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     if (recordView != null && _uid.isNotEmpty) {
       recordView(_uid);
     }
+
     if (widget.showConnectAction &&
         !widget.isConfirmedConnection &&
         _uid.isNotEmpty) {
       unawaited(_loadStarAvailability());
     }
+  }
 
   /// Loads the shooting-star state for this profile. Any failure hides
   /// the action: an unconfirmed quota state is never rendered.
@@ -298,6 +300,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       label: Text(label),
     );
   }
+
 
   List<String> _strings(String key) {
     final raw = widget.profile[key];

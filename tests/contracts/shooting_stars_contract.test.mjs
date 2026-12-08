@@ -49,15 +49,28 @@ test('every Shooting Stars callable is App-Check protected and member-gated', ()
   }
 });
 
-test('the quota numbers live in shooting_star_fields.ts and resolve in ONE place', () => {
-  assert.match(fields, /SHOOTING_STAR_FREE_LIMIT = 1/);
+test('the quota number resolves through the ONE tier-limits source (X6)', () => {
+  // The window and TTL are the star feature's own constants.
   assert.match(fields, /SHOOTING_STAR_QUOTA_WINDOW_MS = 7 \* 24 \* 60 \* 60_000/);
   assert.match(fields, /SHOOTING_STAR_TTL_MS = 30 \* 24 \* 60 \* 60_000/);
+  // The fields module carries NO tier number of its own: it adapts
+  // the tier table's shootingStarsPerWeek count.
   assert.match(fields, /export function resolveShootingStarAllowance/);
-  // The callables consume the resolver; they never restate the numbers.
-  assert.match(stars, /resolveShootingStarAllowance\(\)/);
-  assert.doesNotMatch(stars, /SHOOTING_STAR_FREE_LIMIT/);
-  assert.doesNotMatch(stars, /7 \* 24/);
+  assert.match(fields, /shootingStarsPerWeek/);
+  assert.doesNotMatch(fields, /SHOOTING_STAR_FREE_LIMIT/);
+  assert.doesNotMatch(fields, /FREE_SHOOTING_STAR_ALLOWANCE/);
+  // Both quota consumers resolve through resolveTierLimits: the send
+  // path reads the caller's billing state inside its transaction, the
+  // list path through the shared loader.
+  assert.match(
+    stars,
+    /resolveShootingStarAllowance\(\s*resolveTierLimits\(billingSnap\.data\(\), nowMs\)\.limits,?\s*\)/,
+  );
+  assert.match(stars, /loadCallerTierLimits\(db, uid\)/);
+  assert.match(stars, /resolveShootingStarAllowance\(callerTier\.limits\)/);
+  // Ruling: a star send is governed by its weekly quota alone — it
+  // never consumes a Discover decision (passes/interests only).
+  assert.doesNotMatch(stars, /consumeDiscoverDecision/);
 });
 
 test('send counts the quota on SEND inside the transaction and never refunds it', () => {
