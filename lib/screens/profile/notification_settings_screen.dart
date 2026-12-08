@@ -8,8 +8,8 @@ import '../../services/push_notification_service.dart';
 typedef NotificationSettingsLoader = Future<MemberNotificationSettings>
     Function();
 
-typedef NotificationSettingsSaver = Future<MemberNotificationSettings>
-    Function(Map<String, bool> patch);
+typedef NotificationSettingsSaver = Future<MemberNotificationSettings> Function(
+    Map<String, bool> patch);
 
 typedef NotificationPermissionStatusLoader = Future<AuthorizationStatus>
     Function();
@@ -191,8 +191,7 @@ class _NotificationSettingsScreenState
               _toggleTile(
                 key: 'invitations',
                 title: 'Invitations',
-                subtitle:
-                    'Circle invitations, group invitations, and '
+                subtitle: 'Circle invitations, group invitations, and '
                     'reconnection requests',
                 value: settings.invitations,
               ),
