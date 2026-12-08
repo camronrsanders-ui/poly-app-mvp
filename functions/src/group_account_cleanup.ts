@@ -187,10 +187,27 @@ export const cleanupGroupDataForDeletingAccount = onDocumentUpdated(
     const writer = db.bulkWriter();
     const deletedPaths = new Set<string>();
 
+    // BulkWriter.close() resolves when the writer drains; it does
+    // NOT reject when an individual write fails permanently — in
+    // the Firestore client, a write's failure (after the writer's
+    // own retries) belongs to the promise that write returned. So
+    // every write's outcome is collected and checked explicitly
+    // below: a cleanup that silently lost a write would report
+    // success over a document that survived its owner's deletion.
+    const sweepOutcomes: Promise<unknown>[] = [];
+    const trackSweepWrite = (write: Promise<unknown>) => {
+      sweepOutcomes.push(
+        write.then(
+          () => null,
+          (error: unknown) => error,
+        ),
+      );
+    };
+
     const deleteDoc = (doc: FirebaseFirestore.DocumentSnapshot) => {
       if (!doc.exists || deletedPaths.has(doc.ref.path)) return;
       deletedPaths.add(doc.ref.path);
-      writer.delete(doc.ref);
+      trackSweepWrite(writer.delete(doc.ref));
     };
 
     for (const invite of incomingInvites.docs) deleteDoc(invite);
@@ -231,27 +248,67 @@ export const cleanupGroupDataForDeletingAccount = onDocumentUpdated(
       'list_group_invites',
       'leave_group_chat',
     ]) {
-      writer.delete(
-        db.collection('_rate_limits').doc(`group_${action}_${uid}`),
+      trackSweepWrite(
+        writer.delete(
+          db.collection('_rate_limits').doc(`group_${action}_${uid}`),
+        ),
       );
     }
 
     await writer.close();
 
-    // Only now — after the scoped sweep has committed — are the
-    // disbanding group docs themselves deleted. Until this point
-    // each one stayed discoverable through its creatorUid and its
-    // disbandPending marker, so a failure anywhere above leaves a
-    // state a later invocation can finish instead of orphans whose
-    // group doc is already gone. If this flush itself fails part
-    // way, the surviving marked docs are swept and deleted by the
-    // next invocation exactly the same way.
+    const sweepFailures = (await Promise.all(sweepOutcomes)).filter(
+      (outcome) => outcome !== null,
+    );
+    if (sweepFailures.length > 0) {
+      // Fail BEFORE any disbanded group doc is deleted. The
+      // disbandPending marker lives on that doc, and it is the only
+      // durable record that the group's scoped sweep is unfinished;
+      // deleting the doc anyway would orphan whichever message or
+      // invitation the failed write targeted. Throwing fails the
+      // invocation, and the trigger's platform retry replays the
+      // whole cleanup against the surviving marker.
+      throw new Error(
+        'group account cleanup: ' +
+          `${sweepFailures.length} sweep write(s) failed permanently; ` +
+          'failing the invocation so it is retried with the ' +
+          'disband markers intact',
+      );
+    }
+
+    // Only now — after the scoped sweep has verifiably committed —
+    // are the disbanding group docs themselves deleted. Until this
+    // point each one stayed discoverable through its creatorUid and
+    // its disbandPending marker, so a failure anywhere above leaves
+    // a state a later invocation can finish instead of orphans whose
+    // group doc is already gone. The deletion outcomes are checked
+    // the same way: if one fails, the invocation fails and the
+    // retry sweeps (idempotently) and deletes what remains.
     if (disbandedGroupIds.length > 0) {
       const groupWriter = db.bulkWriter();
+      const groupOutcomes: Promise<unknown>[] = [];
       for (const groupId of disbandedGroupIds) {
-        groupWriter.delete(db.collection('group_chats').doc(groupId));
+        groupOutcomes.push(
+          groupWriter
+            .delete(db.collection('group_chats').doc(groupId))
+            .then(
+              () => null,
+              (error: unknown) => error,
+            ),
+        );
       }
       await groupWriter.close();
+      const groupFailures = (await Promise.all(groupOutcomes)).filter(
+        (outcome) => outcome !== null,
+      );
+      if (groupFailures.length > 0) {
+        throw new Error(
+          'group account cleanup: ' +
+            `${groupFailures.length} group document deletion(s) ` +
+            'failed permanently; failing the invocation so it is ' +
+            'retried',
+        );
+      }
     }
   },
 );

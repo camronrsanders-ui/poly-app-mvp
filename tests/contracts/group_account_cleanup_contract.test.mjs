@@ -94,6 +94,28 @@ test('disband is two-phase and the trigger retries failed events', () => {
   );
 });
 
+test('sweep write outcomes are collected and gate the group deletion', () => {
+  // BulkWriter.close() never rejects in the Firestore client: a
+  // permanently failed write rejects only its own promise. The
+  // handler must collect those outcomes and fail the invocation
+  // before any disbanded group doc (and its marker) is deleted.
+  assert.match(cleanup, /sweepOutcomes/);
+  assert.match(cleanup, /Promise\.all\(sweepOutcomes\)/);
+  assert.match(cleanup, /sweep write\(s\) failed permanently/);
+  assert.match(cleanup, /groupOutcomes/);
+  assert.match(cleanup, /Promise\.all\(groupOutcomes\)/);
+  const sweepGate = cleanup.indexOf('sweepFailures.length > 0');
+  const groupDelete = cleanup.indexOf(
+    "collection('group_chats').doc(groupId)",
+    sweepGate,
+  );
+  assert.ok(sweepGate >= 0, 'the sweep failure gate must exist');
+  assert.ok(
+    groupDelete > sweepGate,
+    'no group document may be deleted before the sweep outcomes check',
+  );
+});
+
 test('group account cleanup removes every user-scoped group rate limit', () => {
   for (const action of [
     'list_conversations',
