@@ -1039,6 +1039,46 @@ void main() {
   );
 
   testWidgets(
+    'Circle creation at the tier limit shows the plain limit state',
+    (tester) async {
+      await pumpCircle(
+        tester,
+        loadConnections: () async => <Map<String, dynamic>>[
+          connection('alex', 'Alex'),
+        ],
+        createCircleAction: (name) async =>
+            throw const CircleCreationLimitException(2),
+      );
+
+      await tester.tap(find.text('New'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Circle name'),
+        'One Too Many',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Circle'));
+      await tester.pumpAndSettle();
+
+      // The limit renders as itself — not as a failure, and with no
+      // upgrade or buy action attached (billing is not enabled).
+      expect(
+        find.text('Free profiles can create 2 Circles.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Could not create that Circle'),
+        findsNothing,
+      );
+      expect(find.textContaining('Upgrade'), findsNothing);
+      expect(find.textContaining('Buy'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Owner invite sends the exact Circle and member IDs',
     (tester) async {
       String? invitedCircleId;

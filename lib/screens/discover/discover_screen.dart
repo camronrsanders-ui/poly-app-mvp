@@ -77,6 +77,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   bool _savingDistance = false;
   Object? _setupError;
   Object? _pageError;
+  bool _decisionLimitReached = false;
   DiscoverLocationStatus? _locationProblem;
 
   @override
@@ -417,6 +418,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         debugPrintStack(stackTrace: stackTrace);
       }
       if (!mounted) return;
+      if (error is DiscoverDecisionLimitException) {
+        setState(() => _decisionLimitReached = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You have reached the free Discover limit for now.'),
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not send interest right now.')),
       );
@@ -445,6 +455,15 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         debugPrintStack(stackTrace: stackTrace);
       }
       if (!mounted) return;
+      if (error is DiscoverDecisionLimitException) {
+        setState(() => _decisionLimitReached = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You have reached the free Discover limit for now.'),
+          ),
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not save that Pass right now.')),
       );
@@ -725,6 +744,10 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(0, AppSpacing.xxs, 0, AppSpacing.xl),
         children: [
+          if (_decisionLimitReached)
+            const _DiscoverDecisionLimitBanner(
+              key: ValueKey('discover-decision-limit'),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
             child: DecoratedBox(
@@ -909,6 +932,70 @@ class _DiscoverPagingMessage extends StatelessWidget {
                     child: Text(secondaryLabel!),
                   ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The free-tier Discover decision limit state (D10). Plain and honest:
+/// it says what paused and when it opens again, and it carries no action
+/// button — there is nothing to buy and nothing to retry, because
+/// browsing itself is never blocked. Decisions unlock on their own as
+/// the rolling 24-hour window moves.
+class _DiscoverDecisionLimitBanner extends StatelessWidget {
+  const _DiscoverDecisionLimitBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = PolycircleColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        AppSpacing.xs,
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        decoration: BoxDecoration(
+          color: semantic.surfaceRaised.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          border: Border.all(color: semantic.border),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .primary
+                    .withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              alignment: Alignment.center,
+              child: const Icon(
+                Icons.hourglass_top_rounded,
+                size: 20,
+                color: AppTheme.accentBlue,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                'You have reached the free Discover limit for now. '
+                'Passing and sending interest open up again as your '
+                '24-hour window moves — and you can keep browsing.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: semantic.textSecondary,
+                      height: 1.35,
+                    ),
+              ),
             ),
           ],
         ),

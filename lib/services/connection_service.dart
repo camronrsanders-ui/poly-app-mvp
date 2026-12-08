@@ -1,6 +1,22 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+/// The server refused to record a Discover decision (Pass or interest)
+/// because the caller reached their tier's rolling-24-hour decision
+/// limit. Browsing is unaffected — only recording further decisions
+/// pauses until the window moves. The UI renders this as a plain limit
+/// state, never as an error and never with a purchase prompt.
+class DiscoverDecisionLimitException implements Exception {
+  const DiscoverDecisionLimitException(this.limit);
+
+  /// The tier's decision limit inside the rolling 24 hours (interim 50
+  /// on the free tier; the server is the source of the number).
+  final int limit;
+
+  @override
+  String toString() => 'Discover decision limit reached.';
+}
+
 class ConnectionService {
   ConnectionService({
     FirebaseAuth? auth,
@@ -11,14 +27,38 @@ class ConnectionService {
   final FirebaseAuth _auth;
   final FirebaseFunctions _functions;
 
+  /// Translates the server's decision-limit refusal into the typed
+  /// exception the Discover UI renders as a limit state. Every other
+  /// functions error is rethrown untouched.
+  Never _throwForDecisionLimit(FirebaseFunctionsException error) {
+    final details = error.details;
+    final reason = details is Map ? details['reason'] : null;
+
+    if (error.code == 'failed-precondition' &&
+        reason == 'discover-decision-limit') {
+      final rawLimit = details is Map ? details['limit'] : null;
+
+      throw DiscoverDecisionLimitException(
+        rawLimit is num ? rawLimit.toInt() : 0,
+      );
+    }
+
+    throw error;
+  }
+
   Future<bool> likeUser(String toUid) async {
     final fromUid = _auth.currentUser?.uid;
     if (fromUid == null) throw StateError('No signed-in user.');
     if (fromUid == toUid) throw ArgumentError('You cannot like yourself.');
 
     final callable = _functions.httpsCallable('likeProfile');
-    final result = await callable.call<Map<String, dynamic>>({'toUid': toUid});
-    return result.data['matched'] == true;
+    try {
+      final result =
+          await callable.call<Map<String, dynamic>>({'toUid': toUid});
+      return result.data['matched'] == true;
+    } on FirebaseFunctionsException catch (error) {
+      _throwForDecisionLimit(error);
+    }
   }
 
   Future<void> passUser(String toUid) async {
@@ -27,9 +67,14 @@ class ConnectionService {
     if (fromUid == toUid) throw ArgumentError('You cannot pass yourself.');
 
     final callable = _functions.httpsCallable('passProfile');
-    final result = await callable.call<Map<String, dynamic>>({'toUid': toUid});
-    if (result.data['passed'] != true) {
-      throw StateError('Profile was not passed.');
+    try {
+      final result =
+          await callable.call<Map<String, dynamic>>({'toUid': toUid});
+      if (result.data['passed'] != true) {
+        throw StateError('Profile was not passed.');
+      }
+    } on FirebaseFunctionsException catch (error) {
+      _throwForDecisionLimit(error);
     }
   }
 

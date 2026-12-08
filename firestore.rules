@@ -433,5 +433,10 @@ service cloud.firestore {
     // checks are enforced by the check-in callables, never by client access.
     match /connection_check_ins/{conversationId} { allow read, write: if false; }
     match /_rate_limits/{docId} { allow read, write: if false; }
+    // Tier state and the Discover decision counter are trusted-backend-only:
+    // tier changes are ops-only writes, and clients must never read or forge
+    // either document.
+    match /_billing_entitlements/{uid} { allow read, write: if false; }
+    match /_discover_decisions/{uid} { allow read, write: if false; }
   }
 }
