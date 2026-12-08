@@ -160,6 +160,14 @@ test('conversation list previews are derived per viewer, never read from shared 
   // Mutation pin: the list path must derive each preview through the
   // visibility-filtered helper (join-forward + blocked set).
   assert.match(section, /selectVisibleConversationPreview\(/);
+  // The derivation must receive the viewer's OWN join cutoff and block
+  // set as its arguments — passing an empty or shared set would silently
+  // reintroduce the blocked-author preview leak with every other check
+  // green (mutation-verified 2026-12-07).
+  assert.match(
+    section,
+    /selectVisibleConversationPreview\([\s\S]*?joinedAtMs,\s*blockedUids,?\s*\)/,
+  );
   assert.match(section, /loadViewerBlockedUids\(db, uid\)/);
   assert.match(section, /membershipJoinedAtMs\(doc\.data\(\)\)/);
   // The shared metadata doc is not read by the list path at all.
