@@ -74,7 +74,13 @@ class _GateHarnessState extends State<_GateHarness> {
           ),
           Expanded(
             child: ListView.builder(
-              scrollCacheExtent: const ScrollCacheExtent.pixels(250),
+              // The replacement type (ScrollCacheExtent) does not
+              // resolve under the project's pinned Flutter SDK —
+              // the analyzer reports undefined_identifier at the use
+              // site — so the harness keeps cacheExtent, with the
+              // deprecation suppressed for this one test-only line.
+              // ignore: deprecated_member_use
+              cacheExtent: 250,
               itemCount: _ids.length,
               itemBuilder: (context, index) {
                 final id = _ids[index];
