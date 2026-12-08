@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../config/compliance_policy.dart';
 import '../../services/age_assurance_service.dart';
 import '../../services/compliance_service.dart';
+import '../../theme/app_theme.dart';
 
 typedef AdultSignalRequester = Future<AgeAssuranceResult> Function();
 
@@ -55,6 +56,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       final initial = DateTime(now.year - 25, now.month, now.day);
       selected = await showDatePicker(
         context: context,
+        builder: (context, child) => AppTheme.darkModal(child!),
         initialDate: _birthDate ?? initial,
         firstDate: DateTime(now.year - 120, 1, 1),
         lastDate: now,

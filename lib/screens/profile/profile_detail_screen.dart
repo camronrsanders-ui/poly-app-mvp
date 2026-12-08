@@ -5,6 +5,8 @@ import '../../services/connection_service.dart';
 import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/sky_app_bar.dart';
 import '../../widgets/why_our_worlds_cross.dart';
 import '../messages/chat_screen.dart';
 
@@ -242,7 +244,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         _text('displayName').isEmpty ? 'this connection' : _text('displayName');
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('End connection?'),
         content: Text(
           'Ending your connection with $name will close the conversation and '
@@ -259,7 +261,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             child: const Text('End connection'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
     setState(() => _acting = true);
@@ -289,7 +291,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     if (_uid.isEmpty || _acting) return;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppTheme.darkModal(AlertDialog(
         title: const Text('Block this person?'),
         content: const Text(
           'They will no longer be able to interact with you. Any existing match, chat access, and private-media sharing are revoked.',
@@ -304,7 +306,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             child: const Text('Block'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
 
@@ -345,7 +347,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
     final submitted = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
+      builder: (context) => AppTheme.darkModal(StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: const Text('Report profile'),
           content: Column(
@@ -392,7 +394,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
 
     final detailText = detailsText.trim();
@@ -541,7 +543,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   Widget build(BuildContext context) {
     if (_uid.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Profile')),
+        appBar: SkyAppBar(title: const Text('Profile')),
         body: const Center(child: Text('This profile is unavailable.')),
       );
     }
@@ -566,7 +568,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     final interests = _strings('interests');
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: SkyAppBar(
         title: Text(displayName),
         actions: [
           PopupMenuButton<String>(

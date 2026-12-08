@@ -8,6 +8,7 @@ import '../../services/group_messaging_service.dart';
 import '../../services/safety_service.dart';
 import '../../services/ugc_text_policy.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'chat_screen.dart';
 import 'group_thread_widgets.dart';
 
@@ -259,7 +260,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         member.displayName.isEmpty ? 'this member' : member.displayName;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppTheme.darkModal(AlertDialog(
         title: Text('Block $name?'),
         content: const Text(
           'They will no longer be visible to you here, and you will '
@@ -275,7 +276,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
             child: const Text('Block'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
     try {
@@ -297,7 +298,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   Future<void> _leaveGroup() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppTheme.darkModal(AlertDialog(
         title: const Text('Leave this group?'),
         content: const Text(
           'You will lose access to this group chat right away. '
@@ -313,7 +314,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
             child: const Text('Leave group'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
     try {
@@ -350,7 +351,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     final selected = <String>{};
     final chosen = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext) => AppTheme.darkModal(StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
           title: const Text('Invite connections'),
           content: candidates.isEmpty
@@ -398,7 +399,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
             ),
           ],
         ),
-      ),
+      )),
     );
     if (chosen != true || selected.isEmpty || !mounted) return;
     try {
@@ -428,7 +429,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       context: context,
       useSafeArea: true,
       builder: (sheetContext) {
-        return SafeArea(
+        final sheet = SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -536,6 +537,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
             ],
           ),
         );
+        return AppTheme.darkModal(sheet);
       },
     );
   }
@@ -577,7 +579,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     final title = _thread?.groupName ?? widget.groupName ?? 'Group chat';
     final memberCount = _thread?.memberCount ?? 0;
     return Scaffold(
-      appBar: AppBar(
+      appBar: SkyAppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,

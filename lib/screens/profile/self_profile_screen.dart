@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../services/circle_view_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/profile_service.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'profile_photos_screen.dart';
 import 'profile_screen.dart';
 
@@ -199,7 +200,7 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('Edit profile')),
+            appBar: SkyAppBar(title: const Text('Edit profile')),
             body: const ProfileScreen(),
           ),
         ),

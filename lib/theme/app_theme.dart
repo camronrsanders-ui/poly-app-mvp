@@ -197,6 +197,16 @@ class AppTheme {
         semantic: PolycircleColors.dark,
       );
 
+  /// The single forced-dark treatment for modal content (Cycle 4 §3.2
+  /// rule 2). Dialog and bottom-sheet builders wrap their content in
+  /// this so the whole modal subtree — text, fields, tiles, buttons —
+  /// resolves the dark surface tokens, whichever screen summoned the
+  /// modal and whichever app theme is active. Menus cannot be wrapped
+  /// at a call site; they are pinned by popupMenuTheme in _build. The
+  /// date/time pickers take a builder parameter and wrap with this same
+  /// helper at their call sites.
+  static Widget darkModal(Widget child) => Theme(data: dark, child: child);
+
   static ThemeData _build({
     required Brightness brightness,
     required PolycircleColors semantic,
@@ -221,6 +231,18 @@ class AppTheme {
     );
 
     final typography = _typography(semantic);
+
+    // Cycle 4 §3.2 rule 2: one dialog/sheet/menu theme, consumed
+    // app-wide. Modal chrome always wears the DARK surface tokens, in
+    // both app themes — a dialog summoned from a light screen and one
+    // summoned over the dark orbit render identically, and no
+    // light/white modal surface exists anywhere. In the dark build
+    // these values equal the semantic tokens, so dark mode is
+    // unchanged; in the light build they replace the white modal
+    // surfaces. Content-level theming for dialogs and sheets is
+    // completed by AppTheme.darkModal at the call sites.
+    const overlay = PolycircleColors.dark;
+    final overlayTypography = _typography(overlay);
     final rounded16 = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppRadius.md),
     );
@@ -388,20 +410,48 @@ class AppTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: semantic.surface,
+        backgroundColor: overlay.surface,
         surfaceTintColor: Colors.transparent,
         elevation: AppElevation.high,
-        shadowColor: semantic.shadow,
+        shadowColor: overlay.shadow,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.xl),
-          side: BorderSide(color: semantic.border),
+          side: BorderSide(color: overlay.border),
         ),
-        titleTextStyle: typography.headlineSmall?.copyWith(
-          color: semantic.textPrimary,
+        titleTextStyle: overlayTypography.headlineSmall?.copyWith(
+          color: overlay.textPrimary,
           fontWeight: FontWeight.w800,
         ),
-        contentTextStyle: typography.bodyMedium?.copyWith(
-          color: semantic.textSecondary,
+        contentTextStyle: overlayTypography.bodyMedium?.copyWith(
+          color: overlay.textSecondary,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: overlay.surface,
+        modalBackgroundColor: overlay.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: AppElevation.high,
+        modalElevation: AppElevation.high,
+        shadowColor: overlay.shadow,
+        dragHandleColor: overlay.borderStrong,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppRadius.xl),
+          ),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: overlay.surfaceRaised,
+        surfaceTintColor: Colors.transparent,
+        elevation: AppElevation.high,
+        shadowColor: overlay.shadow,
+        iconColor: overlay.textPrimary,
+        textStyle: overlayTypography.bodyLarge?.copyWith(
+          color: overlay.textPrimary,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          side: BorderSide(color: overlay.border),
         ),
       ),
       appBarTheme: AppBarTheme(
