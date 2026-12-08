@@ -677,7 +677,7 @@ export const deleteMyAccount = onCall(
         incomingBlocks, privateMedia, grantsOwned, grantsReceived, requestsFrom,
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
-        discoverSessionsContainingMember, endedConnections,
+        discoverSessionsContainingMember, endedConnections, shootingStars,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -704,6 +704,7 @@ export const deleteMyAccount = onCall(
         db.collection('profile_media').where('ownerUid', '==', uid).get(),
         db.collection('_discover_sessions').where('candidateUids', 'array-contains', uid).get(),
         db.collection('ended_connections').where('participantUids', 'array-contains', uid).get(),
+        db.collection('shooting_stars').where('participantUids', 'array-contains', uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -749,6 +750,11 @@ export const deleteMyAccount = onCall(
       // farewell-note text/UID and any pending reconnection request
       // involving them; neither may outlive the account.
       deleteDocs(endedConnections.docs);
+      // Shooting Stars (D8/D9) are pair state too: every star the
+      // account sent or received dies with it, and the sender quota
+      // document must not outlive the account either.
+      deleteDocs(shootingStars.docs);
+      writer.delete(db.collection('shooting_star_senders').doc(uid));
 
       // Check-ins are present-tense only (Phase 2 spec §3.3): every
       // conversation this account belongs to loses its check-in doc in

@@ -1,0 +1,104 @@
+// Shooting Stars — pure state, quota, and vocabulary (checklist D8/D9).
+//
+// A shooting star is Poly Circle's like / super-like: one member sends a
+// star to someone they want to connect with; the recipient reviews the
+// sender's profile and chooses Connect or Pass. This module holds the
+// pure logic only — the callables live in shooting_stars.ts and consume
+// these helpers; nothing here touches Firestore.
+//
+// A star is NOT a relationship claim (§2D): it never appears on planets
+// or in the orbit, and nothing about it is projected to third parties.
+
+// How long a sent star counts against the sender's quota. The quota is
+// charged on SEND and is never refunded — not by a decline, not by an
+// expiry, not by a block. Only time returns a star.
+export const SHOOTING_STAR_QUOTA_WINDOW_MS = 7 * 24 * 60 * 60_000;
+
+// How long a pending star waits for an answer before it expires.
+export const SHOOTING_STAR_TTL_MS = 30 * 24 * 60 * 60_000;
+
+// The free tier: one shooting star per quota window.
+export const SHOOTING_STAR_FREE_LIMIT = 1;
+
+export interface ShootingStarAllowance {
+  limit: number;
+  windowMs: number;
+}
+
+export const FREE_SHOOTING_STAR_ALLOWANCE: ShootingStarAllowance = {
+  limit: SHOOTING_STAR_FREE_LIMIT,
+  windowMs: SHOOTING_STAR_QUOTA_WINDOW_MS,
+};
+
+// THE one place the shooting-star quota is resolved. The callables call
+// this and nothing else decides how many stars a member may send. Paid
+// subscriptions carry more stars: the entitlements build plugs tier
+// allowances in HERE (keyed off the member's resolved entitlement) —
+// until then every member resolves to the free allowance, because
+// billing is locked and no paid tier can exist yet.
+export function resolveShootingStarAllowance(): ShootingStarAllowance {
+  return FREE_SHOOTING_STAR_ALLOWANCE;
+}
+
+export type ShootingStarStatus = 'pending' | 'accepted' | 'declined';
+
+export type ShootingStarEffectiveState =
+  | 'pending'
+  | 'accepted'
+  | 'declined'
+  | 'expired';
+
+export interface ShootingStarData {
+  fromUid: string;
+  toUid: string;
+  status: ShootingStarStatus;
+  createdAtMs: number;
+  expiresAtMs: number;
+  respondedAtMs: number | null;
+}
+
+// The state everyone reads: a stored 'pending' whose deadline has
+// passed IS expired, whether or not any writer has marked it so.
+export function effectiveShootingStarState(
+  star: Pick<ShootingStarData, 'status' | 'expiresAtMs'>,
+  nowMs: number,
+): ShootingStarEffectiveState {
+  if (star.status !== 'pending') return star.status;
+  return nowMs >= star.expiresAtMs ? 'expired' : 'pending';
+}
+
+// Keeps only the sends still inside the rolling quota window, oldest
+// first. A send exactly one window old no longer counts.
+export function pruneSentAtMs(
+  sentAtMs: readonly number[],
+  windowMs: number,
+  nowMs: number,
+): number[] {
+  return sentAtMs
+    .filter((value) => Number.isFinite(value) && nowMs - value < windowMs)
+    .sort((a, b) => a - b);
+}
+
+export interface ShootingStarQuotaVerdict {
+  allowed: boolean;
+  sentInWindow: number;
+  // When the next star returns: the moment the oldest in-window send
+  // ages out. Null when a star is available right now.
+  nextFreeStarAtMs: number | null;
+}
+
+export function shootingStarQuotaVerdict(
+  sentAtMs: readonly number[],
+  allowance: ShootingStarAllowance,
+  nowMs: number,
+): ShootingStarQuotaVerdict {
+  const inWindow = pruneSentAtMs(sentAtMs, allowance.windowMs, nowMs);
+  if (inWindow.length < allowance.limit) {
+    return {allowed: true, sentInWindow: inWindow.length, nextFreeStarAtMs: null};
+  }
+  return {
+    allowed: false,
+    sentInWindow: inWindow.length,
+    nextFreeStarAtMs: inWindow[0] + allowance.windowMs,
+  };
+}

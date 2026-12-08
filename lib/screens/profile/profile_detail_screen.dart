@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../services/circle_view_service.dart';
@@ -5,6 +7,7 @@ import '../../services/connection_service.dart';
 import '../../services/messaging_service.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/safety_service.dart';
+import '../../services/shooting_star_service.dart';
 import '../../widgets/why_our_worlds_cross.dart';
 import '../messages/chat_screen.dart';
 
@@ -27,6 +30,12 @@ typedef ProfileEnsureConversation = Future<String> Function(String otherUid);
 
 typedef ProfileEndConnectionAction = Future<void> Function(String otherUid);
 
+typedef ProfileShootingStarAvailabilityLoader
+    = Future<ShootingStarAvailability> Function(String otherUid);
+
+typedef ProfileShootingStarSender = Future<ShootingStarSendOutcome> Function(
+    String otherUid);
+
 typedef ProfileOpenConversationAction = Future<void> Function({
   required String conversationId,
   required String otherUid,
@@ -39,6 +48,8 @@ class ProfileDetailScreen extends StatefulWidget {
     required this.profile,
     this.showConnectAction = true,
     this.isConfirmedConnection = false,
+    this.loadShootingStarAvailability,
+    this.sendShootingStar,
   })  : _reportUser = null,
         _loadCircle = null,
         _loadVisiblePhotos = null,
@@ -59,6 +70,8 @@ class ProfileDetailScreen extends StatefulWidget {
     ProfileEnsureConversation? ensureConversation,
     ProfileEndConnectionAction? endConnection,
     ProfileOpenConversationAction? openConversation,
+    this.loadShootingStarAvailability,
+    this.sendShootingStar,
   })  : _reportUser = reportUser,
         _loadCircle = loadCircle,
         _loadVisiblePhotos = loadVisiblePhotos,
@@ -78,6 +91,13 @@ class ProfileDetailScreen extends StatefulWidget {
   /// conversation are indistinguishable that way. Only a confirmed
   /// connection sees the Message and End connection actions.
   final bool isConfirmedConnection;
+
+  /// Shooting Stars (D8): the send action on a not-yet-connected
+  /// profile. Null loaders fall back to the real service; any load
+  /// failure hides the action rather than showing an unconfirmed
+  /// quota state.
+  final ProfileShootingStarAvailabilityLoader? loadShootingStarAvailability;
+  final ProfileShootingStarSender? sendShootingStar;
   final ProfileReportAction? _reportUser;
   final ProfileCircleLoader? _loadCircle;
   final ProfileVisiblePhotosLoader? _loadVisiblePhotos;
@@ -99,6 +119,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   late Future<List<VisibleProfilePhoto>> _photoFuture;
   late final Future<List<Map<String, dynamic>>> _circleFuture;
   bool _acting = false;
+  ShootingStarAvailability? _starAvailability;
+  bool _starActing = false;
 
   ConnectionService get _connections =>
       _connectionService ??= ConnectionService();
@@ -156,6 +178,95 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     _circleFuture = _uid.isEmpty
         ? Future.value(const <Map<String, dynamic>>[])
         : _loadCircle(_uid);
+
+    if (widget.showConnectAction &&
+        !widget.isConfirmedConnection &&
+        _uid.isNotEmpty) {
+      unawaited(_loadStarAvailability());
+    }
+  }
+
+  /// Loads the shooting-star state for this profile. Any failure hides
+  /// the action: an unconfirmed quota state is never rendered.
+  Future<void> _loadStarAvailability() async {
+    try {
+      final loader = widget.loadShootingStarAvailability ??
+          ShootingStarService().loadAvailabilityFor;
+      final availability = await loader(_uid);
+      if (!mounted) return;
+      setState(() => _starAvailability = availability);
+    } catch (_) {
+      // Hidden on failure by design (see the field documentation).
+    }
+  }
+
+  Future<void> _shootStar() async {
+    if (_uid.isEmpty || _starActing) return;
+    setState(() => _starActing = true);
+    try {
+      final sender = widget.sendShootingStar ?? ShootingStarService().sendStar;
+      final outcome = await sender(_uid);
+      if (!mounted) return;
+      setState(() {
+        _starAvailability = ShootingStarAvailability(
+          state: ShootingStarButtonState.spent,
+          nextFreeStarAtMs: outcome.nextFreeStarAtMs,
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Shooting star sent.')),
+      );
+    } on ShootingStarQuotaSpentException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _starAvailability = ShootingStarAvailability(
+          state: ShootingStarButtonState.spent,
+          nextFreeStarAtMs: error.nextFreeStarAtMs,
+        );
+      });
+      final label = error.nextFreeStarAtMs == null
+          ? null
+          : shootingStarDateLabel(error.nextFreeStarAtMs!);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            label == null
+                ? 'You have already sent your free shooting star for now.'
+                : 'Your next free shooting star arrives $label.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not send a shooting star right now.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _starActing = false);
+    }
+  }
+
+  Widget _shootingStarButton() {
+    final availability = _starAvailability;
+    if (availability == null) return const SizedBox.shrink();
+    final label = switch (availability.state) {
+      ShootingStarButtonState.available => 'Send a Shooting Star',
+      ShootingStarButtonState.pending => 'Shooting star sent',
+      ShootingStarButtonState.spent => availability.nextFreeStarAtMs == null
+          ? 'Shooting star used this week'
+          : 'Next free star '
+              '${shootingStarDateLabel(availability.nextFreeStarAtMs!)}',
+    };
+    final enabled =
+        availability.state == ShootingStarButtonState.available && !_starActing;
+    return OutlinedButton.icon(
+      key: const ValueKey('profile-shoot-star'),
+      onPressed: enabled ? _shootStar : null,
+      icon: const Icon(Icons.star_rounded, size: 18),
+      label: Text(label),
+    );
   }
 
   List<String> _strings(String key) {
@@ -752,6 +863,10 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
               icon: const Icon(Icons.favorite_border),
               label: Text(_acting ? 'Please wait…' : 'Send interest'),
             ),
+            if (_starAvailability != null) ...[
+              const SizedBox(height: 12),
+              _shootingStarButton(),
+            ],
           ],
           const SizedBox(height: 28),
         ],

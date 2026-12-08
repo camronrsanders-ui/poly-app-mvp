@@ -1,0 +1,445 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:polycircle/screens/discover/discover_screen.dart';
+import 'package:polycircle/screens/discover/shooting_star_review_screen.dart';
+import 'package:polycircle/screens/profile/profile_detail_screen.dart';
+import 'package:polycircle/services/discover_location_service.dart';
+import 'package:polycircle/services/discovery_service.dart';
+import 'package:polycircle/services/profile_media_service.dart';
+import 'package:polycircle/services/shooting_star_service.dart';
+import 'package:polycircle/widgets/shooting_star_flight.dart';
+
+Map<String, dynamic> _profile(int index) => {
+      'uid': 'profile-$index',
+      'displayName': 'Profile $index',
+      'age': 25 + index,
+      'city': 'Fictional City',
+      'region': 'FC',
+      'headline': 'An emulator-safe nearby world',
+      'intentionTags': ['Friendship', 'Dating'],
+    };
+
+class _FakeDiscoverRepository implements DiscoverRepository {
+  @override
+  Future<DiscoverPage> loadCandidates({
+    int limit = discoverPageSize,
+    String? cursor,
+  }) async {
+    return DiscoverPage(
+      profiles: [_profile(0), _profile(1)],
+      nextCursor: null,
+      hasMore: false,
+    );
+  }
+
+  @override
+  Future<int> loadDistanceMiles() async => 20;
+
+  @override
+  Future<void> saveDistanceMiles(int distanceMiles) async {}
+
+  @override
+  Future<void> updateLocation({
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required DateTime observedAt,
+  }) async {}
+}
+
+class _FakeLocationProvider implements DiscoverLocationProvider {
+  @override
+  Future<void> openSettings(DiscoverLocationStatus status) async {}
+
+  @override
+  Future<DiscoverLocationOutcome> requestCurrentLocation() async {
+    return DiscoverLocationOutcome(
+      DiscoverLocationStatus.ready,
+      sample: DiscoverLocationSample(
+        latitude: 12.3456,
+        longitude: -45.6789,
+        accuracyMeters: 250,
+        observedAt: DateTime.now(),
+      ),
+    );
+  }
+}
+
+class _FakeShootingStarRepository implements ShootingStarRepository {
+  _FakeShootingStarRepository(this.inbox);
+
+  ShootingStarInbox inbox;
+  final List<String> sentTo = [];
+  final List<(String, bool)> responses = [];
+  int inboxLoads = 0;
+
+  @override
+  Future<ShootingStarInbox> loadInbox() async {
+    inboxLoads++;
+    return inbox;
+  }
+
+  @override
+  Future<ShootingStarSendOutcome> sendStar(String toUid) async {
+    sentTo.add(toUid);
+    return const ShootingStarSendOutcome(
+      expiresAtMs: 999,
+      nextFreeStarAtMs: null,
+    );
+  }
+
+  @override
+  Future<void> respondToStar(String otherUid, {required bool accept}) async {
+    responses.add((otherUid, accept));
+    inbox = ShootingStarInbox(
+      received: const [],
+      sent: inbox.sent,
+      quota: inbox.quota,
+    );
+  }
+}
+
+ShootingStarInbox _inbox({
+  List<ShootingStarReceived> received = const [],
+  List<ShootingStarSent> sent = const [],
+  int sentInWindow = 0,
+  int? nextFreeStarAtMs,
+}) {
+  return ShootingStarInbox(
+    received: received,
+    sent: sent,
+    quota: ShootingStarQuota(
+      limit: 1,
+      windowMs: 7 * 24 * 60 * 60 * 1000,
+      sentInWindow: sentInWindow,
+      nextFreeStarAtMs: nextFreeStarAtMs,
+    ),
+  );
+}
+
+ShootingStarReceived _receivedStar() {
+  return ShootingStarReceived(
+    fromUid: 'sender-1',
+    displayName: 'Sender One',
+    createdAtMs: 1000,
+    expiresAtMs: 2000,
+    profile: {
+      'uid': 'sender-1',
+      'displayName': 'Sender One',
+      'age': 31,
+      'city': 'Fictional City',
+      'bio': 'Here for the long conversation.',
+      'relationshipStructure': 'Polyamorous',
+      'intentionTags': ['Dating'],
+      'interests': ['Books'],
+    },
+  );
+}
+
+Widget _discoverApp(_FakeShootingStarRepository stars) {
+  return MaterialApp(
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      child: child!,
+    ),
+    home: Scaffold(
+      body: DiscoverScreen(
+        discovery: _FakeDiscoverRepository(),
+        locationProvider: _FakeLocationProvider(),
+        locationSession: DiscoverLocationSession(),
+        likeUser: (_) async => false,
+        passUser: (_) async {},
+        onViewProfile: (_) {},
+        profileImageBuilder: (_) => const ColoredBox(color: Colors.deepPurple),
+        shootingStarRepository: stars,
+      ),
+    ),
+  );
+}
+
+void main() {
+  testWidgets('send action is available, sends, then shows sent state',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(_inbox());
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(button, findsOneWidget);
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
+    expect(
+      tester.widget<OutlinedButton>(button).onPressed,
+      isNotNull,
+    );
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(stars.sentTo, ['profile-0']);
+    expect(find.text('Shooting star sent to Profile 0.'), findsOneWidget);
+    expect(find.text('Shooting star sent'), findsOneWidget);
+    expect(
+      tester.widget<OutlinedButton>(button).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('spent quota disables the action and names the return date',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const nextFree = 1797000000000;
+    final stars = _FakeShootingStarRepository(
+      _inbox(sentInWindow: 1, nextFreeStarAtMs: nextFree),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(button, findsOneWidget);
+    expect(
+      find.text('Next free star ${shootingStarDateLabel(nextFree)}'),
+      findsOneWidget,
+    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+
+    await tester.tap(button, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(stars.sentTo, isEmpty);
+  });
+
+  testWidgets('a pending star to the focused person shows the sent state',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(
+        sent: const [
+          ShootingStarSent(
+            toUid: 'profile-0',
+            displayName: 'Profile 0',
+            state: ShootingStarSentState.pending,
+            createdAtMs: 1000,
+            expiresAtMs: 2000,
+          ),
+        ],
+        sentInWindow: 1,
+        nextFreeStarAtMs: 1797000000000,
+      ),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(find.text('Shooting star sent'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+  });
+
+  testWidgets('the banner opens the review and Connect answers the star',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('discover-shooting-stars-banner'));
+    expect(banner, findsOneWidget);
+    expect(find.text('A shooting star is waiting for you'), findsOneWidget);
+
+    await tester.tap(banner);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ShootingStarReviewScreen), findsOneWidget);
+    expect(find.text('Sender One, 31'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('shooting-star-connect')));
+    await tester.pumpAndSettle();
+
+    expect(stars.responses, [('sender-1', true)]);
+    expect(find.byType(ShootingStarReviewScreen), findsNothing);
+    expect(find.text('You connected 🎉'), findsOneWidget);
+    expect(banner, findsNothing);
+  });
+
+  testWidgets('Pass answers silently and asks nothing further',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: ShootingStarReviewScreen(
+          star: _receivedStar(),
+          repository: stars,
+          loadVisiblePhotos: (_) async => const [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('shooting-star-pass')));
+    await tester.pumpAndSettle();
+
+    expect(stars.responses, [('sender-1', false)]);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(ShootingStarReviewScreen), findsNothing);
+  });
+
+  testWidgets('reduced motion swaps the flight for a static star badge',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: const Scaffold(body: ShootingStarFlight()),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('shooting-star-static-badge')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('with motion allowed the star flies: no static badge',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ShootingStarFlight()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byType(ShootingStarFlight), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('shooting-star-static-badge')),
+      findsNothing,
+    );
+    // Let the one-shot flight finish so no timer is left pending.
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('profile screen offers the star and sends it', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final sentTo = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async =>
+              const ShootingStarAvailability(
+            state: ShootingStarButtonState.available,
+            nextFreeStarAtMs: null,
+          ),
+          sendShootingStar: (uid) async {
+            sentTo.add(uid);
+            return const ShootingStarSendOutcome(
+              expiresAtMs: 999,
+              nextFreeStarAtMs: null,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('profile-shoot-star'));
+    await tester.scrollUntilVisible(button, 200);
+    await tester.pumpAndSettle();
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(sentTo, ['target-1']);
+    expect(find.text('Shooting star sent.'), findsOneWidget);
+    expect(find.text('Shooting star used this week'), findsOneWidget);
+  });
+
+  testWidgets('profile screen shows the spent state with its return date',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const nextFree = 1797000000000;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async =>
+              const ShootingStarAvailability(
+            state: ShootingStarButtonState.spent,
+            nextFreeStarAtMs: nextFree,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('profile-shoot-star'));
+    await tester.scrollUntilVisible(button, 200);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Next free star ${shootingStarDateLabel(nextFree)}'),
+      findsOneWidget,
+    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+  });
+}

@@ -151,6 +151,22 @@
         {"fieldPath": "status", "order": "ASCENDING"},
         {"fieldPath": "processedAt", "order": "ASCENDING"}
       ]
+    },
+    {
+      "collectionGroup": "shooting_stars",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "toUid", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "shooting_stars",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "fromUid", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "DESCENDING"}
+      ]
     }
   ],
   "fieldOverrides": []
