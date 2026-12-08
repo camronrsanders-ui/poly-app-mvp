@@ -293,7 +293,7 @@ class _ProfilePhotosScreenState extends State<ProfilePhotosScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: SkyAppBar(title: const Text('Profile photos')),
+      appBar: const SkyAppBar(title: Text('Profile photos')),
       body: RefreshIndicator(
         onRefresh: _reload,
         child: ListView(

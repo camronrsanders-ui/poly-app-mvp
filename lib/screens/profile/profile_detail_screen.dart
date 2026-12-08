@@ -542,9 +542,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   @override
   Widget build(BuildContext context) {
     if (_uid.isEmpty) {
-      return Scaffold(
-        appBar: SkyAppBar(title: const Text('Profile')),
-        body: const Center(child: Text('This profile is unavailable.')),
+      return const Scaffold(
+        appBar: SkyAppBar(title: Text('Profile')),
+        body: Center(child: Text('This profile is unavailable.')),
       );
     }
 

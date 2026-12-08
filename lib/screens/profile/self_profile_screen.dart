@@ -199,9 +199,9 @@ class _SelfProfileScreenState extends State<SelfProfileScreen>
     } else {
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: SkyAppBar(title: const Text('Edit profile')),
-            body: const ProfileScreen(),
+          builder: (_) => const Scaffold(
+            appBar: SkyAppBar(title: Text('Edit profile')),
+            body: ProfileScreen(),
           ),
         ),
       );

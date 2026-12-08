@@ -369,7 +369,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ];
 
     return Scaffold(
-      appBar: SkyAppBar(title: const Text('Create your Polycircle')),
+      appBar: const SkyAppBar(title: Text('Create your Polycircle')),
       body: SafeArea(
           child: Column(children: [
         LinearProgressIndicator(value: (_step + 1) / pages.length),

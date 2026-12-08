@@ -236,7 +236,7 @@ class SafetyCenterScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: SkyAppBar(title: const Text('Safety center')),
+      appBar: const SkyAppBar(title: Text('Safety center')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -428,7 +428,7 @@ class _BlockedMembersScreenState extends State<BlockedMembersScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: SkyAppBar(title: const Text('Blocked members')),
+        appBar: const SkyAppBar(title: Text('Blocked members')),
         body: FutureBuilder<List<Map<String, dynamic>>>(
           future: _future,
           builder: (context, snapshot) {
