@@ -60,7 +60,10 @@ test('profile Message and End actions are gated on the confirmed-connection sign
   );
   assert.ok(guards && guards.length >= 2);
   assert.match(profile, /MessagingService\(\)\.ensureConversation\(_uid\)/);
-  assert.match(profile, /_connections\.endConnection\(_uid\)/);
+  assert.match(
+    profile,
+    /_connections\.endConnection\(\s*_uid,\s*farewellNote:/,
+  );
   // The signal is passed in by callers that know it; it is never
   // guessed from conversationId alone.
   assert.match(myCircle, /connectedUids\.contains\(_uidOf\(person\)\)/);
