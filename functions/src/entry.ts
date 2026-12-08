@@ -46,3 +46,9 @@ export {
   respondToReconnect,
   dismissEndedConnection,
 } from './past_connections';
+export {
+  getMyProfileViewSettings,
+  updateMyProfileViewSettings,
+  recordProfileView,
+  listMyProfileViewers,
+} from './profile_views';

@@ -9,7 +9,9 @@ import '../../services/account_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/message_state_service.dart';
 import '../../services/profile_service.dart';
+import '../../services/profile_views_service.dart';
 import 'profile_photos_screen.dart';
+import 'profile_viewers_screen.dart';
 
 typedef ProfileEditorLoader = Future<Map<String, dynamic>?> Function(
     String uid);
@@ -99,7 +101,10 @@ class ProfileScreen extends StatefulWidget {
         signOutAction = null,
         deleteAccountAction = null,
         loadMessagingSettings = null,
-        saveMessagingSettings = null;
+        saveMessagingSettings = null,
+        loadProfileViewSettings = null,
+        saveProfileViewSettings = null,
+        openProfileViewersAction = null;
 
   @visibleForTesting
   const ProfileScreen.test({
@@ -112,6 +117,9 @@ class ProfileScreen extends StatefulWidget {
     required this.deleteAccountAction,
     this.loadMessagingSettings,
     this.saveMessagingSettings,
+    this.loadProfileViewSettings,
+    this.saveProfileViewSettings,
+    this.openProfileViewersAction,
   });
 
   final String? currentUid;
@@ -122,6 +130,9 @@ class ProfileScreen extends StatefulWidget {
   final ProfileEditorAction? deleteAccountAction;
   final MessagingSettingsLoader? loadMessagingSettings;
   final MessagingSettingsSaver? saveMessagingSettings;
+  final ProfileViewSettingsLoader? loadProfileViewSettings;
+  final ProfileViewSettingsSaver? saveProfileViewSettings;
+  final ProfileEditorAction? openProfileViewersAction;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -135,9 +146,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   AuthService? _authService;
   AccountService? _accountService;
   MessageStateService? _messageStateService;
+  ProfileViewsService? _profileViewsService;
 
   MessageStateService get _messageState =>
       _messageStateService ??= MessageStateService();
+
+  ProfileViewsService get _profileViews =>
+      _profileViewsService ??= ProfileViewsService();
 
   // Cycle 4 §4 settings. The defaults are the privacy defaults — Nobody
   // and OFF — and they are what the backend enforces for a member with
@@ -146,6 +161,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _readReceiptsEnabled = false;
   bool _messagingSettingsLoaded = false;
   bool _messagingSettingsLoadFailed = false;
+
+  // Who-viewed-your-planet (P10). The default is OFF — the privacy
+  // default the backend enforces for a member with no stored setting —
+  // and a failed load shows the same unavailable state as the messaging
+  // settings rather than presenting the default as a confirmed value.
+  bool _viewsSharingEnabled = false;
+  bool _viewSettingsLoaded = false;
+  bool _viewSettingsLoadFailed = false;
 
   String? get _currentUid =>
       widget.currentUid ?? FirebaseAuth.instance.currentUser?.uid;
@@ -189,6 +212,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.initState();
     _load();
     _loadMessagingSettings();
+    _loadProfileViewSettings();
   }
 
   Future<void> _loadMessagingSettings() async {
@@ -278,6 +302,79 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _loadProfileViewSettings() async {
+    // Same test stand-in rule as the messaging settings: with no view
+    // settings loader injected in tests, keep the (enforced) default
+    // and never touch Firebase.
+    if (widget.loadProfileViewSettings == null && widget.loadProfile != null) {
+      if (mounted) {
+        setState(() {
+          _viewSettingsLoaded = true;
+          _viewSettingsLoadFailed = false;
+        });
+      }
+      return;
+    }
+    try {
+      final injected = widget.loadProfileViewSettings;
+      final settings = injected != null
+          ? await injected()
+          : await _profileViews.loadMySettings();
+      if (!mounted) return;
+      setState(() {
+        _viewsSharingEnabled = settings.viewsSharingEnabled;
+        _viewSettingsLoaded = true;
+        _viewSettingsLoadFailed = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _viewSettingsLoaded = false;
+          _viewSettingsLoadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _updateProfileViewSettings(bool enabled) async {
+    final previous = _viewsSharingEnabled;
+    setState(() => _viewsSharingEnabled = enabled);
+    if (widget.saveProfileViewSettings == null && widget.loadProfile != null) {
+      // Test stand-in path (see _loadProfileViewSettings).
+      return;
+    }
+    try {
+      final injected = widget.saveProfileViewSettings;
+      final settings = injected != null
+          ? await injected(viewsSharingEnabled: enabled)
+          : await _profileViews.updateMySettings(
+              viewsSharingEnabled: enabled,
+            );
+      if (!mounted) return;
+      setState(() => _viewsSharingEnabled = settings.viewsSharingEnabled);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _viewsSharingEnabled = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save that setting. Please try again.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openProfileViewers() async {
+    final injected = widget.openProfileViewersAction;
+    if (injected != null) {
+      await injected();
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ProfileViewersScreen()),
+    );
   }
 
   String _string(Map<String, dynamic> data, String key) {
@@ -743,6 +840,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 : null,
           ),
         ],
+        const SizedBox(height: 14),
+        if (_viewSettingsLoadFailed) ...[
+          const Text("Couldn't load your profile view setting."),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: _loadProfileViewSettings,
+            child: const Text('Retry'),
+          ),
+        ] else ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Share my profile views'),
+            subtitle: const Text(
+              "When this is on, people whose profiles you view can see "
+              "that you viewed them — and you can see who viewed yours. "
+              "It's always both ways.",
+            ),
+            value: _viewsSharingEnabled,
+            onChanged: _viewSettingsLoaded
+                ? (value) => _updateProfileViewSettings(value)
+                : null,
+          ),
+        ],
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.visibility_outlined),
+          title: const Text('Who viewed your planet'),
+          subtitle: const Text(
+            'See who opened your full profile — only people who also '
+            'have profile views on, and only while yours is on too.',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _openProfileViewers,
+        ),
         const SizedBox(height: 28),
         const Divider(),
         const SizedBox(height: 18),
