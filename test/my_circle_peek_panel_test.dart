@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/circle/my_circle_screen.dart';
 import 'package:polycircle/services/circle_membership_service.dart';
+import 'package:polycircle/widgets/celestial_portrait.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 
 Map<String, dynamic> connection(
@@ -194,7 +195,23 @@ void main() {
         RegExp('Jordan, in Garden with you, not connected to you'),
       );
       expect(planet, findsOneWidget);
-      final gesture = await tester.startGesture(tester.getCenter(planet));
+      // Press the planet itself, not the semantics match: the
+      // node's label merges into the orbit-wide gesture semantics
+      // node, so the semantics finder resolves to the whole orbit
+      // box and its center is the orbit's center — which the
+      // composition budget deliberately leaves empty (the front
+      // planet sits below it, clearing the center portrait, with
+      // its name pill kept inside the box). The peek hit target is
+      // registered on the portrait, so hold at the portrait's
+      // rendered center, inside Jordan's keyed node.
+      final planetNode = find.byKey(const ValueKey('jordan'));
+      expect(planetNode, findsOneWidget);
+      final portrait = find.descendant(
+        of: planetNode,
+        matching: find.byType(CelestialPortrait),
+      );
+      expect(portrait, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(portrait));
       await tester.pump(const Duration(milliseconds: 350));
       expect(peekOverlay(), findsOneWidget);
       expect(
