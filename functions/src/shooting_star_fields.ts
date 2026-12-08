@@ -17,6 +17,15 @@ export const SHOOTING_STAR_QUOTA_WINDOW_MS = 7 * 24 * 60 * 60_000;
 // How long a pending star waits for an answer before it expires.
 export const SHOOTING_STAR_TTL_MS = 30 * 24 * 60 * 60_000;
 
+// listMyShootingStars scans the recipient's stored-pending stars in
+// pages of this size (newest first) so answered stars can never crowd
+// a still-pending star out of the inbox, and keeps scanning past pages
+// whose rows all filter out (expired, blocked, hidden sender). The
+// scan is bounded: at most PAGE_SIZE * SCAN_PAGES stored rows are
+// examined per call.
+export const SHOOTING_STAR_INBOX_PAGE_SIZE = 50;
+export const SHOOTING_STAR_INBOX_SCAN_PAGES = 5;
+
 // The free tier: one shooting star per quota window.
 export const SHOOTING_STAR_FREE_LIMIT = 1;
 

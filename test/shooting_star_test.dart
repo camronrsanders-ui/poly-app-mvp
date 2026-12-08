@@ -310,6 +310,105 @@ void main() {
     expect(find.byType(ShootingStarReviewScreen), findsNothing);
   });
 
+  testWidgets('the review screen safety menu blocks the sender and pops',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    String? blockedUid;
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: ShootingStarReviewScreen(
+          star: _receivedStar(),
+          repository: stars,
+          loadVisiblePhotos: (_) async => const [],
+          blockAction: (uid) async => blockedUid = uid,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('shooting-star-safety-menu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Block'));
+    await tester.pumpAndSettle();
+    expect(find.text('Block this person?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.pumpAndSettle();
+
+    expect(blockedUid, 'sender-1');
+    expect(find.byType(ShootingStarReviewScreen), findsNothing);
+  });
+
+  testWidgets('the review screen safety menu reports the sender profile',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Map<String, Object?>? report;
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: ShootingStarReviewScreen(
+          star: _receivedStar(),
+          repository: stars,
+          loadVisiblePhotos: (_) async => const [],
+          reportAction: ({
+            required reportedUid,
+            required reason,
+            required details,
+            required contentType,
+            contentId,
+          }) async {
+            report = {
+              'reportedUid': reportedUid,
+              'reason': reason,
+              'contentType': contentType,
+              'contentId': contentId,
+            };
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('shooting-star-safety-menu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Report'));
+    await tester.pumpAndSettle();
+    expect(find.text('Report profile'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Submit report'));
+    await tester.pumpAndSettle();
+
+    expect(report, {
+      'reportedUid': 'sender-1',
+      'reason': 'harassment',
+      'contentType': 'profile',
+      'contentId': 'sender-1',
+    });
+  });
+
   testWidgets('reduced motion swaps the flight for a static star badge',
       (tester) async {
     await tester.pumpWidget(

@@ -1,9 +1,21 @@
 import 'package:flutter/material.dart';
 
 import '../../services/profile_media_service.dart';
+import '../../services/safety_service.dart';
 import '../../services/shooting_star_service.dart';
+import '../../theme/app_theme.dart';
 import '../../widgets/shooting_star_flight.dart';
 import '../../widgets/sky_app_bar.dart';
+
+typedef ShootingStarReportAction = Future<void> Function({
+  required String reportedUid,
+  required String reason,
+  required String details,
+  required String contentType,
+  String? contentId,
+});
+
+typedef ShootingStarBlockAction = Future<void> Function(String blockedUid);
 
 /// The shooting-star review screen (checklist D9): someone sent the
 /// signed-in member a shooting star. On open, the star flies in across
@@ -16,12 +28,21 @@ class ShootingStarReviewScreen extends StatefulWidget {
     required this.star,
     this.repository,
     this.loadVisiblePhotos,
+    this.reportAction,
+    this.blockAction,
   });
 
   final ShootingStarReceived star;
   final ShootingStarRepository? repository;
   final Future<List<VisibleProfilePhoto>> Function(String uid)?
       loadVisiblePhotos;
+
+  /// Safety actions, mirroring ProfileDetailScreen: a member who
+  /// receives an unwanted star can report or block its sender from
+  /// this screen, without having to find the profile elsewhere.
+  /// Null in production — the SafetyService defaults apply.
+  final ShootingStarReportAction? reportAction;
+  final ShootingStarBlockAction? blockAction;
 
   @override
   State<ShootingStarReviewScreen> createState() =>
@@ -31,7 +52,16 @@ class ShootingStarReviewScreen extends StatefulWidget {
 class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
   late final ShootingStarRepository _repository;
   late final Future<List<VisibleProfilePhoto>> _photoFuture;
+  SafetyService? _safetyService;
   bool _acting = false;
+
+  SafetyService get _safety => _safetyService ??= SafetyService();
+
+  ShootingStarReportAction get _reportUser =>
+      widget.reportAction ?? _safety.reportUser;
+
+  ShootingStarBlockAction get _blockUser =>
+      widget.blockAction ?? _safety.blockUser;
 
   @override
   void initState() {
@@ -68,6 +98,152 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
           content: Text('Could not record your answer right now.'),
         ),
       );
+    }
+  }
+
+  Future<void> _block() async {
+    final senderUid = widget.star.fromUid;
+    if (senderUid.isEmpty || _acting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppTheme.darkModal(AlertDialog(
+        title: const Text('Block this person?'),
+        content: const Text(
+          'They will no longer be able to interact with you. Any existing match, chat access, and private-media sharing are revoked.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Block'),
+          ),
+        ],
+      )),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _acting = true);
+    try {
+      await _blockUser(senderUid);
+      if (!mounted) return;
+      Navigator.of(context).pop('blocked');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not block this person right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _report() async {
+    final senderUid = widget.star.fromUid;
+    if (senderUid.isEmpty || _acting) return;
+    const reasons = <String, String>{
+      'harassment': 'Harassment',
+      'threats_violence': 'Threats or violence',
+      'child_safety': 'Child safety / underage concern',
+      'sexual_content': 'Sexual content or solicitation',
+      'nonconsensual_content': 'Non-consensual content',
+      'hate_speech': 'Hate speech',
+      'fake_profile': 'Fake profile',
+      'misrepresentation': 'Misrepresentation',
+      'spam': 'Spam or scam',
+      'other': 'Other',
+    };
+    var reason = 'harassment';
+    var detailsText = '';
+
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppTheme.darkModal(StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Report profile'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: reason,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Reason'),
+                items: reasons.entries
+                    .map(
+                      (entry) => DropdownMenuItem(
+                        value: entry.key,
+                        child: Text(
+                          entry.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+                onChanged: (value) =>
+                    setDialogState(() => reason = value ?? 'harassment'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                onChanged: (value) => detailsText = value,
+                maxLength: 2000,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Details (optional)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Submit report'),
+            ),
+          ],
+        ),
+      )),
+    );
+
+    final detailText = detailsText.trim();
+    if (submitted != true || !mounted) return;
+
+    setState(() => _acting = true);
+    try {
+      await _reportUser(
+        reportedUid: senderUid,
+        reason: reason,
+        details: detailText,
+        contentType: 'profile',
+        contentId: senderUid,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Report submitted. Thank you for helping keep Polycircle safer.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not submit your report right now.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _acting = false);
     }
   }
 
@@ -154,7 +330,23 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
     final bio = _text('bio');
     final structure = _text('relationshipStructure');
     return Scaffold(
-      appBar: const SkyAppBar(title: Text('A shooting star for you')),
+      appBar: SkyAppBar(
+        title: const Text('A shooting star for you'),
+        actions: [
+          PopupMenuButton<String>(
+            key: const ValueKey('shooting-star-safety-menu'),
+            enabled: !_acting,
+            onSelected: (value) {
+              if (value == 'report') _report();
+              if (value == 'block') _block();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'report', child: Text('Report')),
+              PopupMenuItem(value: 'block', child: Text('Block')),
+            ],
+          ),
+        ],
+      ),
       body: Column(
         children: [
           const ShootingStarFlight(),

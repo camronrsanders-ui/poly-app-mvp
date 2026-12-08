@@ -6,8 +6,11 @@ import {
 } from './account_compliance';
 import {assertCanReceiveNewConnection} from './connection_eligibility';
 import {pairIdFor} from './past_connection_fields';
+import {canViewOwnerProfile} from './profile_access';
 import {toProfileView} from './profile_view_fields';
 import {
+  SHOOTING_STAR_INBOX_PAGE_SIZE,
+  SHOOTING_STAR_INBOX_SCAN_PAGES,
   SHOOTING_STAR_TTL_MS,
   ShootingStarData,
   effectiveShootingStarState,
@@ -527,13 +530,7 @@ export const listMyShootingStars = onCall(
     const nowMs = Date.now();
     const allowance = resolveShootingStarAllowance();
 
-    const [receivedSnapshot, sentSnapshot, quotaSnap] = await Promise.all([
-      db
-        .collection('shooting_stars')
-        .where('toUid', '==', uid)
-        .orderBy('createdAt', 'desc')
-        .limit(50)
-        .get(),
+    const [sentSnapshot, quotaSnap] = await Promise.all([
       db
         .collection('shooting_stars')
         .where('fromUid', '==', uid)
@@ -548,12 +545,33 @@ export const listMyShootingStars = onCall(
       otherUid: string;
       star: ShootingStarData;
     }
+    // Received inbox: scan stored-pending stars in pages so answered
+    // stars can never crowd a still-pending star out of the result,
+    // and keep scanning past pages whose rows all filter out below
+    // (expired, pair-closed, hidden sender). Bounded by the named
+    // page size and page count in shooting_star_fields.
     const receivedRows: StarRow[] = [];
-    for (const doc of receivedSnapshot.docs) {
-      const star = starFromData(doc.data());
-      if (!star || star.toUid !== uid) continue;
-      if (effectiveShootingStarState(star, nowMs) !== 'pending') continue;
-      receivedRows.push({pair: doc.id, otherUid: star.fromUid, star});
+    let inboxCursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+    for (let page = 0; page < SHOOTING_STAR_INBOX_SCAN_PAGES; page += 1) {
+      let receivedQuery = db
+        .collection('shooting_stars')
+        .where('toUid', '==', uid)
+        .where('status', '==', 'pending')
+        .orderBy('createdAt', 'desc')
+        .limit(SHOOTING_STAR_INBOX_PAGE_SIZE);
+      if (inboxCursor) {
+        receivedQuery = receivedQuery.startAfter(inboxCursor);
+      }
+      const pageSnap = await receivedQuery.get();
+      if (pageSnap.empty) break;
+      inboxCursor = pageSnap.docs[pageSnap.docs.length - 1];
+      for (const doc of pageSnap.docs) {
+        const star = starFromData(doc.data());
+        if (!star || star.toUid !== uid) continue;
+        if (effectiveShootingStarState(star, nowMs) !== 'pending') continue;
+        receivedRows.push({pair: doc.id, otherUid: star.fromUid, star});
+      }
+      if (pageSnap.size < SHOOTING_STAR_INBOX_PAGE_SIZE) break;
     }
     const sentRows: StarRow[] = [];
     for (const doc of sentSnapshot.docs) {
@@ -645,6 +663,18 @@ export const listMyShootingStars = onCall(
       if (match?.exists && match.get('active') === true) continue;
       const profile = profileById.get(row.otherUid);
       if (!profile?.exists) continue;
+      // The sender's CURRENT visibility authorizes this projection:
+      // a sender who has hidden their profile (or gone matches_only
+      // without a match) since sending must not surface here, exactly
+      // as profile_access rules every other profile read. The star
+      // itself is untouched — it resurfaces if they go public again.
+      let senderViewable = false;
+      try {
+        senderViewable = await canViewOwnerProfile(db, uid, row.otherUid);
+      } catch {
+        senderViewable = false;
+      }
+      if (!senderViewable) continue;
       received.push({
         fromUid: row.otherUid,
         displayName: displayNameFromProfile(profile),

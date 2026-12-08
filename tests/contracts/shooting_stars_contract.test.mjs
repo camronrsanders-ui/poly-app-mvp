@@ -147,6 +147,16 @@ test('list derives identity ONLY from request.auth and hides closed pairs', () =
   assert.match(section, /passedByMe\.has\(`\$\{uid\}_\$\{row\.otherUid\}`\)/);
   // Sent state is honest: a live match reads as connected.
   assert.match(section, /state: connected\s*\? 'connected'/);
+  // The inbox scans stored-pending stars in bounded pages with a
+  // cursor, so answered stars can never crowd a waiting star out.
+  assert.match(section, /\.where\('status', '==', 'pending'\)/);
+  assert.match(section, /SHOOTING_STAR_INBOX_SCAN_PAGES/);
+  assert.match(section, /SHOOTING_STAR_INBOX_PAGE_SIZE/);
+  assert.match(section, /\.startAfter\(inboxCursor\)/);
+  // The sender's CURRENT visibility authorizes the inbox projection
+  // through the shared profile_access rule: a sender who hid their
+  // profile after sending does not surface.
+  assert.match(section, /canViewOwnerProfile\(db, uid, row\.otherUid\)/);
 });
 
 test('rules deny all client access to both star collections', () => {
@@ -161,18 +171,34 @@ test('rules deny all client access to both star collections', () => {
 });
 
 test('the shooting_stars composite indexes exist', () => {
-  for (const field of ['toUid', 'fromUid']) {
-    const found = indexes.indexes.some(
-      (index) =>
-        index.collectionGroup === 'shooting_stars' &&
-        index.fields.length === 2 &&
-        index.fields[0].fieldPath === field &&
-        index.fields[0].order === 'ASCENDING' &&
-        index.fields[1].fieldPath === 'createdAt' &&
-        index.fields[1].order === 'DESCENDING',
-    );
-    assert.ok(found, `shooting_stars (${field} ASC, createdAt DESC) index required`);
-  }
+  // Sent list: (fromUid ASC, createdAt DESC).
+  const sentFound = indexes.indexes.some(
+    (index) =>
+      index.collectionGroup === 'shooting_stars' &&
+      index.fields.length === 2 &&
+      index.fields[0].fieldPath === 'fromUid' &&
+      index.fields[0].order === 'ASCENDING' &&
+      index.fields[1].fieldPath === 'createdAt' &&
+      index.fields[1].order === 'DESCENDING',
+  );
+  assert.ok(sentFound, 'shooting_stars (fromUid ASC, createdAt DESC) index required');
+  // Received inbox scan: (toUid ASC, status ASC, createdAt DESC) — the
+  // status leg is what lets the query ask for stored-pending only.
+  const receivedFound = indexes.indexes.some(
+    (index) =>
+      index.collectionGroup === 'shooting_stars' &&
+      index.fields.length === 3 &&
+      index.fields[0].fieldPath === 'toUid' &&
+      index.fields[0].order === 'ASCENDING' &&
+      index.fields[1].fieldPath === 'status' &&
+      index.fields[1].order === 'ASCENDING' &&
+      index.fields[2].fieldPath === 'createdAt' &&
+      index.fields[2].order === 'DESCENDING',
+  );
+  assert.ok(
+    receivedFound,
+    'shooting_stars (toUid ASC, status ASC, createdAt DESC) index required',
+  );
 });
 
 test('account deletion sweeps shooting stars and the quota document', () => {

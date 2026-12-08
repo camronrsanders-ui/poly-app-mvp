@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const {
   FREE_SHOOTING_STAR_ALLOWANCE,
   SHOOTING_STAR_FREE_LIMIT,
+  SHOOTING_STAR_INBOX_PAGE_SIZE,
+  SHOOTING_STAR_INBOX_SCAN_PAGES,
   SHOOTING_STAR_QUOTA_WINDOW_MS,
   SHOOTING_STAR_TTL_MS,
   effectiveShootingStarState,
@@ -22,6 +24,15 @@ test('the named constants carry the founder numbers', () => {
     limit: 1,
     windowMs: 7 * DAY,
   });
+});
+
+test('the inbox scan is bounded and can look past a full filtered page', () => {
+  assert.ok(Number.isInteger(SHOOTING_STAR_INBOX_PAGE_SIZE));
+  assert.ok(SHOOTING_STAR_INBOX_PAGE_SIZE >= 1);
+  assert.ok(Number.isInteger(SHOOTING_STAR_INBOX_SCAN_PAGES));
+  // More than one page: a waiting star behind a page of filtered-out
+  // rows (expired, blocked, hidden sender) must still be reachable.
+  assert.ok(SHOOTING_STAR_INBOX_SCAN_PAGES >= 2);
 });
 
 test('the quota resolves in one place to the free allowance', () => {
