@@ -359,11 +359,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _NewMessagePicker(
+      builder: (_) => AppTheme.darkModal(_NewMessagePicker(
         loadConnections: _loadConnectionMaps,
         loadBlockedUsers: _loadBlockedMaps,
         loadVisiblePhotos: _loadPickerPhotos,
-      ),
+      )),
     );
     if (person == null || !mounted) return;
     await _startConversation(person);
