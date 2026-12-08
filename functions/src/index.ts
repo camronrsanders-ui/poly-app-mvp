@@ -678,6 +678,7 @@ export const deleteMyAccount = onCall(
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
         discoverSessionsContainingMember, endedConnections,
+        profileViewsAsOwner, profileViewsAsViewer,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -704,6 +705,8 @@ export const deleteMyAccount = onCall(
         db.collection('profile_media').where('ownerUid', '==', uid).get(),
         db.collection('_discover_sessions').where('candidateUids', 'array-contains', uid).get(),
         db.collection('ended_connections').where('participantUids', 'array-contains', uid).get(),
+        db.collection('profile_views').where('ownerUid', '==', uid).get(),
+        db.collection('profile_views').where('viewerUid', '==', uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -749,6 +752,11 @@ export const deleteMyAccount = onCall(
       // farewell-note text/UID and any pending reconnection request
       // involving them; neither may outlive the account.
       deleteDocs(endedConnections.docs);
+      // Who-viewed records (P10) are a private browsing history in
+      // both directions — views OF this member and views BY this
+      // member — and die with the account like everything else here.
+      deleteDocs(profileViewsAsOwner.docs);
+      deleteDocs(profileViewsAsViewer.docs);
 
       // Check-ins are present-tense only (Phase 2 spec §3.3): every
       // conversation this account belongs to loses its check-in doc in
@@ -765,6 +773,9 @@ export const deleteMyAccount = onCall(
       // delivery/read state outlives the account either.
       writer.delete(db.collection('messaging_settings').doc(uid));
       writer.delete(db.collection('presence_heartbeats').doc(uid));
+      // The who-viewed sharing setting (P10) is the same class of
+      // backend-only privacy state and dies with the account too.
+      writer.delete(db.collection('profile_view_settings').doc(uid));
       for (const doc of conversations.docs) {
         writer.delete(db.collection('conversation_receipts').doc(doc.id));
       }
@@ -817,6 +828,8 @@ export const deleteMyAccount = onCall(
         'check_in_note_set', 'check_in_note_clear',
         'message_settings_get', 'message_settings_update', 'presence_touch',
         'presence_peers', 'message_peer_state', 'message_receipt_ack',
+        'profile_view_settings_get', 'profile_view_settings_update',
+        'profile_view_record', 'profile_view_list',
         'moderation_list', 'moderation_review', 'moderation_account',
         'private_media_request', 'private_media_request_response', 'private_media_request_cancel',
         'private_media_preference_clear',
