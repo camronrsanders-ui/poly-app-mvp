@@ -60,8 +60,13 @@ test('both list handlers resume strictly after the cursor document', () => {
     );
     assert.match(
       source,
+      /query\.startAfter\(\s*new Timestamp\(beforeSec, beforeNanos\),\s*beforeId,\s*\)/,
+      `${label}: a v2 cursor must resume via startAfter at full precision`,
+    );
+    assert.match(
+      source,
       /query\.startAfter\(Timestamp\.fromMillis\(beforeMs\), beforeId\)/,
-      `${label}: a full cursor must resume via startAfter, not a bare timestamp`,
+      `${label}: the legacy millisecond cursor path must remain`,
     );
   }
 });
@@ -73,7 +78,7 @@ test('the next-page cursor is computed from the RAW page, before filtering', () 
       /const rawViews: GroupMessageView\[\] = pageDocs\.map\(/,
       label,
     );
-    const cursorAt = source.indexOf('groupMessagePageCursor(rawViews)');
+    const cursorAt = source.indexOf('groupMessagePageCursor(lastRawKey');
     assert.notEqual(cursorAt, -1, `${label}: cursor helper not applied`);
     const filterAt = source.indexOf('filterMessagesFromJoinForward');
     assert.ok(
@@ -85,27 +90,82 @@ test('the next-page cursor is computed from the RAW page, before filtering', () 
       /groupMessagePageCursor\(visible\)/,
       `${label}: cursor must never come from the filtered messages`,
     );
+    assert.match(
+      source,
+      /groupMessageRawKey\(lastDoc\.id, lastDoc\.data\(\)\)/,
+      `${label}: the cursor key must come from the last RAW document`,
+    );
   }
 });
 
 test('both list handlers return the cursor with the page', () => {
   for (const [label, source] of handlers) {
-    assert.match(source, /nextBeforeMs,\n\s*nextBeforeId,/, label);
+    assert.match(
+      source,
+      /nextBeforeMs,\n\s*nextBeforeSec,\n\s*nextBeforeNanos,\n\s*nextBeforeId,/,
+      label,
+    );
   }
 });
 
 test('the fields helper takes the cursor from the raw page tail', () => {
-  assert.match(fields, /rawPageViews\[rawPageViews\.length - 1\]/);
-  assert.match(fields, /nextBeforeId: last\.messageId/);
-  assert.match(fields, /nextBeforeMs: last\.createdAtMs/);
+  assert.match(fields, /nextBeforeSec: lastRawKey\.sec/);
+  assert.match(fields, /nextBeforeNanos: lastRawKey\.nanos/);
+  assert.match(fields, /nextBeforeId: lastRawKey\.messageId/);
+  assert.match(fields, /nextBeforeMs: lastRawMs/);
+});
+
+test('the raw key keeps sub-millisecond precision', () => {
+  // The observer's reproduced skip: rows sharing a millisecond but
+  // differing in nanoseconds must produce distinct resume keys, so
+  // the raw key reads the stored timestamp's seconds + nanoseconds
+  // and never derives the key from the truncated millisecond.
+  assert.match(fields, /\.seconds/);
+  assert.match(fields, /\.nanoseconds/);
+  assert.match(fields, /nanos: \(createdAtMs % 1000\) \* 1000000/);
+  assert.doesNotMatch(
+    fields,
+    /groupMessagePageCursor\(\s*rawPageViews/,
+    'the cursor must not be rebuilt from millisecond views',
+  );
 });
 
 test('service threads carry the cursor and forward it on request', () => {
   assert.match(service, /final int\? nextBeforeMs;/);
+  assert.match(service, /final int\? nextBeforeSec;/);
+  assert.match(service, /final int\? nextBeforeNanos;/);
   assert.match(service, /final String\? nextBeforeId;/);
   assert.match(service, /if \(beforeId != null\) 'beforeId': beforeId,/);
+  assert.match(service, /if \(beforeSec != null\) 'beforeSec': beforeSec,/);
   assert.match(service, /result\.data\['nextBeforeId'\]/);
   assert.match(service, /result\.data\['nextBeforeMs'\]/);
+  assert.match(service, /result\.data\['nextBeforeSec'\]/);
+  assert.match(service, /result\.data\['nextBeforeNanos'\]/);
+});
+
+test('both screens seed and forward the full-precision cursor', () => {
+  for (const [label, source] of screens) {
+    assert.match(source, /_nextBeforeSec = thread\.nextBeforeSec;/, label);
+    assert.match(source, /_nextBeforeSec = page\.nextBeforeSec;/, label);
+    assert.match(source, /beforeSec: _nextBeforeSec,/, label);
+    assert.match(source, /beforeNanos: _nextBeforeNanos,/, label);
+  }
+});
+
+test('both screens reconcile paged history on a head refresh', () => {
+  for (const [label, source] of screens) {
+    assert.match(source, /_reconcilePagedHistory\(thread\);/, label);
+    assert.match(
+      source,
+      /_mergeMessages\(_earlierMessages, retained\)/,
+      `${label}: displaced head messages must move into paged history`,
+    );
+    assert.match(
+      source,
+      /filteredSenders/,
+      `${label}: a sender filtered out of a quiet refresh must lose their paged messages too`,
+    );
+  }
 });
 
 test('both screens page earlier history on their own track', () => {

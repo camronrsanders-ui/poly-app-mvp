@@ -11,6 +11,8 @@ const {
   filterBlockedMessages,
   filterMessagesFromJoinForward,
   groupMessagePageCursor,
+  groupMessageRawKey,
+  groupMessageRawKeyFromMs,
   groupMessagePreview,
   groupTextAllowed,
   hasAnyBlockedPair,
@@ -519,33 +521,105 @@ test('filterGroupInvitesForViewer omits invites from inviters blocked with the v
   );
 });
 
-test('page cursor comes from the last RAW view of the page', () => {
-  const view = (id, at) => ({messageId: id, senderUid: 'alice', text: 'x', createdAtMs: at});
+test('raw key extraction preserves full timestamp precision', () => {
+  // A stored Firestore Timestamp keeps seconds + nanoseconds: the
+  // key must carry both, or a resume cursor rebuilt from the
+  // truncated millisecond sorts differently from the stored
+  // document and silently skips rows sharing the millisecond.
+  assert.deepEqual(
+    groupMessageRawKey('m1', {
+      createdAt: {seconds: 1700000000, nanoseconds: 123600000},
+    }),
+    {sec: 1700000000, nanos: 123600000, messageId: 'm1'},
+  );
+  // Four rows inside one millisecond (the observer's reproduced
+  // skip scenario: .123900 / .123600 / .123100 / .122900), differing
+  // only in nanoseconds, keep four distinct keys in stored order.
+  const keys = [123900000, 123600000, 123100000, 122900000].map(
+    (nanos, i) =>
+      groupMessageRawKey('m' + i, {
+        createdAt: {seconds: 1700000000, nanoseconds: nanos},
+      }),
+  );
+  assert.deepEqual(
+    keys.map((k) => k.nanos),
+    [123900000, 123600000, 123100000, 122900000],
+  );
+  // A legacy document with only a numeric createdAtMs is exact to
+  // the millisecond by construction.
+  assert.deepEqual(groupMessageRawKey('m2', {createdAtMs: 1700000000123}), {
+    sec: 1700000000,
+    nanos: 123000000,
+    messageId: 'm2',
+  });
+  assert.deepEqual(groupMessageRawKeyFromMs('m3', 1700000000123), {
+    sec: 1700000000,
+    nanos: 123000000,
+    messageId: 'm3',
+  });
+  // No usable timestamp: no key.
+  assert.equal(groupMessageRawKey('m4', {}), null);
+  assert.equal(groupMessageRawKeyFromMs('m5', undefined), null);
+});
+
+test('page cursor v2 comes from the last RAW document of the page', () => {
   // Empty page: no cursor.
-  assert.deepEqual(groupMessagePageCursor([]), {
+  assert.deepEqual(groupMessagePageCursor(null, null), {
     nextBeforeMs: null,
+    nextBeforeSec: null,
+    nextBeforeNanos: null,
     nextBeforeId: null,
   });
-  // Ordinary page: the tail view, in page order (newest first).
+  // Ordinary page: the tail document's full-precision key, with
+  // the display millisecond kept alongside for the legacy path.
   assert.deepEqual(
-    groupMessagePageCursor([view('m3', 3000), view('m2', 2000), view('m1', 1000)]),
-    {nextBeforeMs: 1000, nextBeforeId: 'm1'},
+    groupMessagePageCursor(
+      {sec: 1700000000, nanos: 123100000, messageId: 'm1'},
+      1700000000123,
+    ),
+    {
+      nextBeforeMs: 1700000000123,
+      nextBeforeSec: 1700000000,
+      nextBeforeNanos: 123100000,
+      nextBeforeId: 'm1',
+    },
   );
   // A tail that every visibility filter would drop (here: older
   // than a 1500 join time, so join-forward filtering removes it)
   // still anchors the cursor — the cursor is computed from the raw
   // page precisely so filtered tails advance it.
-  const rawPage = [view('m9', 9000), view('m8', 1200)];
+  const rawPage = [
+    {messageId: 'm9', senderUid: 'alice', text: 'x', createdAtMs: 9000},
+    {messageId: 'm8', senderUid: 'alice', text: 'x', createdAtMs: 1200},
+  ];
   const visible = filterMessagesFromJoinForward(rawPage, 1500);
   assert.deepEqual(visible.map((m) => m.messageId), ['m9']);
-  assert.deepEqual(groupMessagePageCursor(rawPage), {
-    nextBeforeMs: 1200,
-    nextBeforeId: 'm8',
-  });
-  // Same-timestamp tail: the id half of the cursor is what lets the
-  // next page resume inside the shared timestamp.
   assert.deepEqual(
-    groupMessagePageCursor([view('mb', 5000), view('ma', 5000)]),
-    {nextBeforeMs: 5000, nextBeforeId: 'ma'},
+    groupMessagePageCursor(
+      groupMessageRawKey('m8', {
+        createdAt: {seconds: 1, nanoseconds: 200000000},
+      }),
+      1200,
+    ),
+    {
+      nextBeforeMs: 1200,
+      nextBeforeSec: 1,
+      nextBeforeNanos: 200000000,
+      nextBeforeId: 'm8',
+    },
+  );
+  // Identical full timestamps: the id half of the cursor is what
+  // lets the next page resume inside the shared timestamp.
+  assert.deepEqual(
+    groupMessagePageCursor(
+      {sec: 5, nanos: 0, messageId: 'ma'},
+      5000,
+    ),
+    {
+      nextBeforeMs: 5000,
+      nextBeforeSec: 5,
+      nextBeforeNanos: 0,
+      nextBeforeId: 'ma',
+    },
   );
 });

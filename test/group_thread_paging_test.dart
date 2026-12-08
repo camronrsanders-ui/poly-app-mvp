@@ -11,7 +11,8 @@ import 'package:polycircle/services/group_messaging_service.dart';
 // tests drive the client against fake loaders that honor the
 // server contract — a page is the newest-first slice, the cursor
 // (nextBeforeMs/nextBeforeId) names the last RAW message of the
-// page, and hasMore reports whether raw history remains.
+// page (v2: seconds + nanoseconds + id), and hasMore reports
+// whether raw history remains.
 
 const _members = [
   GroupMember(uid: 'alice', displayName: 'Alice', role: 'owner'),
@@ -121,7 +122,12 @@ void main() {
           nextBeforeMs: 5000,
           nextBeforeId: 'm5a',
         ),
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           cursors.add('$beforeMs/$beforeId');
           if (beforeId == 'm5a') {
             return _groupThread(
@@ -188,7 +194,12 @@ void main() {
           nextBeforeMs: 9000,
           nextBeforeId: 'm9',
         ),
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           pageCalls++;
           if (pageCalls == 1) {
             // Everything on this page filtered out server-side
@@ -229,7 +240,12 @@ void main() {
           nextBeforeMs: 9000,
           nextBeforeId: 'm9',
         ),
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           if (failPage) throw Exception('page unavailable');
           return _groupThread(
             [_msg('m1', 'bailey', 'one', 1000)],
@@ -267,7 +283,12 @@ void main() {
       await _pumpGroup(
         tester,
         loader: (_) async => head,
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           cursors.add('$beforeMs/$beforeId');
           if (beforeId == 'm5') {
             return _groupThread(const [], hasMore: false);
@@ -310,6 +331,117 @@ void main() {
   );
 
   testWidgets(
+    'group: a refresh that pushes the oldest head messages off the '
+    'page retains them in the visible history',
+    (tester) async {
+      var loads = 0;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _groupThread(
+              [
+                _msg('m3', 'bailey', 'three', 3000),
+                _msg('m2', 'alice', 'two', 2000),
+                _msg('m1', 'bailey', 'one', 1000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 1000,
+              nextBeforeId: 'm1',
+            );
+          }
+          // Two newer messages push m2 and m1 off the newest page.
+          return _groupThread(
+            [
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'bailey', 'four', 4000),
+              _msg('m3', 'bailey', 'three', 3000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 3000,
+            nextBeforeId: 'm3',
+          );
+        },
+      );
+
+      expect(find.text('one'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      // m2 and m1 fell off the head page but stay visible: they
+      // moved into paged history instead of dropping into the gap
+      // between the refreshed head and the paging frontier.
+      expect(find.text('five'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+      expect(find.text('one'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'group: a sender filtered out of a quiet refresh loses their '
+    'paged-in messages too',
+    (tester) async {
+      var loads = 0;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _groupThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'bailey', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          // A block landed in either direction from another
+          // session: the server now filters Bailey out, and nothing
+          // newer arrived in the same interval.
+          return _groupThread(
+            [_msg('m5', 'alice', 'five', 5000)],
+            hasMore: true,
+            nextBeforeMs: 5000,
+            nextBeforeId: 'm5',
+          );
+        },
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _groupThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'alice', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      // Bailey's messages are gone from the head AND from paged
+      // history; Alice's paged message stays.
+      expect(find.text('four'), findsNothing);
+      expect(find.text('three'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'group: paging reaches the start of a 100+ message history',
     (tester) async {
       final headMessages = [
@@ -324,7 +456,12 @@ void main() {
           nextBeforeMs: 100000,
           nextBeforeId: 'm100',
         ),
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           expect(beforeMs, 100000);
           expect(beforeId, 'm100');
           return _groupThread(
@@ -366,7 +503,12 @@ void main() {
           nextBeforeMs: 8000,
           nextBeforeId: 'm8',
         ),
-        pageLoader: (_, {int? beforeMs, String? beforeId}) async {
+        pageLoader: (_, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
           expect(beforeMs, 8000);
           expect(beforeId, 'm8');
           return _circleThread(

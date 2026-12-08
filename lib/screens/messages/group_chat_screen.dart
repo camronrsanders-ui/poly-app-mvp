@@ -21,6 +21,8 @@ typedef GroupChatLoader = Future<GroupChatThread> Function(
 typedef GroupChatPageLoader = Future<GroupChatThread> Function(
   String groupId, {
   int? beforeMs,
+  int? beforeSec,
+  int? beforeNanos,
   String? beforeId,
 });
 
@@ -142,6 +144,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
   bool _pagingSeeded = false;
   bool _hasMoreEarlier = false;
   int? _nextBeforeMs;
+  int? _nextBeforeSec;
+  int? _nextBeforeNanos;
   String? _nextBeforeId;
   bool _loadingEarlier = false;
   bool _earlierLoadFailed = false;
@@ -253,6 +257,7 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       final thread = await _fetchThread();
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
+        _reconcilePagedHistory(thread);
         _thread = thread;
         _loadError = null;
         _refreshFailed = false;
@@ -260,6 +265,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
           _pagingSeeded = true;
           _hasMoreEarlier = thread.hasMore;
           _nextBeforeMs = thread.nextBeforeMs;
+          _nextBeforeSec = thread.nextBeforeSec;
+          _nextBeforeNanos = thread.nextBeforeNanos;
           _nextBeforeId = thread.nextBeforeId;
         }
       });
@@ -279,12 +286,16 @@ class _GroupChatScreenState extends State<GroupChatScreen>
       return widget.pageLoader!(
         widget.groupId,
         beforeMs: _nextBeforeMs,
+        beforeSec: _nextBeforeSec,
+        beforeNanos: _nextBeforeNanos,
         beforeId: _nextBeforeId,
       );
     }
     return _serviceOrCreate.listGroupChatMessages(
       widget.groupId,
       beforeMs: _nextBeforeMs,
+      beforeSec: _nextBeforeSec,
+      beforeNanos: _nextBeforeNanos,
       beforeId: _nextBeforeId,
     );
   }
@@ -333,6 +344,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
           }
           _hasMoreEarlier = page.hasMore;
           _nextBeforeMs = page.nextBeforeMs;
+          _nextBeforeSec = page.nextBeforeSec;
+          _nextBeforeNanos = page.nextBeforeNanos;
           _nextBeforeId = page.nextBeforeId;
         });
         addedVisible = fresh.isNotEmpty;
@@ -372,6 +385,85 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     return merged;
   }
 
+  static int _compareMessageKeys(GroupMessage a, GroupMessage b) {
+    final byTime = a.createdAtMs.compareTo(b.createdAtMs);
+    return byTime != 0 ? byTime : a.messageId.compareTo(b.messageId);
+  }
+
+  /// Reconciles paged-in history with a fresh head load. Two things
+  /// can make a message vanish from the head between loads, and
+  /// they need opposite handling:
+  ///
+  /// - Newer messages pushed the oldest head messages off the
+  ///   newest page. Those displaced messages are history the member
+  ///   can still see, so they move into [_earlierMessages] —
+  ///   otherwise they would fall into the gap between the refreshed
+  ///   head and the paging frontier and become unreachable.
+  /// - The server filtered a sender out (a block landed in either
+  ///   direction, from this screen, another screen, or another
+  ///   session). When no newer message arrived in the same
+  ///   interval, a vanished sender was filtered, not displaced:
+  ///   their already-paged messages are dropped too, so the block
+  ///   takes effect over the whole visible thread at the next
+  ///   successful refresh, not just over the newest page.
+  ///
+  /// A block that lands in the same interval as newer messages is
+  /// indistinguishable from displacement here; that sender's
+  /// already-paged messages then stay cached for the rest of this
+  /// screen session (they were delivered while authorized). The
+  /// head page itself is always server-fresh, and any block made
+  /// from this screen purges every cached page immediately.
+  void _reconcilePagedHistory(GroupChatThread fresh) {
+    final previous = _thread;
+    if (previous == null || !_pagingSeeded) return;
+    if (fresh.messages.isEmpty) {
+      // The server now shows nothing: no cached history can be
+      // trusted to remain visible either.
+      if (previous.messages.isNotEmpty) _earlierMessages = const [];
+      return;
+    }
+    if (previous.messages.isEmpty) return;
+    final freshIds = {
+      for (final message in fresh.messages) message.messageId,
+    };
+    final displaced = [
+      for (final message in previous.messages)
+        if (!freshIds.contains(message.messageId)) message,
+    ];
+    if (displaced.isEmpty) return;
+    final freshNewest = fresh.messages.reduce(
+      (a, b) => _compareMessageKeys(a, b) >= 0 ? a : b,
+    );
+    final previousNewest = previous.messages.reduce(
+      (a, b) => _compareMessageKeys(a, b) >= 0 ? a : b,
+    );
+    if (_compareMessageKeys(freshNewest, previousNewest) > 0) {
+      final freshOldest = fresh.messages.reduce(
+        (a, b) => _compareMessageKeys(a, b) <= 0 ? a : b,
+      );
+      final retained = [
+        for (final message in displaced)
+          if (_compareMessageKeys(message, freshOldest) < 0) message,
+      ];
+      if (retained.isNotEmpty) {
+        _earlierMessages = _mergeMessages(_earlierMessages, retained);
+      }
+    } else {
+      final filteredSenders = {
+        for (final message in displaced) message.senderUid,
+      };
+      if (_earlierMessages.any(
+        (message) => filteredSenders.contains(message.senderUid),
+      )) {
+        _earlierMessages = _earlierMessages
+            .where(
+              (message) => !filteredSenders.contains(message.senderUid),
+            )
+            .toList(growable: false);
+      }
+    }
+  }
+
   /// The messages on screen: the head thread merged with every
   /// paged-in earlier page, deduped by id.
   List<GroupMessage> _visibleMessages(GroupChatThread thread) {
@@ -391,6 +483,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         _pagingSeeded = false;
         _hasMoreEarlier = false;
         _nextBeforeMs = null;
+        _nextBeforeSec = null;
+        _nextBeforeNanos = null;
         _nextBeforeId = null;
         _earlierLoadFailed = false;
         _loadError = error;
@@ -553,6 +647,8 @@ class _GroupChatScreenState extends State<GroupChatScreen>
         ],
         hasMore: thread.hasMore,
         nextBeforeMs: thread.nextBeforeMs,
+        nextBeforeSec: thread.nextBeforeSec,
+        nextBeforeNanos: thread.nextBeforeNanos,
         nextBeforeId: thread.nextBeforeId,
       );
     });

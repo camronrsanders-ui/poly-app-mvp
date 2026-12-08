@@ -143,6 +143,8 @@ class GroupChatThread {
     required this.members,
     required this.hasMore,
     this.nextBeforeMs,
+    this.nextBeforeSec,
+    this.nextBeforeNanos,
     this.nextBeforeId,
   });
 
@@ -160,6 +162,14 @@ class GroupChatThread {
   /// after that document, so same-timestamp messages are never
   /// skipped or repeated across pages.
   final int? nextBeforeMs;
+
+  /// Full-precision half of the cursor (v2): the raw document's
+  /// timestamp seconds + nanoseconds. Passing these back with
+  /// nextBeforeId resumes at the exact stored sort key; the
+  /// millisecond value alone cannot (it truncates sub-millisecond
+  /// differences and can skip messages sharing a millisecond).
+  final int? nextBeforeSec;
+  final int? nextBeforeNanos;
   final String? nextBeforeId;
 }
 
@@ -214,6 +224,8 @@ class CircleConversationThread {
     required this.members,
     required this.hasMore,
     this.nextBeforeMs,
+    this.nextBeforeSec,
+    this.nextBeforeNanos,
     this.nextBeforeId,
   });
 
@@ -225,6 +237,14 @@ class CircleConversationThread {
 
   /// Cursor for the next older page — see [GroupChatThread].
   final int? nextBeforeMs;
+
+  /// Full-precision half of the cursor (v2): the raw document's
+  /// timestamp seconds + nanoseconds. Passing these back with
+  /// nextBeforeId resumes at the exact stored sort key; the
+  /// millisecond value alone cannot (it truncates sub-millisecond
+  /// differences and can skip messages sharing a millisecond).
+  final int? nextBeforeSec;
+  final int? nextBeforeNanos;
   final String? nextBeforeId;
 }
 
@@ -282,6 +302,8 @@ class GroupMessagingService {
   Future<CircleConversationThread> listCircleConversationMessages(
     String circleId, {
     int? beforeMs,
+    int? beforeSec,
+    int? beforeNanos,
     String? beforeId,
     int? limit,
   }) async {
@@ -290,6 +312,8 @@ class GroupMessagingService {
     final result = await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeSec != null) 'beforeSec': beforeSec,
+      if (beforeNanos != null) 'beforeNanos': beforeNanos,
       if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
     });
@@ -315,6 +339,8 @@ class GroupMessagingService {
           : const [],
       hasMore: result.data['hasMore'] == true,
       nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
       nextBeforeId: result.data['nextBeforeId']?.toString(),
     );
   }
@@ -393,6 +419,8 @@ class GroupMessagingService {
   Future<GroupChatThread> listGroupChatMessages(
     String groupId, {
     int? beforeMs,
+    int? beforeSec,
+    int? beforeNanos,
     String? beforeId,
     int? limit,
   }) async {
@@ -401,6 +429,8 @@ class GroupMessagingService {
     final result = await callable.call<Map<String, dynamic>>({
       'groupId': groupId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeSec != null) 'beforeSec': beforeSec,
+      if (beforeNanos != null) 'beforeNanos': beforeNanos,
       if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
     });
@@ -427,6 +457,8 @@ class GroupMessagingService {
           : const [],
       hasMore: result.data['hasMore'] == true,
       nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
       nextBeforeId: result.data['nextBeforeId']?.toString(),
     );
   }

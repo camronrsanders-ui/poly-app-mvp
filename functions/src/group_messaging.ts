@@ -36,6 +36,8 @@ import {
   groupInviteId,
   groupMemberJoinedAtMs,
   groupMessagePageCursor,
+  groupMessageRawKey,
+  groupMessageRawKeyFromMs,
   hasAnyBlockedPair,
   membershipJoinedAtMs,
   selectVisibleConversationPreview,
@@ -532,6 +534,15 @@ export const listCircleConversationMessages = onCall(
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
     const beforeId = String(data['beforeId'] ?? '');
+    const beforeSecRaw = data['beforeSec'];
+    const beforeSec =
+      typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
+        ? Math.floor(beforeSecRaw)
+        : null;
+    const beforeNanosRaw = Number(data['beforeNanos'] ?? 0);
+    const beforeNanos = Number.isFinite(beforeNanosRaw)
+      ? Math.min(999999999, Math.max(0, Math.floor(beforeNanosRaw)))
+      : 0;
 
     const context = await loadCircleConversationContext(uid, circleId);
 
@@ -540,10 +551,19 @@ export const listCircleConversationMessages = onCall(
       .where('conversationId', '==', circleId)
       .orderBy('createdAt', 'desc')
       .orderBy(FieldPath.documentId(), 'desc');
-    if (beforeMs > 0 && beforeId !== '') {
-      // Tie-broken cursor: resume strictly after the exact raw
-      // document the previous page ended on, so messages that share
-      // a timestamp are never skipped or repeated across pages.
+    if (beforeSec !== null && beforeId !== '') {
+      // Cursor v2: resume strictly after the exact raw document the
+      // previous page ended on, at full timestamp precision
+      // (seconds + nanoseconds + id), so messages that share a
+      // millisecond — or a whole timestamp — are never skipped or
+      // repeated across pages.
+      query = query.startAfter(
+        new Timestamp(beforeSec, beforeNanos),
+        beforeId,
+      );
+    } else if (beforeMs > 0 && beforeId !== '') {
+      // Legacy millisecond cursor (pre-v2 clients): same resume
+      // shape, at millisecond precision.
       query = query.startAfter(Timestamp.fromMillis(beforeMs), beforeId);
     } else if (beforeMs > 0) {
       query = query.where(
@@ -558,10 +578,24 @@ export const listCircleConversationMessages = onCall(
     const rawViews: GroupMessageView[] = pageDocs.map((doc) =>
       toGroupMessageView(doc.id, doc.data()),
     );
-    // The next-page cursor comes from the RAW page (see
-    // groupMessagePageCursor): a page whose messages all filter
-    // out still advances it.
-    const {nextBeforeMs, nextBeforeId} = groupMessagePageCursor(rawViews);
+    // The next-page cursor comes from the RAW page's last document
+    // (see groupMessagePageCursor): a page whose messages all
+    // filter out still advances it, and the continuation carries
+    // the document's full-precision sort key (seconds + nanoseconds
+    // + id), never the truncated display millisecond.
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    const lastRawView = rawViews[rawViews.length - 1];
+    const lastRawKey = lastDoc
+      ? (groupMessageRawKey(lastDoc.id, lastDoc.data()) ??
+        (lastRawView
+          ? groupMessageRawKeyFromMs(
+              lastRawView.messageId,
+              lastRawView.createdAtMs,
+            )
+          : null))
+      : null;
+    const {nextBeforeMs, nextBeforeSec, nextBeforeNanos, nextBeforeId} =
+      groupMessagePageCursor(lastRawKey, lastRawView?.createdAtMs ?? null);
 
     const views: GroupMessageView[] = rawViews.filter(
       (view) => view.senderUid !== '',
@@ -604,6 +638,8 @@ export const listCircleConversationMessages = onCall(
       members,
       hasMore,
       nextBeforeMs,
+      nextBeforeSec,
+      nextBeforeNanos,
       nextBeforeId,
     };
   },
@@ -1045,6 +1081,15 @@ export const listGroupChatMessages = onCall(
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
     const beforeId = String(data['beforeId'] ?? '');
+    const beforeSecRaw = data['beforeSec'];
+    const beforeSec =
+      typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
+        ? Math.floor(beforeSecRaw)
+        : null;
+    const beforeNanosRaw = Number(data['beforeNanos'] ?? 0);
+    const beforeNanos = Number.isFinite(beforeNanosRaw)
+      ? Math.min(999999999, Math.max(0, Math.floor(beforeNanosRaw)))
+      : 0;
 
     const context = await loadGroupChatContext(uid, groupId);
 
@@ -1053,10 +1098,19 @@ export const listGroupChatMessages = onCall(
       .where('conversationId', '==', groupId)
       .orderBy('createdAt', 'desc')
       .orderBy(FieldPath.documentId(), 'desc');
-    if (beforeMs > 0 && beforeId !== '') {
-      // Tie-broken cursor: resume strictly after the exact raw
-      // document the previous page ended on, so messages that share
-      // a timestamp are never skipped or repeated across pages.
+    if (beforeSec !== null && beforeId !== '') {
+      // Cursor v2: resume strictly after the exact raw document the
+      // previous page ended on, at full timestamp precision
+      // (seconds + nanoseconds + id), so messages that share a
+      // millisecond — or a whole timestamp — are never skipped or
+      // repeated across pages.
+      query = query.startAfter(
+        new Timestamp(beforeSec, beforeNanos),
+        beforeId,
+      );
+    } else if (beforeMs > 0 && beforeId !== '') {
+      // Legacy millisecond cursor (pre-v2 clients): same resume
+      // shape, at millisecond precision.
       query = query.startAfter(Timestamp.fromMillis(beforeMs), beforeId);
     } else if (beforeMs > 0) {
       query = query.where(
@@ -1071,10 +1125,24 @@ export const listGroupChatMessages = onCall(
     const rawViews: GroupMessageView[] = pageDocs.map((doc) =>
       toGroupMessageView(doc.id, doc.data()),
     );
-    // The next-page cursor comes from the RAW page (see
-    // groupMessagePageCursor): a page whose messages all filter
-    // out still advances it.
-    const {nextBeforeMs, nextBeforeId} = groupMessagePageCursor(rawViews);
+    // The next-page cursor comes from the RAW page's last document
+    // (see groupMessagePageCursor): a page whose messages all
+    // filter out still advances it, and the continuation carries
+    // the document's full-precision sort key (seconds + nanoseconds
+    // + id), never the truncated display millisecond.
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    const lastRawView = rawViews[rawViews.length - 1];
+    const lastRawKey = lastDoc
+      ? (groupMessageRawKey(lastDoc.id, lastDoc.data()) ??
+        (lastRawView
+          ? groupMessageRawKeyFromMs(
+              lastRawView.messageId,
+              lastRawView.createdAtMs,
+            )
+          : null))
+      : null;
+    const {nextBeforeMs, nextBeforeSec, nextBeforeNanos, nextBeforeId} =
+      groupMessagePageCursor(lastRawKey, lastRawView?.createdAtMs ?? null);
 
     const views: GroupMessageView[] = rawViews.filter(
       (view) => view.senderUid !== '',
@@ -1118,6 +1186,8 @@ export const listGroupChatMessages = onCall(
       members,
       hasMore,
       nextBeforeMs,
+      nextBeforeSec,
+      nextBeforeNanos,
       nextBeforeId,
     };
   },

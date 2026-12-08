@@ -220,24 +220,91 @@ export function toGroupMessageView(
   };
 }
 
+/// The full-precision sort key of one raw message document: the
+/// Firestore timestamp's seconds + nanoseconds plus the document
+/// id. The display timestamp (createdAtMs) truncates to
+/// milliseconds, which is NOT precise enough to resume a page:
+/// messages written inside the same millisecond can differ in
+/// nanoseconds, and a cursor rebuilt from the truncated value
+/// sorts differently from the stored documents, silently skipping
+/// rows that share the millisecond.
+export interface GroupMessageRawKey {
+  sec: number;
+  nanos: number;
+  messageId: string;
+}
+
+/// Extracts the raw sort key from a message document's data. A
+/// stored Firestore Timestamp keeps full seconds + nanoseconds; a
+/// legacy document carrying only a numeric createdAtMs is exact to
+/// the millisecond by construction, so its key derives from that.
+export function groupMessageRawKey(
+  messageId: string,
+  data: Record<string, unknown>,
+): GroupMessageRawKey | null {
+  const createdAt = data['createdAt'];
+  if (createdAt !== null && typeof createdAt === 'object') {
+    const sec = (createdAt as {seconds?: unknown}).seconds;
+    const nanos = (createdAt as {nanoseconds?: unknown}).nanoseconds;
+    if (typeof sec === 'number' && typeof nanos === 'number') {
+      return {sec, nanos, messageId};
+    }
+  }
+  return groupMessageRawKeyFromMs(messageId, data['createdAtMs']);
+}
+
+/// The raw sort key for a document known only by its millisecond
+/// timestamp (exact: the stored value has no sub-ms part).
+export function groupMessageRawKeyFromMs(
+  messageId: string,
+  createdAtMs: unknown,
+): GroupMessageRawKey | null {
+  if (typeof createdAtMs !== 'number' || !Number.isFinite(createdAtMs)) {
+    return null;
+  }
+  return {
+    sec: Math.floor(createdAtMs / 1000),
+    nanos: (createdAtMs % 1000) * 1000000,
+    messageId,
+  };
+}
+
 export interface GroupMessagePageCursor {
   nextBeforeMs: number | null;
+  nextBeforeSec: number | null;
+  nextBeforeNanos: number | null;
   nextBeforeId: string | null;
 }
 
-/// The cursor for the next older page of a thread, taken from the
-/// last RAW view of the current page — before join-forward and
-/// blocked filtering are applied. A page whose messages all filter
-/// out must still advance the cursor: deriving it from the visible
-/// messages instead would re-serve the same filtered page forever
-/// (or end history early at a filtered tail). Both fields are null
+/// The cursor for the next older page of a thread (cursor v2),
+/// taken from the last RAW document of the current page — before
+/// join-forward and blocked filtering are applied. A page whose
+/// messages all filter out must still advance the cursor: deriving
+/// it from the visible messages instead would re-serve the same
+/// filtered page forever (or end history early at a filtered
+/// tail). The continuation carries the raw document's full
+/// seconds + nanoseconds + id, so resuming with startAfter matches
+/// the stored sort key exactly; nextBeforeMs is kept alongside for
+/// the legacy millisecond-only resume path. All fields are null
 /// when the page was empty.
 export function groupMessagePageCursor(
-  rawPageViews: readonly GroupMessageView[],
+  lastRawKey: GroupMessageRawKey | null,
+  lastRawMs: number | null,
 ): GroupMessagePageCursor {
-  const last = rawPageViews[rawPageViews.length - 1];
-  if (!last) return {nextBeforeMs: null, nextBeforeId: null};
-  return {nextBeforeMs: last.createdAtMs, nextBeforeId: last.messageId};
+  if (!lastRawKey) {
+    return {
+      nextBeforeMs: null,
+      nextBeforeSec: null,
+      nextBeforeNanos: null,
+      nextBeforeId: null,
+    };
+  }
+  return {
+    nextBeforeMs: lastRawMs,
+    nextBeforeSec: lastRawKey.sec,
+    nextBeforeNanos: lastRawKey.nanos,
+    nextBeforeId: lastRawKey.messageId,
+  };
 }
 
 export interface GroupMemberView {
