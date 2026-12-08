@@ -295,6 +295,22 @@ void main() {
 
       // Live iOS/Android regression for the two-person Discover fixture:
       // moving to Riley then passing must update the count immediately.
+      // The labeled Learn/Safety header row (PR #110) makes the Discover
+      // header taller, so on the short acceptance viewport the orbit
+      // controls start out behind the shell's bottom navigation bar and
+      // the tap lands on the bar instead of the button (hit-test warning
+      // in the 2026-12-08 Android run: the next-profile button was not
+      // in the hit path at its own center). Scroll the controls clear
+      // first — the same pattern the Pass step below already uses.
+      await tester.drag(
+        find.byKey(const Key('discover-world-scroll-view')),
+        const Offset(0, -160),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.ensureVisible(
+        find.byKey(const Key('discovery-next-profile')),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(
         find.byKey(const Key('discovery-next-profile')),
       );
