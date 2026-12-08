@@ -176,6 +176,10 @@ void main() {
       isNotNull,
     );
 
+    // The Discover page scrolls; the star action sits below the fold
+    // at this viewport height, so bring it into view before tapping.
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
 

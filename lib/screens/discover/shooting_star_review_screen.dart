@@ -67,9 +67,13 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
   void initState() {
     super.initState();
     _repository = widget.repository ?? ShootingStarService();
-    final loader =
-        widget.loadVisiblePhotos ?? ProfileMediaService().listVisiblePhotos;
-    _photoFuture = Future.sync(() => loader(widget.star.fromUid));
+    // The default photo loader is constructed lazily inside the
+    // future: ProfileMediaService touches Firebase on construction,
+    // and a load failure must land in the FutureBuilder as an error
+    // (photo fallback), never as a synchronous throw in initState.
+    final loader = widget.loadVisiblePhotos ??
+        (String uid) => ProfileMediaService().listVisiblePhotos(uid);
+    _photoFuture = Future(() => loader(widget.star.fromUid));
   }
 
   String _text(String key) => widget.star.profile[key]?.toString().trim() ?? '';
