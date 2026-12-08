@@ -776,9 +776,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => Theme(
-        data: AppTheme.dark,
-        child: _DiscoverDistanceSheet(selectedMiles: _distanceMiles),
+      builder: (context) => AppTheme.darkModal(
+        _DiscoverDistanceSheet(selectedMiles: _distanceMiles),
       ),
     );
     if (selected == null || selected == _distanceMiles || !mounted) return;

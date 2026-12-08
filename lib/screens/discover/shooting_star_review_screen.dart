@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/profile_media_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../widgets/shooting_star_flight.dart';
+import '../../widgets/sky_app_bar.dart';
 
 /// The shooting-star review screen (checklist D9): someone sent the
 /// signed-in member a shooting star. On open, the star flies in across
@@ -153,7 +154,7 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
     final bio = _text('bio');
     final structure = _text('relationshipStructure');
     return Scaffold(
-      appBar: AppBar(title: const Text('A shooting star for you')),
+      appBar: const SkyAppBar(title: Text('A shooting star for you')),
       body: Column(
         children: [
           const ShootingStarFlight(),

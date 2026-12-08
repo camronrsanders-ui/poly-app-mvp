@@ -7,6 +7,7 @@ import '../../services/group_messaging_service.dart';
 import '../../services/safety_service.dart';
 import '../../services/ugc_text_policy.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/sky_app_bar.dart';
 import 'chat_screen.dart';
 import 'group_thread_widgets.dart';
 
@@ -233,7 +234,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
         member.displayName.isEmpty ? 'this member' : member.displayName;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AppTheme.darkModal(AlertDialog(
         title: Text('Block $name?'),
         content: const Text(
           'They will no longer be visible to you here, and you will '
@@ -249,7 +250,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
             child: const Text('Block'),
           ),
         ],
-      ),
+      )),
     );
     if (confirmed != true || !mounted) return;
     try {
@@ -273,7 +274,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
       context: context,
       useSafeArea: true,
       builder: (sheetContext) {
-        return SafeArea(
+        final sheet = SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,6 +340,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
             ],
           ),
         );
+        return AppTheme.darkModal(sheet);
       },
     );
   }
@@ -347,7 +349,7 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
   Widget build(BuildContext context) {
     final semantic = PolycircleColors.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: SkyAppBar(
         title: Text(
           _thread?.circleName ?? widget.circleName ?? 'Circle conversation',
         ),
