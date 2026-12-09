@@ -88,21 +88,24 @@ String? photoUrlBeside(WidgetTester tester, String name) {
   return networkImage.url;
 }
 
-/// Pulls the conversation list to refresh and pumps until a row for
-/// [name] appears: the reload swaps the list only once its future
-/// lands, and a delayed photo lookup must not hold that up.
+/// Pulls the conversation list to refresh and pumps until [landed]
+/// reports the reload has swapped the list. The old list stays on
+/// screen while the reload is in flight, so the condition must be
+/// one only the new list can satisfy — a name that was already
+/// visible proves nothing.
 Future<void> pullToRefreshUntil(
   WidgetTester tester, {
-  required String name,
+  required bool Function() landed,
+  required String description,
 }) async {
   await tester.drag(find.byType(ListView), const Offset(0, 500));
   await tester.pump();
   await tester.pump(const Duration(seconds: 1));
   for (var i = 0; i < 20; i++) {
-    if (find.text(name).evaluate().isNotEmpty) return;
+    if (landed()) return;
     await tester.pump(const Duration(milliseconds: 100));
   }
-  fail('Timed out waiting for "$name" to appear after pull-to-refresh');
+  fail('Timed out waiting for $description after pull-to-refresh');
 }
 
 void main() {
@@ -675,7 +678,11 @@ void main() {
       // Bailey's photo lookup is still in flight. Bailey's row must
       // show Bailey's own initial while it loads — never the photo
       // the reused row element was still holding for Alex.
-      await pullToRefreshUntil(tester, name: 'Bailey');
+      await pullToRefreshUntil(
+        tester,
+        landed: () => find.text('Bailey').evaluate().isNotEmpty,
+        description: 'Bailey to appear',
+      );
 
       expect(photoRequests, contains('bailey'));
       expect(photoUrlBeside(tester, 'Bailey'), isNull);
@@ -769,7 +776,13 @@ void main() {
       // flight each row may keep showing its own member's photo (a
       // same-person refresh), but never the other member's.
       delayPhotos = true;
-      await pullToRefreshUntil(tester, name: 'Bailey');
+      await pullToRefreshUntil(
+        tester,
+        landed: () =>
+            tester.getTopLeft(find.text('Bailey')).dy <
+            tester.getTopLeft(find.text('Alex')).dy,
+        description: 'Bailey to move above Alex',
+      );
 
       expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
       expect(
@@ -859,7 +872,11 @@ void main() {
       // Bailey's new lookup is in flight it may keep Bailey's own
       // photo, but it must never inherit Alex's.
       delayPhotos = true;
-      await pullToRefreshUntil(tester, name: 'Bailey');
+      await pullToRefreshUntil(
+        tester,
+        landed: () => find.text('Alex').evaluate().isEmpty,
+        description: 'Alex to disappear',
+      );
 
       expect(find.text('Alex'), findsNothing);
       expect(
