@@ -46,9 +46,11 @@ DiscoveryOrbit _orbit({
   VoidCallback? onRequestMore,
   bool hasMoreProfiles = false,
   bool loadingMore = false,
+  bool enableIdleDrift = false,
 }) {
   return DiscoveryOrbit(
     profiles: profiles,
+    enableIdleDrift: enableIdleDrift,
     imageBuilder: (uid) => ColoredBox(
       key: ValueKey('image-$uid'),
       color: Colors.blue,
@@ -98,6 +100,20 @@ Future<void> _next(WidgetTester tester) async {
 Future<void> _previous(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('discovery-previous-profile')));
   await tester.pumpAndSettle();
+}
+
+Offset _nodeCenter(WidgetTester tester, String uid) {
+  return tester.getCenter(
+    find.byKey(ValueKey('position-profile-uid-$uid')),
+  );
+}
+
+/// Advances fake time in half-second frames so tickers see a steady
+/// stream of frames, the way a real device would deliver them.
+Future<void> _pumpSeconds(WidgetTester tester, int seconds) async {
+  for (var i = 0; i < seconds * 2; i++) {
+    await tester.pump(const Duration(milliseconds: 500));
+  }
 }
 
 void main() {
@@ -777,4 +793,122 @@ void main() {
       }
     });
   }
+
+  group('DiscoveryOrbit idle drift', () {
+    testWidgets('idle drift advances the orbit with no interaction',
+        (tester) async {
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      final start = _nodeCenter(tester, 'profile-2');
+
+      await _pumpSeconds(tester, 10);
+
+      // The ring itself turned: a non-focused planet has visibly moved.
+      expect(
+        (_nodeCenter(tester, 'profile-2') - start).distance,
+        greaterThan(10),
+      );
+      // And the advance is real feed movement, not just a visual sway:
+      // the focus walked to the next profile and published the change.
+      expect(focusLog, contains(1));
+      expect(find.text('Profile 1, 21'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('idle drift stays still under Reduce Motion', (tester) async {
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+          ),
+          reduceMotion: true,
+        ),
+      );
+      await tester.pump();
+
+      final start = _nodeCenter(tester, 'profile-2');
+
+      await _pumpSeconds(tester, 10);
+
+      expect(_nodeCenter(tester, 'profile-2'), start);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('idle drift pauses while dragging and resumes after',
+        (tester) async {
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(5),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      // The drift is live before any touch: the ring has started to turn.
+      final initial = _nodeCenter(tester, 'profile-2');
+      await _pumpSeconds(tester, 4);
+      expect(
+        (_nodeCenter(tester, 'profile-2') - initial).distance,
+        greaterThan(8),
+      );
+
+      // Take hold of the orbit and drag it into an engaged drag.
+      final scene = tester.getRect(
+        find.byKey(const ValueKey('discovery-orbit-gesture-surface')),
+      );
+      final gesture = await tester.startGesture(
+        Offset(scene.center.dx, scene.top + 205),
+      );
+      await gesture.moveBy(
+        const Offset(-40, -2),
+        timeStamp: const Duration(milliseconds: 100),
+      );
+      await tester.pump();
+
+      final heldCenter = _nodeCenter(tester, 'profile-2');
+      final heldFocusEvents = focusLog.length;
+
+      // Six seconds with the pointer held: nothing may move on its own.
+      await _pumpSeconds(tester, 6);
+      expect(_nodeCenter(tester, 'profile-2'), heldCenter);
+      expect(focusLog.length, heldFocusEvents);
+
+      // Release: the snap settles, and then the drift takes up again.
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final settledCenter = _nodeCenter(tester, 'profile-2');
+      await _pumpSeconds(tester, 8);
+      expect(
+        (_nodeCenter(tester, 'profile-2') - settledCenter).distance,
+        greaterThan(8),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

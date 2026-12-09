@@ -1049,6 +1049,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 borderRadius: BorderRadius.circular(AppRadius.xl),
                 child: DiscoveryOrbit(
                   profiles: _profiles,
+                  enableIdleDrift: true,
                   imageBuilder: _profileImage,
                   onViewProfile: _viewProfile,
                   onLike: _like,

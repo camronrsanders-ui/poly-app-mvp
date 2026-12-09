@@ -144,6 +144,7 @@ class DiscoveryOrbit extends StatefulWidget {
     this.onRequestMore,
     this.hasMoreProfiles = false,
     this.loadingMore = false,
+    this.enableIdleDrift = false,
     this.counterLabelBuilder,
     this.counterSemanticsBuilder,
     this.onShootStar,
@@ -161,6 +162,14 @@ class DiscoveryOrbit extends StatefulWidget {
   final VoidCallback? onRequestMore;
   final bool hasMoreProfiles;
   final bool loadingMore;
+
+  /// Idle drift: while the surface is untouched, foregrounded, and not
+  /// animating, the orbit slowly advances through the feed on its own —
+  /// the same living motion My Circle's spatial orbit has. The widget
+  /// default is off, mirroring that orbit's continuousDrift flag; the
+  /// Discover screen turns it on. Reduce Motion always wins.
+  final bool enableIdleDrift;
+
   final String Function(int index)? counterLabelBuilder;
   final String Function(int index)? counterSemanticsBuilder;
 
@@ -183,7 +192,7 @@ class DiscoveryOrbit extends StatefulWidget {
 }
 
 class _DiscoveryOrbitState extends State<DiscoveryOrbit>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const double _focusAngle = math.pi / 2;
 
   late final AnimationController _motion;
@@ -200,11 +209,27 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
   bool _dragging = false;
   bool _advanceWhenProfilesAppend = false;
 
+  // Idle drift, gated and driven exactly like the spatial orbit's:
+  // a dedicated ticker, a smooth take-up ramp, and a sync gate that
+  // re-evaluates at every interaction and lifecycle change.
+  late final Ticker _idleDrift;
+  Duration _lastDriftFrame = Duration.zero;
+  final Set<int> _heldPointers = <int>{};
+  bool _foreground = true;
+  bool _routeTicking = true;
+  bool _applyingDrift = false;
+
   @override
   void initState() {
     super.initState();
     _motion = AnimationController.unbounded(vsync: this)
-      ..addListener(_motionFrame);
+      ..addListener(_motionFrame)
+      ..addStatusListener(_motionStatusChanged);
+
+    _idleDrift = createTicker(_onIdleDrift);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
 
     if (widget.profiles.isNotEmpty) {
       _selectedIdentity = _identity(widget.profiles.first, 0);
@@ -213,10 +238,26 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _idleDrift.dispose();
     _motion
       ..removeListener(_motionFrame)
+      ..removeStatusListener(_motionStatusChanged)
       ..dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeTicking = TickerMode.valuesOf(context).enabled;
+    _syncIdleDrift();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncIdleDrift();
   }
 
   @override
@@ -235,6 +276,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
       _selectedIndex = 0;
       _selectedIdentity = null;
       _setMotionValueSilently(0);
+      _syncIdleDrift();
       return;
     }
 
@@ -261,6 +303,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.onFocusChanged?.call(nextIndex);
     });
+    _syncIdleDrift();
   }
 
   bool get _reduceMotion =>
@@ -270,6 +313,89 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     _motion.removeListener(_motionFrame);
     _motion.value = value;
     _motion.addListener(_motionFrame);
+  }
+
+  void _motionStatusChanged(AnimationStatus status) {
+    // A fling, snap, or tap travel just settled: the drift gate may
+    // reopen now that nothing is animating.
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      _syncIdleDrift();
+    }
+  }
+
+  // One lap in 76s with a smooth take-up after the thumb lets go —
+  // the same ease the spatial orbit's drift uses, measured in radians.
+  double _idleDriftRadians(Duration elapsed) {
+    final t = math.max(0.0, elapsed.inMicroseconds / 1e6 - 1.1);
+    const ramp = .82;
+    return (t - ramp * (1 - math.exp(-t / ramp))) * (2 * math.pi / 76);
+  }
+
+  void _onIdleDrift(Duration elapsed) {
+    // Slow drift needs fewer paint updates than a direct gesture.
+    if (elapsed - _lastDriftFrame < const Duration(milliseconds: 32)) return;
+    final stepRadians =
+        _idleDriftRadians(elapsed) - _idleDriftRadians(_lastDriftFrame);
+    _lastDriftFrame = elapsed;
+    if (stepRadians == 0 || widget.profiles.length < 2) return;
+
+    // The spatial orbit drifts a camera angle; Discover drifts the
+    // feed position itself, so the same angular rate is converted
+    // into feed positions — the ring turns at the same speed.
+    final maxPosition = (widget.profiles.length - 1).toDouble();
+    final step = stepRadians / _angleStep(widget.profiles.length);
+    final next = math.min(_motion.value + step, maxPosition);
+    if (next == _motion.value) {
+      // Parked on the last profile of a bounded feed: stop the ticker
+      // instead of spinning against the end. Appending more profiles
+      // or moving focus reopens the gate through _syncIdleDrift.
+      _syncIdleDrift();
+      return;
+    }
+
+    _applyingDrift = true;
+    try {
+      _motion.value = next;
+    } finally {
+      _applyingDrift = false;
+    }
+    if (next >= maxPosition) _syncIdleDrift();
+  }
+
+  void _syncIdleDrift() {
+    // The gate mirrors the spatial orbit's: drift only while the
+    // surface can be seen and nobody is touching or animating it.
+    // Discover's feed is bounded and never wraps, so the drift also
+    // needs somewhere to go — a single profile, or a feed already
+    // parked on its last profile, has no forward motion to give.
+    final count = widget.profiles.length;
+    final canDrift = widget.enableIdleDrift &&
+        count >= 2 &&
+        _foreground &&
+        _routeTicking &&
+        !_reduceMotion &&
+        _heldPointers.isEmpty &&
+        !_dragging &&
+        !_motion.isAnimating &&
+        _position < (count - 1).toDouble();
+    if (canDrift) {
+      if (_idleDrift.isActive) return;
+      _lastDriftFrame = Duration.zero;
+      _idleDrift.start();
+    } else {
+      _idleDrift.stop();
+    }
+  }
+
+  void _pointerDown(PointerDownEvent event) {
+    _heldPointers.add(event.pointer);
+    _syncIdleDrift();
+  }
+
+  void _pointerReleased(PointerEvent event) {
+    _heldPointers.remove(event.pointer);
+    _syncIdleDrift();
   }
 
   bool _sameProfileOrder(
@@ -325,7 +451,10 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     if (changed && nextIndex != _lastHapticIndex) {
       _lastHapticIndex = nextIndex;
-      HapticFeedback.selectionClick();
+      // Drift moves the focus on its own; an untouched phone must not
+      // buzz as people pass. The focus still publishes, so the panel
+      // and the parent screen stay truthful.
+      if (!_applyingDrift) HapticFeedback.selectionClick();
       widget.onFocusChanged?.call(nextIndex);
     }
   }
@@ -371,6 +500,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     _motion.stop();
     _dragging = true;
+    _syncIdleDrift();
     _positionVelocity = 0;
     _lastPointerAngle = OrbitSceneMotion.pointerAngle(position, center);
     _lastPointerPosition = position;
@@ -460,6 +590,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     if (_reduceMotion) {
       _motion.value = target;
+      _syncIdleDrift();
       return;
     }
 
@@ -1170,7 +1301,12 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
 
     return Column(
       children: [
-        _orbitScene(),
+        Listener(
+          onPointerDown: _pointerDown,
+          onPointerUp: _pointerReleased,
+          onPointerCancel: _pointerReleased,
+          child: _orbitScene(),
+        ),
         Transform.translate(
           offset: const Offset(0, -3),
           child: _orbitControls(),
