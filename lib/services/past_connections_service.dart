@@ -33,9 +33,7 @@ class PastConnectionsService {
   Future<Map<String, dynamic>> loadPastConnections() async {
     _requireSignedIn();
     final data = await callFunction('listMyPastConnections');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData;
   }
 
@@ -45,9 +43,7 @@ class PastConnectionsService {
       'returnPassedProfile',
       {'toUid': _requiredOtherUid(toUid)},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['returned'] != true) {
       throw StateError('Profile was not returned.');
     }
@@ -59,9 +55,7 @@ class PastConnectionsService {
       'dismissPassedProfile',
       {'toUid': _requiredOtherUid(toUid)},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['dismissed'] != true) {
       throw StateError('Profile was not dismissed.');
     }
@@ -73,9 +67,7 @@ class PastConnectionsService {
       'requestReconnect',
       {'otherUid': _requiredOtherUid(otherUid)},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['requested'] != true) {
       throw StateError('Request was not sent.');
     }
@@ -87,9 +79,7 @@ class PastConnectionsService {
       'respondToReconnect',
       {'otherUid': _requiredOtherUid(otherUid), 'accept': accept},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['responded'] != true) {
       throw StateError('Response was not recorded.');
     }
@@ -101,9 +91,7 @@ class PastConnectionsService {
       'dismissEndedConnection',
       {'otherUid': _requiredOtherUid(otherUid)},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['forgotten'] != true) {
       throw StateError('Connection was not forgotten.');
     }

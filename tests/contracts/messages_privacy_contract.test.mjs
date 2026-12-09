@@ -21,7 +21,7 @@ test('Messages never reads another users full profile document directly', () => 
 test('Messages resolves participant and conversation list data through the trusted batched connection view', () => {
   assert.match(messagesScreen, /ConnectionService/);
   assert.match(messagesScreen, /loadConnections\(\)/);
-  assert.match(connectionService, /httpsCallable\(['"]listMyConnections['"]\)/);
+  assert.match(connectionService, /callFunction\(['"]listMyConnections['"][,\)]/);
   assert.match(profileView, /const conversationRefs = records\.map\(\(\{match\}\) => db\.collection\(['"]conversations['"]\)\.doc\(match\.id\)\)/);
   assert.match(profileView, /db\.getAll\(\.\.\.conversationRefs\)/);
   assert.match(profileView, /conversationId:\s*conversationActive \? conversation\?\.id : null/);

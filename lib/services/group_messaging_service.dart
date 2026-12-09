@@ -288,9 +288,7 @@ class GroupMessagingService {
   Future<GroupConversationData> listMyGroupConversationData() async {
     _requireUid();
     final data = await callFunction('listMyGroupConversations');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['conversations'];
     final rawInvites = resultData['groupInvites'];
     return GroupConversationData(
@@ -332,9 +330,7 @@ class GroupMessagingService {
       if (limit != null) 'limit': limit,
       if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final rawMessages = resultData['messages'];
     final rawMembers = resultData['members'];
     return CircleConversationThread(
@@ -411,9 +407,7 @@ class GroupMessagingService {
       'name': trimmed,
       'inviteeUids': inviteeUids,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['groupId']?.toString() ?? '';
   }
 
@@ -458,9 +452,7 @@ class GroupMessagingService {
       if (limit != null) 'limit': limit,
       if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final rawMessages = resultData['messages'];
     final rawMembers = resultData['members'];
     return GroupChatThread(
@@ -520,9 +512,7 @@ class GroupMessagingService {
     final data = await callFunction('listGroupChatInvites', {
       'groupId': groupId,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['invites'];
     if (raw is! List) return const [];
     return raw

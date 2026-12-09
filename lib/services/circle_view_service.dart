@@ -18,9 +18,7 @@ class CircleViewService {
     try {
       final data =
           await callFunction('getCircleForProfile', {'ownerUid': ownerUid});
-      resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      resultData = Map<String, dynamic>.from(data);
     } on FirebaseFunctionsException catch (error) {
       // A private, blocked, or otherwise restricted Circle is an expected
       // visibility boundary, not a reason to fail the member-profile screen.

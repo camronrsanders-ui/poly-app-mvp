@@ -73,9 +73,7 @@ class MessageStateService {
 
   Future<MessagingSettings> loadMySettings() async {
     final data = await callFunction('getMyMessagingSettings');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return MessagingSettings.fromMap(resultData);
   }
 
@@ -88,9 +86,7 @@ class MessageStateService {
       if (readReceiptsEnabled != null)
         'readReceiptsEnabled': readReceiptsEnabled,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return MessagingSettings.fromMap(resultData);
   }
 
@@ -114,9 +110,7 @@ class MessageStateService {
     final data = await callFunction('getActiveNowPeers', {
       'uids': uids,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['activeNowUids'];
     if (raw is! List) return const {};
     return raw.map((value) => value.toString()).toSet();
@@ -128,9 +122,7 @@ class MessageStateService {
     final data = await callFunction('getConversationPeerState', {
       'conversationId': conversationId,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return ConversationPeerState.fromMap(resultData);
   }
 

@@ -178,9 +178,7 @@ class CircleMembershipService {
       final data = await callFunction('createCircle', {
         'name': cleanName,
       });
-      resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      resultData = Map<String, dynamic>.from(data);
     } on FirebaseFunctionsException catch (error) {
       final details = error.details;
       final reason = details is Map ? details['reason'] : null;
@@ -222,9 +220,7 @@ class CircleMembershipService {
 
     final data = await callFunction('listMyCircles');
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     final rawCircles = resultData['circles'];
     final rawInvites = resultData['invites'];
@@ -290,9 +286,7 @@ class CircleMembershipService {
       'inviteeUid': inviteeUid,
     });
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     if (resultData['invited'] != true) {
       throw StateError(
@@ -314,9 +308,7 @@ class CircleMembershipService {
       'accept': accept,
     });
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     return resultData['accepted'] == true;
   }
@@ -330,9 +322,7 @@ class CircleMembershipService {
       'circleId': circleId,
     });
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     if (resultData['left'] != true) {
       throw StateError(
@@ -350,9 +340,7 @@ class CircleMembershipService {
       'circleId': circleId,
     });
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     if (resultData['archived'] != true) {
       throw StateError(
@@ -370,9 +358,7 @@ class CircleMembershipService {
       'circleId': circleId,
     });
 
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     if (resultData['unarchived'] != true) {
       throw StateError(

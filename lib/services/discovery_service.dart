@@ -83,9 +83,7 @@ class DiscoveryService implements DiscoverRepository {
         'limit': limit,
         if (cursor != null) 'cursor': cursor,
       });
-      final resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      final resultData = Map<String, dynamic>.from(data);
       final raw = resultData['profiles'];
       final profiles = raw is List
           ? raw

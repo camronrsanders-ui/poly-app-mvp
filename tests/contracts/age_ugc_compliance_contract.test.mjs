@@ -56,7 +56,7 @@ test('policy versions and adult assurance methods are explicit', () => {
 });
 
 test('adult policy approval is recorded through an App-Check-protected trusted callable', () => {
-  assert.match(complianceService, /httpsCallable\('recordAdultPolicyAcceptance'\)/);
+  assert.match(complianceService, /callFunction\('recordAdultPolicyAcceptance'[,\)]/);
   assert.doesNotMatch(complianceService, /FirebaseFirestore/);
   assert.match(complianceCallable, /recordAdultPolicyAcceptance = onCall/);
   assert.match(complianceCallable, /enforceAppCheck: true/);

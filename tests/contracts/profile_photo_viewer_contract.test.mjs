@@ -27,7 +27,7 @@ test('remote profile photo listing returns only short-lived signed delivery URLs
 
 test('profile detail requests protected visible photos instead of raw Storage paths', () => {
   assert.match(mediaService, /listVisiblePhotos\(String ownerUid\)/);
-  assert.match(mediaService, /httpsCallable\('listMyProfilePhotos'\)/);
+  assert.match(mediaService, /callFunction\('listMyProfilePhotos'[,\)]/);
   assert.match(
     profileDetail,
     /final profileMedia = ProfileMediaService\(\);/,

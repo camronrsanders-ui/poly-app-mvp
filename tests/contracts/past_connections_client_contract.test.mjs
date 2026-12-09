@@ -104,7 +104,7 @@ test('PastConnectionsService calls the six callables with PR 1 params', () => {
   ]) {
     assert.match(
       pastService,
-      new RegExp(`httpsCallable\\('${name}'\\)`),
+      new RegExp(`callFunction\\(\\s*'${name}'[,\\)]`),
       `missing callable ${name}`,
     );
   }

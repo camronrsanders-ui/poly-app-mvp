@@ -106,9 +106,7 @@ class SharedPlansService {
         note: note,
       ),
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['planId']?.toString() ?? '';
   }
 
@@ -117,9 +115,7 @@ class SharedPlansService {
     final data = await callFunction('listSharedPlans', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['plans'];
     if (raw is! List) return const [];
     return raw

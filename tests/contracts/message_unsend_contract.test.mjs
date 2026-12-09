@@ -53,7 +53,7 @@ test('Flutter client routes unsend through the trusted callable', () => {
     messagingService,
     /Future<void> unsendMessage\(String messageId\) async/,
   );
-  assert.match(messagingService, /httpsCallable\('unsendMessage'\)/);
+  assert.match(messagingService, /callFunction\('unsendMessage'[,\)]/);
   assert.match(messagingService, /'messageId': normalizedMessageId/);
 });
 

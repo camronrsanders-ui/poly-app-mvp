@@ -5,7 +5,6 @@ import '../models/subscription_entitlement.dart';
 import 'callable_http.dart';
 
 class EntitlementService {
-
   Future<SubscriptionEntitlement> loadCurrent() async {
     final debugTier = debugSubscriptionTierOverride;
     if (debugTier != null) {
@@ -14,7 +13,9 @@ class EntitlementService {
 
     try {
       final data = await callFunction('getMyEntitlements');
-      return SubscriptionEntitlement.fromCallableData(data);
+      return SubscriptionEntitlement.fromCallableData(
+        Map<Object?, Object?>.from(data),
+      );
     } on FirebaseFunctionsException {
       // Entitlement lookup fails closed. A network/backend problem must never
       // turn into paid access. The UI may show a retry state later, but the safe

@@ -47,9 +47,7 @@ class SafetyService {
   Future<List<Map<String, dynamic>>> listBlockedUsers() async {
     _requireUid();
     final data = await callFunction('listMyBlocks');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['blocks'];
     if (raw is! List) return const [];
     return raw

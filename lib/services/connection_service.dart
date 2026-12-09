@@ -72,9 +72,7 @@ class ConnectionService {
         'toUid': toUid,
         'requestId': _newDecisionRequestId(),
       });
-      final resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      final resultData = Map<String, dynamic>.from(data);
       return resultData['matched'] == true;
     } on FirebaseFunctionsException catch (error) {
       _throwForDecisionLimit(error);
@@ -91,9 +89,7 @@ class ConnectionService {
         'toUid': toUid,
         'requestId': _newDecisionRequestId(),
       });
-      final resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      final resultData = Map<String, dynamic>.from(data);
       if (resultData['passed'] != true) {
         throw StateError('Profile was not passed.');
       }
@@ -105,9 +101,7 @@ class ConnectionService {
   Future<List<Map<String, dynamic>>> loadConnections() async {
     if (_auth.currentUser == null) return const [];
     final data = await callFunction('listMyConnections');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['connections'];
     if (raw is! List) return const [];
     return raw
@@ -129,9 +123,7 @@ class ConnectionService {
       'otherUid': otherUid,
       if (trimmedNote.isNotEmpty) 'farewellNote': trimmedNote,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['ended'] != true) {
       throw StateError('Connection was not ended.');
     }

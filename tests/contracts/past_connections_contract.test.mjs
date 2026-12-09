@@ -39,7 +39,7 @@ test('entry.ts exports the six Past Connections callables', () => {
     );
     assert.match(
       service,
-      new RegExp(`httpsCallable\\('${name}'\\)`),
+      new RegExp(`callFunction\\(\\s*'${name}'[,\\)]`),
       `the Dart service must call ${name} by its literal name`,
     );
   }

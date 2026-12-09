@@ -91,9 +91,7 @@ class ProfileViewsService {
 
   Future<ProfileViewSettings> loadMySettings() async {
     final data = await callFunction('getMyProfileViewSettings');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return ProfileViewSettings.fromMap(resultData);
   }
 
@@ -103,9 +101,7 @@ class ProfileViewsService {
     final data = await callFunction('updateMyProfileViewSettings', {
       'viewsSharingEnabled': viewsSharingEnabled,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return ProfileViewSettings.fromMap(resultData);
   }
 
@@ -127,9 +123,7 @@ class ProfileViewsService {
 
   Future<ProfileViewersResult> loadMyViewers() async {
     final data = await callFunction('listMyProfileViewers');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['viewers'];
     return ProfileViewersResult(
       viewsSharingEnabled: resultData['viewsSharingEnabled'] == true,

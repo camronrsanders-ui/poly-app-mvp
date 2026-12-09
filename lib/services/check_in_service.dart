@@ -216,9 +216,7 @@ class CheckInService {
     final data = await callFunction('getCheckIn', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return CheckInSnapshot.fromMap(resultData);
   }
 

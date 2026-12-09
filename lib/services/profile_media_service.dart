@@ -98,11 +98,11 @@ class VisibleProfilePhoto {
 }
 
 class ProfileMediaService {
-
   Future<ProfileMediaUpload> beginUpload(String contentType) async {
-    final data = await callFunction('beginProfilePhotoUpload', {
+    final rawData = await callFunction('beginProfilePhotoUpload', {
       'contentType': contentType,
     });
+    final data = Map<String, dynamic>.from(rawData);
     final photoId = data['photoId'] as String?;
     final rawUploadUrl = data['uploadUrl'] as String?;
     final requiredContentType = data['requiredContentType'] as String?;
@@ -178,17 +178,13 @@ class ProfileMediaService {
   Future<String> confirmUpload(String photoId) async {
     final data =
         await callFunction('confirmProfilePhotoUpload', {'photoId': photoId});
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['status'] as String? ?? 'pending_processing';
   }
 
   Future<List<ProfileMediaStatus>> listMyPhotos() async {
     final data = await callFunction('listMyProfilePhotos');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
@@ -204,9 +200,7 @@ class ProfileMediaService {
       payload['emulatorHost'] = firebaseEmulatorHost;
     }
     final data = await callFunction('listMyProfilePhotos', payload);
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
@@ -222,9 +216,7 @@ class ProfileMediaService {
       payload['emulatorHost'] = firebaseEmulatorHost;
     }
     final data = await callFunction('getProfilePhotoAccess', payload);
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final url = resultData['url'] as String?;
     if (url == null || url.isEmpty) {
       throw StateError('Profile photo access response was incomplete.');
@@ -233,11 +225,8 @@ class ProfileMediaService {
   }
 
   Future<void> deletePhoto(String photoId) async {
-    final data =
-        await callFunction('deleteProfilePhoto', {'photoId': photoId});
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final data = await callFunction('deleteProfilePhoto', {'photoId': photoId});
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['deleted'] != true) {
       throw StateError('Profile photo was not deleted.');
     }

@@ -44,7 +44,7 @@ test('server enforces the saved radius in addition to all existing eligibility f
 
 test('the client cannot choose a radius in the candidate request payload', () => {
   const loadMethod = client.match(
-    /final callable = _functions\.httpsCallable\('getDiscoverCandidates'\)[\s\S]*?\n  @override/,
+    /final data = await callFunction\('getDiscoverCandidates', \{[\s\S]*?\n  @override/,
   )?.[0] ?? '';
   assert.match(loadMethod, /'limit': limit/);
   assert.match(loadMethod, /if \(cursor != null\) 'cursor': cursor/);

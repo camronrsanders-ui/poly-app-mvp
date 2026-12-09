@@ -31,7 +31,7 @@ test('entry.ts exports the three Shooting Stars callables', () => {
     );
     assert.match(
       service,
-      new RegExp(`httpsCallable\\('${name}'\\)`),
+      new RegExp(`callFunction\\(\\s*'${name}'[,\\)]`),
       `the Dart service must call ${name} by its literal name`,
     );
   }

@@ -88,9 +88,7 @@ class SharedMomentsService {
       'title': _requiredText(title, 'title', 120),
       'note': _optionalText(note, 'note', 1200),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['momentId']?.toString() ?? '';
   }
 
@@ -108,9 +106,7 @@ class SharedMomentsService {
       'placeLabel': _requiredText(placeLabel, 'place label', 160),
       'note': _optionalText(note, 'note', 1200),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['momentId']?.toString() ?? '';
   }
 
@@ -126,9 +122,7 @@ class SharedMomentsService {
       'sourceMessageId': _requiredText(sourceMessageId, 'message', 128),
       'note': _optionalText(note, 'note', 1200),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return resultData['momentId']?.toString() ?? '';
   }
 
@@ -137,9 +131,7 @@ class SharedMomentsService {
     final data = await callFunction('listSharedMoments', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['moments'];
     if (raw is! List) return const [];
     return raw

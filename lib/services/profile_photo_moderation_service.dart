@@ -83,9 +83,7 @@ class ProfilePhotoModerationService {
     await _requireModerator();
     final data =
         await callFunction('listProfilePhotosForReview', {'limit': limit});
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
@@ -110,9 +108,7 @@ class ProfilePhotoModerationService {
       'decision': decision,
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final status = resultData['status']?.toString() ?? '';
     if (status != 'active' && status != 'rejected') {
       throw StateError('Moderation review returned an unexpected status.');

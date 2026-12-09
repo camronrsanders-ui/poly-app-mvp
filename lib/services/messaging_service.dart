@@ -27,9 +27,7 @@ class MessagingService {
     }
     final data =
         await callFunction('createConversation', {'otherUid': otherUid});
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     final id = resultData['conversationId'] as String?;
     if (id == null || id.isEmpty) {
       throw StateError('Conversation was not created.');
@@ -140,9 +138,7 @@ class MessagingService {
     final data = await callFunction('unsendMessage', {
       'messageId': normalizedMessageId,
     });
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
 
     if (resultData['unsent'] != true) {
       throw StateError('Message was not unsent.');

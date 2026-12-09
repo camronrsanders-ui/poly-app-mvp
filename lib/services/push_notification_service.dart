@@ -103,9 +103,7 @@ class PushNotificationService {
 
   Future<MemberNotificationSettings> loadMySettings() async {
     final data = await callFunction('getMyNotificationSettings');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return MemberNotificationSettings.fromMap(resultData);
   }
 
@@ -113,9 +111,7 @@ class PushNotificationService {
     Map<String, bool> patch,
   ) async {
     final data = await callFunction('updateMyNotificationSettings', patch);
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return MemberNotificationSettings.fromMap(resultData);
   }
 

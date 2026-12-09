@@ -193,9 +193,7 @@ class ShootingStarService implements ShootingStarRepository {
   Future<ShootingStarInbox> loadInbox() async {
     _requireSignedIn();
     final data = await callFunction('listMyShootingStars');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     return _parseInbox(resultData);
   }
 
@@ -207,9 +205,7 @@ class ShootingStarService implements ShootingStarRepository {
         'sendShootingStar',
         {'toUid': _requiredOtherUid(toUid)},
       );
-      final resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      final resultData = Map<String, dynamic>.from(data);
       if (resultData['sent'] != true) {
         throw StateError('Shooting star was not sent.');
       }
@@ -235,9 +231,7 @@ class ShootingStarService implements ShootingStarRepository {
       'respondToShootingStar',
       {'otherUid': _requiredOtherUid(otherUid), 'accept': accept},
     );
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
+    final resultData = Map<String, dynamic>.from(data);
     if (resultData['responded'] != true) {
       throw StateError('Response was not recorded.');
     }

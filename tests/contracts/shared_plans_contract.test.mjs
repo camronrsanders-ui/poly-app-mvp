@@ -59,8 +59,8 @@ test('only the creator can edit or cancel an existing plan', () => {
   assert.match(backend, /if \(status !== 'active'\)/);
   assert.match(backend, /Only active plans can be cancelled/);
   assert.match(backend, /planStatus:\s*'cancelled'/);
-  assert.match(service, /httpsCallable\('updateSharedPlan'\)/);
-  assert.match(service, /httpsCallable\('cancelSharedPlan'\)/);
+  assert.match(service, /callFunction\('updateSharedPlan'[,\)]/);
+  assert.match(service, /callFunction\('cancelSharedPlan'[,\)]/);
   assert.match(plansScreen, /plan\.creatorUid == uid/);
   assert.match(plansScreen, /final active = plan\.status == 'active'/);
   assert.match(plansScreen, /if \(mine && active\)/);
@@ -105,7 +105,7 @@ test('Plans inherit message/account-deletion lifecycle instead of a parallel dat
 
 test('direct clients cannot manufacture structured plan records', () => {
   assert.match(rules, /request\.resource\.data\.messageType == 'text'/);
-  assert.match(service, /httpsCallable\('createSharedPlan'\)/);
+  assert.match(service, /callFunction\(\s*'createSharedPlan'[,\)]/);
 });
 
 test('plan UI rejects past selections and stays inside the backend two-year boundary', () => {

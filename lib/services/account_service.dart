@@ -4,8 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'callable_http.dart';
 
 class AccountService {
-  AccountService({FirebaseAuth? auth})
-      : _auth = auth ?? FirebaseAuth.instance;
+  AccountService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
 
@@ -17,9 +16,7 @@ class AccountService {
       final data = await callFunction('deleteMyAccount', <String, dynamic>{
         'confirmation': 'DELETE',
       });
-      final resultData = data is Map
-          ? Map<String, dynamic>.from(data)
-          : const <String, dynamic>{};
+      final resultData = Map<String, dynamic>.from(data);
       if (resultData['deleted'] != true) {
         throw StateError('Account deletion did not complete.');
       }

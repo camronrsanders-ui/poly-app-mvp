@@ -14,7 +14,7 @@ const detailScreen = read('lib/screens/profile/profile_detail_screen.dart');
 const rules = read('firestore.rules');
 
 test('Flutter Pass action has an App-Check-protected trusted backend export', () => {
-  assert.match(connectionService, /httpsCallable\(['"]passProfile['"]\)/);
+  assert.match(connectionService, /callFunction\(['"]passProfile['"][,\)]/);
   assert.match(actions, /export const passProfile\b/);
   assert.match(actions, /enforceAppCheck:\s*true/);
   assert.match(index, /export \{passProfile\} from '.\/discovery_actions'/);
