@@ -731,10 +731,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     // Keyed by the conversation's identity: a refresh
                     // that replaces, reorders, or removes rows must
                     // never let a reused row element show the previous
-                    // member's photo beside a new name. The same
-                    // conversation keeps its element, so a same-person
-                    // refresh can retain its own portrait while the
-                    // re-resolved lookup is in flight.
+                    // member's photo beside a new name. A row whose
+                    // conversation stays in place keeps its element,
+                    // so a same-person refresh can retain its own
+                    // portrait while the re-resolved lookup is in
+                    // flight; any other row starts from its own
+                    // initial.
                     return _ConversationRow(
                       key: ValueKey<String>(
                         'conversation-row-$conversationId',

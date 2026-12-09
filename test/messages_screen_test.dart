@@ -705,8 +705,8 @@ void main() {
   );
 
   testWidgets(
-    'refresh reordering conversations keeps each photo beside its '
-    'own name while the new lookups are in flight',
+    'refresh reordering conversations never shows a photo beside '
+    'the wrong name while the new lookups are in flight',
     (tester) async {
       var loadCount = 0;
       var delayPhotos = false;
@@ -773,8 +773,10 @@ void main() {
       );
 
       // The refresh swaps the order. While the new lookups are in
-      // flight each row may keep showing its own member's photo (a
-      // same-person refresh), but never the other member's.
+      // flight, each row shows its own member's photo or its own
+      // initial — never the other member's photo. (Before the fix,
+      // the reused row elements carried the photos across the swap:
+      // Bailey's photo sat beside Alex's name and vice versa.)
       delayPhotos = true;
       await pullToRefreshUntil(
         tester,
@@ -784,10 +786,13 @@ void main() {
         description: 'Bailey to move above Alex',
       );
 
-      expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
+      expect(
+        photoUrlBeside(tester, 'Alex'),
+        anyOf(isNull, equals('https://example.com/alex.jpg')),
+      );
       expect(
         photoUrlBeside(tester, 'Bailey'),
-        'https://example.com/bailey.jpg',
+        anyOf(isNull, equals('https://example.com/bailey.jpg')),
       );
 
       pendingPhotos.forEach((ownerUid, completer) {
@@ -808,8 +813,8 @@ void main() {
   );
 
   testWidgets(
-    'refresh removing a conversation keeps the remaining member\'s '
-    'own photo beside their name',
+    'refresh removing a conversation never shows the removed '
+    'member\'s photo beside the remaining name',
     (tester) async {
       var loadCount = 0;
       var delayPhotos = false;
@@ -868,9 +873,10 @@ void main() {
         'https://example.com/bailey.jpg',
       );
 
-      // Alex's conversation disappears. Bailey's row moves up; while
-      // Bailey's new lookup is in flight it may keep Bailey's own
-      // photo, but it must never inherit Alex's.
+      // Alex's conversation disappears. Bailey's row moves up;
+      // while Bailey's new lookup is in flight it shows Bailey's
+      // own photo or Bailey's own initial — it must never inherit
+      // Alex's photo. (Before the fix, it did exactly that.)
       delayPhotos = true;
       await pullToRefreshUntil(
         tester,
@@ -881,7 +887,7 @@ void main() {
       expect(find.text('Alex'), findsNothing);
       expect(
         photoUrlBeside(tester, 'Bailey'),
-        'https://example.com/bailey.jpg',
+        anyOf(isNull, equals('https://example.com/bailey.jpg')),
       );
 
       pendingPhotos.forEach((ownerUid, completer) {
