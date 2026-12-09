@@ -211,8 +211,13 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// position — is identical for every focus in the world, by
   /// construction. [_stagePinKey] binds the verdict (a height,
   /// or null for "measured, no pin") to the world, its
-  /// roster, the viewport size, and the text scale; any of
-  /// those changing remeasures. A computed stage below the
+  /// roster, each person's panel content (the fields the
+  /// panel renders, plus confirmed-connection status, which
+  /// decides its actions), the viewport size, and the text
+  /// scale; any of those changing remeasures — so a data
+  /// refresh that changes a panel's height under the same
+  /// roster remeasures instead of pinning against a stale
+  /// tallest panel. A computed stage below the
   /// composition's viability height records the no-pin
   /// verdict: the natural layout and the short-stage scroll
   /// path above keep governing there, exactly as before.
@@ -2081,11 +2086,20 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     }
 
     // Fix J: the pin key for the stage measurement below. It
-    // binds the pin to the active world, its roster, the
-    // viewport size, and the text scale.
+    // binds the pin to the active world, its roster AND each
+    // person's panel content, the viewport size, and the text
+    // scale — a refresh that changes a panel under the same
+    // roster remeasures (see _stagePinKey).
     final stagePinKey = '${active.id}|${MediaQuery.sizeOf(context)}|'
         '${MediaQuery.textScalerOf(context).scale(16).toStringAsFixed(2)}|'
-        '${active.people.map(_uidOf).join(',')}';
+        '${active.people.map((person) {
+          final uid = _uidOf(person);
+          return '$uid:${person['displayName']}:${person['age']}:'
+              '${person['city']}:${person['region']}:'
+              '${person['relationshipStructure']}:'
+              '${person['relationshipStatus']}:${person['headline']}:'
+              '${connectedUids.contains(uid)}';
+        }).join(',')}';
     _currentStagePinKey = stagePinKey;
     final stagePinned = !scrollForLargeText &&
         _stagePinKey == stagePinKey &&
