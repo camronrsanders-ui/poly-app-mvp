@@ -725,7 +725,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       preview: preview,
                       timestamp: timestamp,
                       activeNow: _activeNowUids.contains(otherUid),
-                      photoFuture: _photosFor(otherUid),
+                      photoFuture: _photosFor(''),
                       onTap: () => _openConversation(
                         conversationId: conversationId,
                         otherUid: otherUid,
