@@ -336,8 +336,9 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     // starting (arrow keys, a tap, a fling settling into its snap)
     // must stop the drift ticker before its next value assignment
     // can cancel that animation; an animation settling may reopen
-    // the gate. The arrow controls sit outside the scene's pointer
-    // tracking, so this listener is what covers them.
+    // the gate. Travel can also start with no pointer down (a
+    // tap-to-focus inside the scene, an appended page arriving), so
+    // this listener guards those starts too.
     _syncIdleDrift();
   }
 
@@ -1360,52 +1361,57 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
   Widget build(BuildContext context) {
     if (widget.profiles.isEmpty) return const SizedBox.shrink();
 
-    return Column(
-      children: [
-        Listener(
-          onPointerDown: _pointerDown,
-          onPointerUp: _pointerReleased,
-          onPointerCancel: _pointerReleased,
-          child: _orbitScene(),
-        ),
-        Transform.translate(
-          offset: const Offset(0, -3),
-          child: _orbitControls(),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
-          child: Text(
-            widget.profiles.length > 1
-                ? 'Drag the orbit, tap a person, or use the arrows.'
-                : 'Tap the focused person to enter their world.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: const Color(0xFF9E90AA),
-                  fontSize: 11.5,
-                  letterSpacing: 0.1,
-                ),
+    // The pointer tracking wraps the whole surface — scene,
+    // arrows, and the focused profile's card — so a finger resting
+    // on any control pauses the idle drift. A card action held
+    // while the drift crossed a focus boundary would otherwise
+    // watch its card be replaced mid-tap and lose the tap.
+    return Listener(
+      onPointerDown: _pointerDown,
+      onPointerUp: _pointerReleased,
+      onPointerCancel: _pointerReleased,
+      child: Column(
+        children: [
+          _orbitScene(),
+          Transform.translate(
+            offset: const Offset(0, -3),
+            child: _orbitControls(),
           ),
-        ),
-        const SizedBox(height: 5),
-        Container(
-          width: 1,
-          height: 11,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0xFF8A4EBA),
-                Color(0x337C45A6),
-              ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
+            child: Text(
+              widget.profiles.length > 1
+                  ? 'Drag the orbit, tap a person, or use the arrows.'
+                  : 'Tap the focused person to enter their world.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: const Color(0xFF9E90AA),
+                    fontSize: 11.5,
+                    letterSpacing: 0.1,
+                  ),
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _selectedCard(),
-        ),
-      ],
+          const SizedBox(height: 5),
+          Container(
+            width: 1,
+            height: 11,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xFF8A4EBA),
+                  Color(0x337C45A6),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _selectedCard(),
+          ),
+        ],
+      ),
     );
   }
 }
