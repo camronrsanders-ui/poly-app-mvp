@@ -1336,7 +1336,7 @@ class _DiscoverWorld extends StatelessWidget {
           // while a card is viewed, but the sky behind it keeps
           // moving — the shared night sky's own drift, the same
           // living backdrop My Circle already uses.
-          const Positioned.fill(child: OrbitNightSky(driftEnabled: true)),
+          const Positioned.fill(child: OrbitNightSky()),
           SafeArea(
             bottom: false,
             child: Column(
