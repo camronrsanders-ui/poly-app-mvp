@@ -172,12 +172,12 @@ void expectSizesClose(
     expect(
       actual[id]!.width,
       closeTo(expected[id]!.width, 0.6),
-      reason: '$reason (${id} width)',
+      reason: '$reason ($id width)',
     );
     expect(
       actual[id]!.height,
       closeTo(expected[id]!.height, 0.6),
-      reason: '$reason (${id} height)',
+      reason: '$reason ($id height)',
     );
   }
 }
