@@ -69,6 +69,7 @@ class _FakeUserPlatform extends UserPlatform {
           auth,
           _FakeMultiFactorPlatform(auth),
           InternalUserDetails(
+            providerData: null,
             userInfo: InternalUserInfo(
               uid: 'fake-test-uid',
               isAnonymous: false,
@@ -113,6 +114,8 @@ class _FakeHttpsCallablePlatform extends HttpsCallablePlatform {
 
 /// A Functions platform stub that routes every callable to [responder].
 class _FakeFunctionsPlatform extends FirebaseFunctionsPlatform {
+  _FakeFunctionsPlatform() : super(null, 'us-central1');
+
   Object? Function(String name)? responder;
 
   @override
