@@ -2096,7 +2096,29 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         return SizedBox(height: orbitHeight, child: child);
       }
       if (stagePinned) {
-        return SizedBox(height: _pinnedStageHeight!, child: child);
+        // The pinned stage, top-aligned in the space the
+        // Column leaves: normally exactly the pin, so the
+        // orbit's geometry is focus-invariant. If the chrome
+        // above the stage grows past what the pin was
+        // measured against (the invitation notice expanding
+        // in place), the Expanded remainder shrinks below the
+        // pin and the stage yields by that much instead of
+        // overflowing the Column — the same yielding the
+        // unpinned layout always did.
+        return Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              _reportStageHeight(context, constraints.maxHeight);
+              final height = constraints.maxHeight < _pinnedStageHeight!
+                  ? constraints.maxHeight
+                  : _pinnedStageHeight!;
+              return Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(height: height, child: child),
+              );
+            },
+          ),
+        );
       }
       return Expanded(
         child: LayoutBuilder(
