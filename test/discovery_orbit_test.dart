@@ -1184,4 +1184,5 @@ void main() {
     await tester.tap(retry);
     await tester.pumpAndSettle();
     expect(retries, 1);
-  });}
+  });
+}
