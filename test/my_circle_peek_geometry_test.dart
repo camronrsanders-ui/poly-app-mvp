@@ -37,7 +37,7 @@ Map<String, dynamic> connection(
 const _memberIds = <String>['jordan', 'mia', 'noah', 'lena', 'theo'];
 
 CircleSummary chosenFamily() {
-  return CircleSummary(
+  return const CircleSummary(
     circleId: 'circle-1',
     name: 'Chosen Family',
     ownerUid: 'jordan',
