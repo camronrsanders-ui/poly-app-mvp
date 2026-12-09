@@ -60,8 +60,7 @@ class _FakeMultiFactorPlatform extends MultiFactorPlatform {
   _FakeMultiFactorPlatform(super.auth);
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      super.noSuchMethod(invocation);
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeUserPlatform extends UserPlatform {
@@ -79,8 +78,7 @@ class _FakeUserPlatform extends UserPlatform {
         );
 
   @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      super.noSuchMethod(invocation);
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// An Auth platform stub with one signed-in fake user, so services that
@@ -192,8 +190,7 @@ void main() {
   });
 
   group('a malformed callable reply throws instead of faking success', () {
-    test('ShootingStarService.loadInbox rejects an empty List reply',
-        () async {
+    test('ShootingStarService.loadInbox rejects an empty List reply', () async {
       functionsPlatform.responder = _emptyListReply;
       await expectLater(
         ShootingStarService().loadInbox(),
@@ -201,8 +198,7 @@ void main() {
       );
     });
 
-    test('ShootingStarService.loadInbox parses a well-formed reply',
-        () async {
+    test('ShootingStarService.loadInbox parses a well-formed reply', () async {
       functionsPlatform.responder = _starInboxReply;
       final inbox = await ShootingStarService().loadInbox();
       expect(inbox.received, isEmpty);
