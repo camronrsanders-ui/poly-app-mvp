@@ -68,7 +68,7 @@ Map<String, dynamic> conversation({
 
 /// The photo URL rendered inside the conversation row for [name], or
 /// null when that row currently shows its initial fallback instead of
-/// a photo. The row's semantics label ("Conversation with <name>, …")
+/// a photo. The row's semantics label (`Conversation with <name>, …`)
 /// scopes the search to exactly one row, so a photo carried by a
 /// reused row element is attributed to the name it sits beside.
 String? photoUrlBeside(WidgetTester tester, String name) {
