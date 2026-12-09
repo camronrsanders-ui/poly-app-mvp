@@ -1,21 +1,18 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'callable_http.dart';
 import 'ugc_text_policy.dart';
 
 class MessagingService {
   MessagingService({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
-    FirebaseFunctions? functions,
   })  : _firestore = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+        _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   String _requireUid() {
     final uid = _auth.currentUser?.uid;
@@ -28,10 +25,12 @@ class MessagingService {
     if (currentUid == otherUid) {
       throw ArgumentError('Cannot create a conversation with yourself.');
     }
-    final callable = _functions.httpsCallable('createConversation');
-    final result =
-        await callable.call<Map<String, dynamic>>({'otherUid': otherUid});
-    final id = result.data['conversationId'] as String?;
+    final data =
+        await callFunction('createConversation', {'otherUid': otherUid});
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final id = resultData['conversationId'] as String?;
     if (id == null || id.isEmpty) {
       throw StateError('Conversation was not created.');
     }
@@ -138,12 +137,14 @@ class MessagingService {
       throw ArgumentError('Invalid message.');
     }
 
-    final callable = _functions.httpsCallable('unsendMessage');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('unsendMessage', {
       'messageId': normalizedMessageId,
     });
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
 
-    if (result.data['unsent'] != true) {
+    if (resultData['unsent'] != true) {
       throw StateError('Message was not unsent.');
     }
   }

@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 class ModerationProfilePhoto {
   const ModerationProfilePhoto({
@@ -50,13 +51,9 @@ class ModerationProfilePhoto {
 }
 
 class ProfilePhotoModerationService {
-  ProfilePhotoModerationService({
-    FirebaseFunctions? functions,
-    FirebaseAuth? auth,
-  })  : _functions = functions ?? FirebaseFunctions.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+  ProfilePhotoModerationService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
-  final FirebaseFunctions _functions;
   final FirebaseAuth _auth;
 
   /// Whether the signed-in account holds a moderator claim.
@@ -84,9 +81,12 @@ class ProfilePhotoModerationService {
 
   Future<List<ModerationProfilePhoto>> listPending({int limit = 30}) async {
     await _requireModerator();
-    final callable = _functions.httpsCallable('listProfilePhotosForReview');
-    final result = await callable.call<Map<String, dynamic>>({'limit': limit});
-    final raw = result.data['photos'];
+    final data =
+        await callFunction('listProfilePhotosForReview', {'limit': limit});
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -105,13 +105,15 @@ class ProfilePhotoModerationService {
       throw ArgumentError.value(
           decision, 'decision', 'Must be approve or reject.');
     }
-    final callable = _functions.httpsCallable('reviewProfilePhoto');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('reviewProfilePhoto', {
       'photoId': photoId,
       'decision': decision,
       if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
     });
-    final status = result.data['status']?.toString() ?? '';
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final status = resultData['status']?.toString() ?? '';
     if (status != 'active' && status != 'rejected') {
       throw StateError('Moderation review returned an unexpected status.');
     }

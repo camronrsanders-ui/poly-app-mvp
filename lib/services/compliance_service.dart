@@ -1,12 +1,7 @@
-import 'package:cloud_functions/cloud_functions.dart';
-
 import '../config/compliance_policy.dart';
+import 'callable_http.dart';
 
 class ComplianceService {
-  ComplianceService({FirebaseFunctions? functions})
-      : _functions = functions ?? FirebaseFunctions.instance;
-
-  final FirebaseFunctions _functions;
 
   Future<void> recordAdultPolicyAcceptance({
     required String ageAssuranceMethod,
@@ -30,7 +25,7 @@ class ComplianceService {
     // Account identity and policy versions are derived by the trusted backend.
     // The client sends only the bounded age-assurance method/status; exact date
     // of birth never leaves this device through this service.
-    await _functions.httpsCallable('recordAdultPolicyAcceptance').call({
+    await callFunction('recordAdultPolicyAcceptance', {
       'ageAssuranceMethod': ageAssuranceMethod,
       'ageSignalStatus': ageSignalStatus,
     });

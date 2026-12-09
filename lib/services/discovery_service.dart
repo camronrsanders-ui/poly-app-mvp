@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/discovery_options.dart';
+import 'callable_http.dart';
 
 const int discoverPageSize = 15;
 
@@ -55,14 +56,11 @@ class DiscoverSessionExpiredException implements Exception {
 class DiscoveryService implements DiscoverRepository {
   DiscoveryService({
     FirebaseAuth? auth,
-    FirebaseFunctions? functions,
     FirebaseFirestore? firestore,
   })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance,
         _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
   final FirebaseFirestore _firestore;
 
   String? get _uid => _auth.currentUser?.uid;
@@ -81,22 +79,24 @@ class DiscoveryService implements DiscoverRepository {
     }
 
     try {
-      final callable = _functions.httpsCallable('getDiscoverCandidates');
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await callFunction('getDiscoverCandidates', {
         'limit': limit,
         if (cursor != null) 'cursor': cursor,
       });
-      final raw = result.data['profiles'];
+      final resultData = data is Map
+          ? Map<String, dynamic>.from(data)
+          : const <String, dynamic>{};
+      final raw = resultData['profiles'];
       final profiles = raw is List
           ? raw
               .whereType<Map>()
               .map((item) => Map<String, dynamic>.from(item))
               .toList(growable: false)
           : const <Map<String, dynamic>>[];
-      final rawCursor = result.data['nextCursor'];
+      final rawCursor = resultData['nextCursor'];
       final nextCursor =
           rawCursor is String && rawCursor.isNotEmpty ? rawCursor : null;
-      final hasMore = result.data['hasMore'] == true && nextCursor != null;
+      final hasMore = resultData['hasMore'] == true && nextCursor != null;
       return DiscoverPage(
         profiles: profiles,
         nextCursor: nextCursor,
@@ -150,8 +150,7 @@ class DiscoveryService implements DiscoverRepository {
     required DateTime observedAt,
   }) async {
     if (_uid == null) throw StateError('Sign in required.');
-    final callable = _functions.httpsCallable('updateDiscoverLocation');
-    await callable.call<void>({
+    await callFunction('updateDiscoverLocation', {
       'latitude': latitude,
       'longitude': longitude,
       'accuracyMeters': accuracyMeters,

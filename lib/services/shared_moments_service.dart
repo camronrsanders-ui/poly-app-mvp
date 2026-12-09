@@ -1,5 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 class SharedMoment {
   const SharedMoment({
@@ -46,11 +47,8 @@ class SharedMoment {
 }
 
 class SharedMomentsService {
-  SharedMomentsService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  SharedMomentsService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   static const Set<String> _displayableMomentKinds = {
     'note',
@@ -59,7 +57,6 @@ class SharedMomentsService {
   };
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) throw StateError('No signed-in user.');
@@ -85,14 +82,16 @@ class SharedMomentsService {
     String note = '',
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('createSharedMoment');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('createSharedMoment', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'kind': 'note',
       'title': _requiredText(title, 'title', 120),
       'note': _optionalText(note, 'note', 1200),
     });
-    return result.data['momentId']?.toString() ?? '';
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return resultData['momentId']?.toString() ?? '';
   }
 
   Future<String> createPlace({
@@ -102,15 +101,17 @@ class SharedMomentsService {
     String note = '',
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('createSharedMoment');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('createSharedMoment', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'kind': 'place',
       'title': _requiredText(title, 'title', 120),
       'placeLabel': _requiredText(placeLabel, 'place label', 160),
       'note': _optionalText(note, 'note', 1200),
     });
-    return result.data['momentId']?.toString() ?? '';
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return resultData['momentId']?.toString() ?? '';
   }
 
   Future<String> saveMessage({
@@ -119,23 +120,27 @@ class SharedMomentsService {
     String note = '',
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('createSharedMoment');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('createSharedMoment', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'kind': 'message',
       'sourceMessageId': _requiredText(sourceMessageId, 'message', 128),
       'note': _optionalText(note, 'note', 1200),
     });
-    return result.data['momentId']?.toString() ?? '';
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return resultData['momentId']?.toString() ?? '';
   }
 
   Future<List<SharedMoment>> list({required String conversationId}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('listSharedMoments');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('listSharedMoments', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    final raw = result.data['moments'];
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['moments'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -153,8 +158,7 @@ class SharedMomentsService {
     required String momentId,
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('deleteSharedMoment');
-    await callable.call({
+    await callFunction('deleteSharedMoment', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'momentId': _requiredText(momentId, 'moment', 128),
     });

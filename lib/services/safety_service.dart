@@ -1,19 +1,17 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 class SafetyService {
   SafetyService({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
-    FirebaseFunctions? functions,
   })  : _firestore = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+        _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   String blockId(String blockerUid, String blockedUid) =>
       '${blockerUid}_$blockedUid';
@@ -30,8 +28,9 @@ class SafetyService {
       throw ArgumentError('You cannot block yourself.');
     }
 
-    final callable = _functions.httpsCallable('blockUser');
-    await callable.call(<String, dynamic>{'blockedUid': blockedUid});
+    await callFunction('blockUser', <String, dynamic>{
+      'blockedUid': blockedUid,
+    });
   }
 
   Future<void> unblockUser(String blockedUid) async {
@@ -40,15 +39,18 @@ class SafetyService {
       throw ArgumentError('You cannot unblock yourself.');
     }
 
-    final callable = _functions.httpsCallable('unblockUser');
-    await callable.call(<String, dynamic>{'blockedUid': blockedUid});
+    await callFunction('unblockUser', <String, dynamic>{
+      'blockedUid': blockedUid,
+    });
   }
 
   Future<List<Map<String, dynamic>>> listBlockedUsers() async {
     _requireUid();
-    final callable = _functions.httpsCallable('listMyBlocks');
-    final result = await callable.call<Map<String, dynamic>>();
-    final raw = result.data['blocks'];
+    final data = await callFunction('listMyBlocks');
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['blocks'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -88,8 +90,7 @@ class SafetyService {
       throw ArgumentError('Message reports require message context.');
     }
 
-    final callable = _functions.httpsCallable('submitReport');
-    await callable.call(<String, dynamic>{
+    await callFunction('submitReport', <String, dynamic>{
       'reportedUid': reportedUid,
       'reason': safeReason,
       'details': safeDetails,

@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'callable_http.dart';
+
 /// The server refused to record a Discover decision (Pass or interest)
 /// because the caller reached their tier's rolling-24-hour decision
 /// limit. Browsing is unaffected — only recording further decisions
@@ -20,14 +22,10 @@ class DiscoverDecisionLimitException implements Exception {
 }
 
 class ConnectionService {
-  ConnectionService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  ConnectionService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   /// Translates the server's decision-limit refusal into the typed
   /// exception the Discover UI renders as a limit state. Every other
@@ -69,13 +67,15 @@ class ConnectionService {
     if (fromUid == null) throw StateError('No signed-in user.');
     if (fromUid == toUid) throw ArgumentError('You cannot like yourself.');
 
-    final callable = _functions.httpsCallable('likeProfile');
     try {
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await callFunction('likeProfile', {
         'toUid': toUid,
         'requestId': _newDecisionRequestId(),
       });
-      return result.data['matched'] == true;
+      final resultData = data is Map
+          ? Map<String, dynamic>.from(data)
+          : const <String, dynamic>{};
+      return resultData['matched'] == true;
     } on FirebaseFunctionsException catch (error) {
       _throwForDecisionLimit(error);
     }
@@ -86,13 +86,15 @@ class ConnectionService {
     if (fromUid == null) throw StateError('No signed-in user.');
     if (fromUid == toUid) throw ArgumentError('You cannot pass yourself.');
 
-    final callable = _functions.httpsCallable('passProfile');
     try {
-      final result = await callable.call<Map<String, dynamic>>({
+      final data = await callFunction('passProfile', {
         'toUid': toUid,
         'requestId': _newDecisionRequestId(),
       });
-      if (result.data['passed'] != true) {
+      final resultData = data is Map
+          ? Map<String, dynamic>.from(data)
+          : const <String, dynamic>{};
+      if (resultData['passed'] != true) {
         throw StateError('Profile was not passed.');
       }
     } on FirebaseFunctionsException catch (error) {
@@ -102,9 +104,11 @@ class ConnectionService {
 
   Future<List<Map<String, dynamic>>> loadConnections() async {
     if (_auth.currentUser == null) return const [];
-    final callable = _functions.httpsCallable('listMyConnections');
-    final result = await callable.call<Map<String, dynamic>>();
-    final raw = result.data['connections'];
+    final data = await callFunction('listMyConnections');
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['connections'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -121,12 +125,14 @@ class ConnectionService {
     // or blank note ends the connection without a note (the backend
     // treats blank the same way, but the client never sends one).
     final trimmedNote = farewellNote?.trim() ?? '';
-    final callable = _functions.httpsCallable('endConnection');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('endConnection', {
       'otherUid': otherUid,
       if (trimmedNote.isNotEmpty) 'farewellNote': trimmedNote,
     });
-    if (result.data['ended'] != true) {
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    if (resultData['ended'] != true) {
       throw StateError('Connection was not ended.');
     }
   }

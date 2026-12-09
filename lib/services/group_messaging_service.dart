@@ -1,6 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'callable_http.dart';
 import 'ugc_text_policy.dart';
 
 /// One row of the merged conversation list: a group conversation the
@@ -269,13 +269,9 @@ class CircleConversationThread {
 /// membership, block, and history rules are enforced by the trusted
 /// backend on every call.
 class GroupMessagingService {
-  GroupMessagingService({
-    FirebaseFunctions? functions,
-    FirebaseAuth? auth,
-  })  : _functions = functions ?? FirebaseFunctions.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+  GroupMessagingService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
-  final FirebaseFunctions _functions;
   final FirebaseAuth _auth;
 
   String _requireUid() {
@@ -291,10 +287,12 @@ class GroupMessagingService {
 
   Future<GroupConversationData> listMyGroupConversationData() async {
     _requireUid();
-    final callable = _functions.httpsCallable('listMyGroupConversations');
-    final result = await callable.call<Map<String, dynamic>>();
-    final raw = result.data['conversations'];
-    final rawInvites = result.data['groupInvites'];
+    final data = await callFunction('listMyGroupConversations');
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['conversations'];
+    final rawInvites = resultData['groupInvites'];
     return GroupConversationData(
       conversations: raw is List
           ? raw
@@ -325,8 +323,7 @@ class GroupMessagingService {
     List<String>? knownSenderUids,
   }) async {
     _requireUid();
-    final callable = _functions.httpsCallable('listCircleConversationMessages');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('listCircleConversationMessages', {
       'circleId': circleId,
       if (beforeMs != null) 'beforeMs': beforeMs,
       if (beforeSec != null) 'beforeSec': beforeSec,
@@ -335,11 +332,14 @@ class GroupMessagingService {
       if (limit != null) 'limit': limit,
       if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
-    final rawMessages = result.data['messages'];
-    final rawMembers = result.data['members'];
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final rawMessages = resultData['messages'];
+    final rawMembers = resultData['members'];
     return CircleConversationThread(
-      circleId: result.data['circleId']?.toString() ?? circleId,
-      circleName: result.data['circleName']?.toString() ?? '',
+      circleId: resultData['circleId']?.toString() ?? circleId,
+      circleName: resultData['circleName']?.toString() ?? '',
       messages: rawMessages is List
           ? rawMessages
               .whereType<Map>()
@@ -355,13 +355,13 @@ class GroupMessagingService {
               .where((member) => member.uid.isNotEmpty)
               .toList(growable: false)
           : const [],
-      hasMore: result.data['hasMore'] == true,
-      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
-      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
-      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
-      nextBeforeId: result.data['nextBeforeId']?.toString(),
-      visibleSenderUids: result.data['visibleSenderUids'] is List
-          ? (result.data['visibleSenderUids'] as List)
+      hasMore: resultData['hasMore'] == true,
+      nextBeforeMs: (resultData['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (resultData['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (resultData['nextBeforeNanos'] as num?)?.toInt(),
+      nextBeforeId: resultData['nextBeforeId']?.toString(),
+      visibleSenderUids: resultData['visibleSenderUids'] is List
+          ? (resultData['visibleSenderUids'] as List)
               .map((uid) => uid.toString())
               .where((uid) => uid.isNotEmpty)
               .toList(growable: false)
@@ -380,8 +380,7 @@ class GroupMessagingService {
     if (trimmed.length > 2000) throw ArgumentError('Message is too long.');
     UgcTextPolicy.ensureAllowed(trimmed);
 
-    final callable = _functions.httpsCallable('sendCircleConversationMessage');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('sendCircleConversationMessage', {
       'circleId': circleId,
       'text': trimmed,
       // Idempotency: the screen mints one id per draft and reuses it
@@ -408,12 +407,14 @@ class GroupMessagingService {
       throw ArgumentError('Choose between 1 and 20 connections to invite.');
     }
 
-    final callable = _functions.httpsCallable('createGroupChat');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('createGroupChat', {
       'name': trimmed,
       'inviteeUids': inviteeUids,
     });
-    return result.data['groupId']?.toString() ?? '';
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return resultData['groupId']?.toString() ?? '';
   }
 
   Future<void> respondToGroupChatInvite({
@@ -421,8 +422,7 @@ class GroupMessagingService {
     required bool accept,
   }) async {
     _requireUid();
-    final callable = _functions.httpsCallable('respondToGroupChatInvite');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('respondToGroupChatInvite', {
       'inviteId': inviteId,
       'accept': accept,
     });
@@ -433,8 +433,7 @@ class GroupMessagingService {
     required String inviteeUid,
   }) async {
     _requireUid();
-    final callable = _functions.httpsCallable('inviteToGroupChat');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('inviteToGroupChat', {
       'groupId': groupId,
       'inviteeUid': inviteeUid,
     });
@@ -450,8 +449,7 @@ class GroupMessagingService {
     List<String>? knownSenderUids,
   }) async {
     _requireUid();
-    final callable = _functions.httpsCallable('listGroupChatMessages');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('listGroupChatMessages', {
       'groupId': groupId,
       if (beforeMs != null) 'beforeMs': beforeMs,
       if (beforeSec != null) 'beforeSec': beforeSec,
@@ -460,12 +458,15 @@ class GroupMessagingService {
       if (limit != null) 'limit': limit,
       if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
-    final rawMessages = result.data['messages'];
-    final rawMembers = result.data['members'];
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final rawMessages = resultData['messages'];
+    final rawMembers = resultData['members'];
     return GroupChatThread(
-      groupId: result.data['groupId']?.toString() ?? groupId,
-      groupName: result.data['groupName']?.toString() ?? '',
-      memberCount: (result.data['memberCount'] as num?)?.toInt() ?? 0,
+      groupId: resultData['groupId']?.toString() ?? groupId,
+      groupName: resultData['groupName']?.toString() ?? '',
+      memberCount: (resultData['memberCount'] as num?)?.toInt() ?? 0,
       messages: rawMessages is List
           ? rawMessages
               .whereType<Map>()
@@ -481,13 +482,13 @@ class GroupMessagingService {
               .where((member) => member.uid.isNotEmpty)
               .toList(growable: false)
           : const [],
-      hasMore: result.data['hasMore'] == true,
-      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
-      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
-      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
-      nextBeforeId: result.data['nextBeforeId']?.toString(),
-      visibleSenderUids: result.data['visibleSenderUids'] is List
-          ? (result.data['visibleSenderUids'] as List)
+      hasMore: resultData['hasMore'] == true,
+      nextBeforeMs: (resultData['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (resultData['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (resultData['nextBeforeNanos'] as num?)?.toInt(),
+      nextBeforeId: resultData['nextBeforeId']?.toString(),
+      visibleSenderUids: resultData['visibleSenderUids'] is List
+          ? (resultData['visibleSenderUids'] as List)
               .map((uid) => uid.toString())
               .where((uid) => uid.isNotEmpty)
               .toList(growable: false)
@@ -506,8 +507,7 @@ class GroupMessagingService {
     if (trimmed.length > 2000) throw ArgumentError('Message is too long.');
     UgcTextPolicy.ensureAllowed(trimmed);
 
-    final callable = _functions.httpsCallable('sendGroupChatMessage');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('sendGroupChatMessage', {
       'groupId': groupId,
       'text': trimmed,
       // Idempotency: see sendCircleConversationMessage.
@@ -517,11 +517,13 @@ class GroupMessagingService {
 
   Future<List<GroupChatInvite>> listGroupChatInvites(String groupId) async {
     _requireUid();
-    final callable = _functions.httpsCallable('listGroupChatInvites');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('listGroupChatInvites', {
       'groupId': groupId,
     });
-    final raw = result.data['invites'];
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['invites'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -532,8 +534,7 @@ class GroupMessagingService {
 
   Future<void> leaveGroupChat({required String groupId}) async {
     _requireUid();
-    final callable = _functions.httpsCallable('leaveGroupChat');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('leaveGroupChat', {
       'groupId': groupId,
     });
   }

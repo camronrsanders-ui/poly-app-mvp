@@ -1,5 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 /// The member's own who-viewed-your-planet setting (checklist P10),
 /// exactly as the backend projects it. The default is OFF — an absent
@@ -81,31 +82,31 @@ class ProfileViewersResult {
 /// through the trusted projections only — the raw collections are
 /// functions-only in Firestore rules.
 class ProfileViewsService {
-  ProfileViewsService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  ProfileViewsService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   bool get _signedIn => _auth.currentUser != null;
 
   Future<ProfileViewSettings> loadMySettings() async {
-    final callable = _functions.httpsCallable('getMyProfileViewSettings');
-    final result = await callable.call<Map<String, dynamic>>();
-    return ProfileViewSettings.fromMap(result.data);
+    final data = await callFunction('getMyProfileViewSettings');
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return ProfileViewSettings.fromMap(resultData);
   }
 
   Future<ProfileViewSettings> updateMySettings({
     required bool viewsSharingEnabled,
   }) async {
-    final callable = _functions.httpsCallable('updateMyProfileViewSettings');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('updateMyProfileViewSettings', {
       'viewsSharingEnabled': viewsSharingEnabled,
     });
-    return ProfileViewSettings.fromMap(result.data);
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    return ProfileViewSettings.fromMap(resultData);
   }
 
   /// Records that the signed-in member opened [ownerUid]'s full
@@ -118,19 +119,20 @@ class ProfileViewsService {
     if (!_signedIn) return;
     if (ownerUid.isEmpty || ownerUid == _auth.currentUser?.uid) return;
     try {
-      final callable = _functions.httpsCallable('recordProfileView');
-      await callable.call<Map<String, dynamic>>({'ownerUid': ownerUid});
+      await callFunction('recordProfileView', {'ownerUid': ownerUid});
     } catch (_) {
       // Viewing a profile never blocks on view recording.
     }
   }
 
   Future<ProfileViewersResult> loadMyViewers() async {
-    final callable = _functions.httpsCallable('listMyProfileViewers');
-    final result = await callable.call<Map<String, dynamic>>();
-    final raw = result.data['viewers'];
+    final data = await callFunction('listMyProfileViewers');
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
+    final raw = resultData['viewers'];
     return ProfileViewersResult(
-      viewsSharingEnabled: result.data['viewsSharingEnabled'] == true,
+      viewsSharingEnabled: resultData['viewsSharingEnabled'] == true,
       viewers: raw is List
           ? raw
               .whereType<Map>()

@@ -1,12 +1,12 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-class AccountService {
-  AccountService({FirebaseFunctions? functions, FirebaseAuth? auth})
-      : _functions = functions ?? FirebaseFunctions.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+import 'callable_http.dart';
 
-  final FirebaseFunctions _functions;
+class AccountService {
+  AccountService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
+
   final FirebaseAuth _auth;
 
   Future<void> deleteMyAccount() async {
@@ -14,12 +14,13 @@ class AccountService {
     if (user == null) throw StateError('No signed-in user.');
 
     try {
-      final callable = _functions.httpsCallable('deleteMyAccount');
-      final result =
-          await callable.call<Map<String, dynamic>>(<String, dynamic>{
+      final data = await callFunction('deleteMyAccount', <String, dynamic>{
         'confirmation': 'DELETE',
       });
-      if (result.data['deleted'] != true) {
+      final resultData = data is Map
+          ? Map<String, dynamic>.from(data)
+          : const <String, dynamic>{};
+      if (resultData['deleted'] != true) {
         throw StateError('Account deletion did not complete.');
       }
     } on FirebaseFunctionsException catch (error) {
