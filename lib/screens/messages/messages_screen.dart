@@ -84,7 +84,6 @@ List<Map<String, dynamic>> messageableConnections(
 
 class MessagesScreen extends StatefulWidget {
   const MessagesScreen({
-    super.key,
     this.loadConnections,
     this.loadBlockedUsers,
     this.openConversation,
@@ -738,9 +737,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     // flight; any other row starts from its own
                     // initial.
                     return _ConversationRow(
-                      key: ValueKey<String>(
-                        'conversation-row-$conversationId',
-                      ),
                       name: name,
                       preview: preview,
                       timestamp: timestamp,
