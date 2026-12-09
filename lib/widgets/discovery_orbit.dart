@@ -337,6 +337,13 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
   void _onIdleDrift(Duration elapsed) {
     // Slow drift needs fewer paint updates than a direct gesture.
     if (elapsed - _lastDriftFrame < const Duration(milliseconds: 32)) return;
+    if (_motion.isAnimating) {
+      // Never write over an in-flight fling, snap, or travel: setting
+      // the controller value would cancel it. Keep the frame clock
+      // current so the drift resumes smoothly instead of jumping.
+      _lastDriftFrame = elapsed;
+      return;
+    }
     final stepRadians =
         _idleDriftRadians(elapsed) - _idleDriftRadians(_lastDriftFrame);
     _lastDriftFrame = elapsed;
@@ -603,6 +610,11 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
       duration: Duration(milliseconds: milliseconds),
       curve: fromDirectManipulation ? Curves.easeOutQuart : Curves.easeOutCubic,
     );
+    // The animation is now definitely running: stop the drift ticker
+    // before its next tick can overwrite the travel. (The status
+    // listener alone is too early — it can fire before the controller
+    // reports itself animating.)
+    _syncIdleDrift();
   }
 
   void _moveFocus(int delta) {
