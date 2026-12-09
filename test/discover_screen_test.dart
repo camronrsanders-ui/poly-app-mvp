@@ -163,6 +163,14 @@ Widget _app(
 
 Future<void> _nextProfiles(WidgetTester tester, int count) async {
   for (var step = 0; step < count; step++) {
+    // The focus panel's height varies with the star row it carries
+    // (the send action, or the load-failed retry note that replaced
+    // the old silent absence), so scroll the Next control into the
+    // clear before tapping it.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('discovery-next-profile')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey('discovery-next-profile')),
     );
