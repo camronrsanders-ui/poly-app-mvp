@@ -460,13 +460,15 @@ void main() {
       );
 
       // The row asked the photo loader for the other member, and
-      // renders that photo as the row's face.
+      // renders that photo as the row's face. The row's cacheWidth
+      // wraps the network provider in a ResizeImage, so unwrap it.
       expect(photoRequests, ['alex']);
       final image = tester.widget<Image>(find.byType(Image));
-      expect(
-        (image.image as NetworkImage).url,
-        'https://example.com/alex.jpg',
-      );
+      final provider = image.image;
+      final networkImage = provider is ResizeImage
+          ? provider.imageProvider as NetworkImage
+          : provider as NetworkImage;
+      expect(networkImage.url, 'https://example.com/alex.jpg');
     },
   );
 
