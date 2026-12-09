@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/messages/messages_screen.dart';
@@ -63,6 +65,45 @@ Map<String, dynamic> conversation({
       'lastMessageAtMs': lastMessageAtMs,
       'lastMessagePreview': preview,
     };
+
+/// The photo URL rendered inside the conversation row for [name], or
+/// null when that row currently shows its initial fallback instead of
+/// a photo. The row's semantics label ("Conversation with <name>, …")
+/// scopes the search to exactly one row, so a photo carried by a
+/// reused row element is attributed to the name it sits beside.
+String? photoUrlBeside(WidgetTester tester, String name) {
+  final row = find.byWidgetPredicate(
+    (widget) =>
+        widget is Semantics &&
+        (widget.properties.label?.startsWith('Conversation with $name') ??
+            false),
+  );
+  final images = find.descendant(of: row, matching: find.byType(Image));
+  if (images.evaluate().isEmpty) return null;
+  final image = tester.widget<Image>(images.first);
+  final provider = image.image;
+  final networkImage = provider is ResizeImage
+      ? provider.imageProvider as NetworkImage
+      : provider as NetworkImage;
+  return networkImage.url;
+}
+
+/// Pulls the conversation list to refresh and pumps until a row for
+/// [name] appears: the reload swaps the list only once its future
+/// lands, and a delayed photo lookup must not hold that up.
+Future<void> pullToRefreshUntil(
+  WidgetTester tester, {
+  required String name,
+}) async {
+  await tester.drag(find.byType(ListView), const Offset(0, 500));
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  for (var i = 0; i < 20; i++) {
+    if (find.text(name).evaluate().isNotEmpty) return;
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  fail('Timed out waiting for "$name" to appear after pull-to-refresh');
+}
 
 void main() {
   testWidgets(
@@ -581,6 +622,292 @@ void main() {
       expect(photoRequests, isEmpty);
       expect(find.byType(Image), findsNothing);
       expect(find.text('W'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'refresh replacing a conversation never shows the previous '
+    'member\'s photo beside the new name',
+    (tester) async {
+      var loadCount = 0;
+      final photoRequests = <String>[];
+      final baileyPhoto = Completer<List<VisibleProfilePhoto>>();
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async {
+          loadCount += 1;
+          if (loadCount == 1) {
+            return [
+              conversation(
+                uid: 'alex',
+                name: 'Alex',
+                conversationId: 'chat-alex',
+                lastMessageAtMs: 100,
+              ),
+            ];
+          }
+          return [
+            conversation(
+              uid: 'bailey',
+              name: 'Bailey',
+              conversationId: 'chat-bailey',
+              lastMessageAtMs: 200,
+            ),
+          ];
+        },
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) {
+          photoRequests.add(ownerUid);
+          if (ownerUid == 'bailey') return baileyPhoto.future;
+          return Future.value([
+            VisibleProfilePhoto(
+              photoId: 'photo-alex',
+              url: Uri.parse('https://example.com/alex.jpg'),
+            ),
+          ]);
+        },
+      );
+
+      expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
+
+      // The refresh replaces Alex's conversation with Bailey's while
+      // Bailey's photo lookup is still in flight. Bailey's row must
+      // show Bailey's own initial while it loads — never the photo
+      // the reused row element was still holding for Alex.
+      await pullToRefreshUntil(tester, name: 'Bailey');
+
+      expect(photoRequests, contains('bailey'));
+      expect(photoUrlBeside(tester, 'Bailey'), isNull);
+      expect(find.text('B'), findsOneWidget);
+
+      // When Bailey's photo arrives, Bailey's row shows Bailey's own
+      // photo.
+      baileyPhoto.complete([
+        VisibleProfilePhoto(
+          photoId: 'photo-bailey',
+          url: Uri.parse('https://example.com/bailey.jpg'),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+    },
+  );
+
+  testWidgets(
+    'refresh reordering conversations keeps each photo beside its '
+    'own name while the new lookups are in flight',
+    (tester) async {
+      var loadCount = 0;
+      var delayPhotos = false;
+      final pendingPhotos = <String, Completer<List<VisibleProfilePhoto>>>{};
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async {
+          loadCount += 1;
+          if (loadCount == 1) {
+            return [
+              conversation(
+                uid: 'alex',
+                name: 'Alex',
+                conversationId: 'chat-alex',
+                lastMessageAtMs: 400,
+              ),
+              conversation(
+                uid: 'bailey',
+                name: 'Bailey',
+                conversationId: 'chat-bailey',
+                lastMessageAtMs: 300,
+              ),
+            ];
+          }
+          return [
+            conversation(
+              uid: 'bailey',
+              name: 'Bailey',
+              conversationId: 'chat-bailey',
+              lastMessageAtMs: 500,
+            ),
+            conversation(
+              uid: 'alex',
+              name: 'Alex',
+              conversationId: 'chat-alex',
+              lastMessageAtMs: 100,
+            ),
+          ];
+        },
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) {
+          if (delayPhotos) {
+            return pendingPhotos
+                .putIfAbsent(
+                  ownerUid,
+                  () => Completer<List<VisibleProfilePhoto>>(),
+                )
+                .future;
+          }
+          return Future.value([
+            VisibleProfilePhoto(
+              photoId: 'photo-$ownerUid',
+              url: Uri.parse('https://example.com/$ownerUid.jpg'),
+            ),
+          ]);
+        },
+      );
+
+      expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+
+      // The refresh swaps the order. While the new lookups are in
+      // flight each row may keep showing its own member's photo (a
+      // same-person refresh), but never the other member's.
+      delayPhotos = true;
+      await pullToRefreshUntil(tester, name: 'Bailey');
+
+      expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+
+      pendingPhotos.forEach((ownerUid, completer) {
+        completer.complete([
+          VisibleProfilePhoto(
+            photoId: 'photo-$ownerUid',
+            url: Uri.parse('https://example.com/$ownerUid.jpg'),
+          ),
+        ]);
+      });
+      await tester.pumpAndSettle();
+      expect(photoUrlBeside(tester, 'Alex'), 'https://example.com/alex.jpg');
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+    },
+  );
+
+  testWidgets(
+    'refresh removing a conversation keeps the remaining member\'s '
+    'own photo beside their name',
+    (tester) async {
+      var loadCount = 0;
+      var delayPhotos = false;
+      final pendingPhotos = <String, Completer<List<VisibleProfilePhoto>>>{};
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async {
+          loadCount += 1;
+          if (loadCount == 1) {
+            return [
+              conversation(
+                uid: 'alex',
+                name: 'Alex',
+                conversationId: 'chat-alex',
+                lastMessageAtMs: 400,
+              ),
+              conversation(
+                uid: 'bailey',
+                name: 'Bailey',
+                conversationId: 'chat-bailey',
+                lastMessageAtMs: 300,
+              ),
+            ];
+          }
+          return [
+            conversation(
+              uid: 'bailey',
+              name: 'Bailey',
+              conversationId: 'chat-bailey',
+              lastMessageAtMs: 300,
+            ),
+          ];
+        },
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) {
+          if (delayPhotos) {
+            return pendingPhotos
+                .putIfAbsent(
+                  ownerUid,
+                  () => Completer<List<VisibleProfilePhoto>>(),
+                )
+                .future;
+          }
+          return Future.value([
+            VisibleProfilePhoto(
+              photoId: 'photo-$ownerUid',
+              url: Uri.parse('https://example.com/$ownerUid.jpg'),
+            ),
+          ]);
+        },
+      );
+
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+
+      // Alex's conversation disappears. Bailey's row moves up; while
+      // Bailey's new lookup is in flight it may keep Bailey's own
+      // photo, but it must never inherit Alex's.
+      delayPhotos = true;
+      await pullToRefreshUntil(tester, name: 'Bailey');
+
+      expect(find.text('Alex'), findsNothing);
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+
+      pendingPhotos.forEach((ownerUid, completer) {
+        completer.complete([
+          VisibleProfilePhoto(
+            photoId: 'photo-$ownerUid',
+            url: Uri.parse('https://example.com/$ownerUid.jpg'),
+          ),
+        ]);
+      });
+      await tester.pumpAndSettle();
+      expect(
+        photoUrlBeside(tester, 'Bailey'),
+        'https://example.com/bailey.jpg',
+      );
+    },
+  );
+
+  testWidgets(
+    'row photo lookup failure falls back to the member\'s own initial',
+    (tester) async {
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async =>
+            throw StateError('photo lookup failed'),
+      );
+
+      // A failed lookup renders the member's own initial, exactly
+      // like having no photo: at row scale the fallback is the
+      // person's own identity mark, never a broken-image glyph or
+      // someone else's face, and the next list load re-resolves the
+      // lookup on its own.
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('A'), findsOneWidget);
     },
   );
 }
