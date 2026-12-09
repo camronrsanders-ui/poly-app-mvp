@@ -146,6 +146,7 @@ class GroupChatThread {
     this.nextBeforeSec,
     this.nextBeforeNanos,
     this.nextBeforeId,
+    this.visibleSenderUids,
   });
 
   final String groupId;
@@ -171,6 +172,13 @@ class GroupChatThread {
   final int? nextBeforeSec;
   final int? nextBeforeNanos;
   final String? nextBeforeId;
+
+  /// Server-authoritative visibility for retained history: when
+  /// the request supplied the senders of the messages this client
+  /// already holds, the response names the subset still visible to
+  /// the viewer under the current blocked set. Null when the
+  /// server did not revalidate (the field was not requested).
+  final List<String>? visibleSenderUids;
 }
 
 class GroupMessage {
@@ -227,6 +235,7 @@ class CircleConversationThread {
     this.nextBeforeSec,
     this.nextBeforeNanos,
     this.nextBeforeId,
+    this.visibleSenderUids,
   });
 
   final String circleId;
@@ -246,6 +255,13 @@ class CircleConversationThread {
   final int? nextBeforeSec;
   final int? nextBeforeNanos;
   final String? nextBeforeId;
+
+  /// Server-authoritative visibility for retained history: when
+  /// the request supplied the senders of the messages this client
+  /// already holds, the response names the subset still visible to
+  /// the viewer under the current blocked set. Null when the
+  /// server did not revalidate (the field was not requested).
+  final List<String>? visibleSenderUids;
 }
 
 /// Client for the backend-only group messaging callables. Like the
@@ -306,6 +322,7 @@ class GroupMessagingService {
     int? beforeNanos,
     String? beforeId,
     int? limit,
+    List<String>? knownSenderUids,
   }) async {
     _requireUid();
     final callable = _functions.httpsCallable('listCircleConversationMessages');
@@ -316,6 +333,7 @@ class GroupMessagingService {
       if (beforeNanos != null) 'beforeNanos': beforeNanos,
       if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
+      if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
     final rawMessages = result.data['messages'];
     final rawMembers = result.data['members'];
@@ -342,6 +360,12 @@ class GroupMessagingService {
       nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
       nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
       nextBeforeId: result.data['nextBeforeId']?.toString(),
+      visibleSenderUids: result.data['visibleSenderUids'] is List
+          ? (result.data['visibleSenderUids'] as List)
+              .map((uid) => uid.toString())
+              .where((uid) => uid.isNotEmpty)
+              .toList(growable: false)
+          : null,
     );
   }
 
@@ -423,6 +447,7 @@ class GroupMessagingService {
     int? beforeNanos,
     String? beforeId,
     int? limit,
+    List<String>? knownSenderUids,
   }) async {
     _requireUid();
     final callable = _functions.httpsCallable('listGroupChatMessages');
@@ -433,6 +458,7 @@ class GroupMessagingService {
       if (beforeNanos != null) 'beforeNanos': beforeNanos,
       if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
+      if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
     final rawMessages = result.data['messages'];
     final rawMembers = result.data['members'];
@@ -460,6 +486,12 @@ class GroupMessagingService {
       nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
       nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
       nextBeforeId: result.data['nextBeforeId']?.toString(),
+      visibleSenderUids: result.data['visibleSenderUids'] is List
+          ? (result.data['visibleSenderUids'] as List)
+              .map((uid) => uid.toString())
+              .where((uid) => uid.isNotEmpty)
+              .toList(growable: false)
+          : null,
     );
   }
 

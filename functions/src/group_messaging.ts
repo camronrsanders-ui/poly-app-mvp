@@ -38,6 +38,7 @@ import {
   groupMemberJoinedAtMs,
   groupMessagePageCursor,
   groupMessageRawKey,
+  visibleKnownSenderUids,
   groupMessageRawKeyFromMs,
   hasAnyBlockedPair,
   membershipJoinedAtMs,
@@ -535,6 +536,9 @@ export const listCircleConversationMessages = onCall(
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
     const beforeId = String(data['beforeId'] ?? '');
+    const knownSenderUids = Array.isArray(data['knownSenderUids'])
+      ? (data['knownSenderUids'] as unknown[])
+      : null;
     const beforeSecRaw = data['beforeSec'];
     const beforeSec =
       typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
@@ -546,6 +550,13 @@ export const listCircleConversationMessages = onCall(
       : 0;
 
     const context = await loadCircleConversationContext(uid, circleId);
+    // Server-authoritative revalidation for the client's retained
+    // history: which of the senders it already holds are still
+    // visible to this viewer under the current blocked set.
+    const visibleSenderUids =
+      knownSenderUids && knownSenderUids.length > 0
+        ? visibleKnownSenderUids(knownSenderUids, context.blockedUids)
+        : undefined;
 
     let query = db
       .collection('group_messages')
@@ -642,6 +653,7 @@ export const listCircleConversationMessages = onCall(
       nextBeforeSec,
       nextBeforeNanos,
       nextBeforeId,
+      ...(visibleSenderUids ? {visibleSenderUids} : {}),
     };
   },
 );
@@ -1104,6 +1116,9 @@ export const listGroupChatMessages = onCall(
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
     const beforeId = String(data['beforeId'] ?? '');
+    const knownSenderUids = Array.isArray(data['knownSenderUids'])
+      ? (data['knownSenderUids'] as unknown[])
+      : null;
     const beforeSecRaw = data['beforeSec'];
     const beforeSec =
       typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
@@ -1115,6 +1130,13 @@ export const listGroupChatMessages = onCall(
       : 0;
 
     const context = await loadGroupChatContext(uid, groupId);
+    // Server-authoritative revalidation for the client's retained
+    // history: which of the senders it already holds are still
+    // visible to this viewer under the current blocked set.
+    const visibleSenderUids =
+      knownSenderUids && knownSenderUids.length > 0
+        ? visibleKnownSenderUids(knownSenderUids, context.blockedUids)
+        : undefined;
 
     let query = db
       .collection('group_messages')
@@ -1212,6 +1234,7 @@ export const listGroupChatMessages = onCall(
       nextBeforeSec,
       nextBeforeNanos,
       nextBeforeId,
+      ...(visibleSenderUids ? {visibleSenderUids} : {}),
     };
   },
 );

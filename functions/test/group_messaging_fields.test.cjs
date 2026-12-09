@@ -13,6 +13,7 @@ const {
   groupMessagePageCursor,
   groupMessageRawKey,
   groupMessageRawKeyFromMs,
+  visibleKnownSenderUids,
   groupMessagePreview,
   groupTextAllowed,
   hasAnyBlockedPair,
@@ -560,6 +561,27 @@ test('raw key extraction preserves full timestamp precision', () => {
   // No usable timestamp: no key.
   assert.equal(groupMessageRawKey('m4', {}), null);
   assert.equal(groupMessageRawKeyFromMs('m5', undefined), null);
+});
+
+test('visible known senders: the server revalidates retained history', () => {
+  const blocked = new Set(['mallory']);
+  // A sender in the viewer's blocked set (either direction — the
+  // set is direction-agnostic by construction) drops out; everyone
+  // else the client already holds stays visible.
+  assert.deepEqual(
+    visibleKnownSenderUids(['alice', 'mallory', 'bailey'], blocked),
+    ['alice', 'bailey'],
+  );
+  // Duplicates, empties, and non-strings are dropped.
+  assert.deepEqual(
+    visibleKnownSenderUids(['alice', 'alice', '', 42, null], blocked),
+    ['alice'],
+  );
+  // Nothing blocked: the full retained set remains visible.
+  assert.deepEqual(visibleKnownSenderUids(['a', 'b'], new Set()), ['a', 'b']);
+  // The check is capped at 200 unique senders.
+  const many = Array.from({length: 250}, (_, i) => 'u' + i);
+  assert.equal(visibleKnownSenderUids(many, new Set()).length, 200);
 });
 
 test('page cursor v2 comes from the last RAW document of the page', () => {

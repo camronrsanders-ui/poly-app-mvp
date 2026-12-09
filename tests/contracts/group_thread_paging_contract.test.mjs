@@ -145,7 +145,7 @@ test('service threads carry the cursor and forward it on request', () => {
 
 test('both screens seed and forward the full-precision cursor', () => {
   for (const [label, source] of screens) {
-    assert.match(source, /_nextBeforeSec = thread\.nextBeforeSec;/, label);
+    assert.match(source, /_nextBeforeSec = checked\.nextBeforeSec;/, label);
     assert.match(source, /_nextBeforeSec = page\.nextBeforeSec;/, label);
     assert.match(source, /beforeSec: _nextBeforeSec,/, label);
     assert.match(source, /beforeNanos: _nextBeforeNanos,/, label);
@@ -154,7 +154,7 @@ test('both screens seed and forward the full-precision cursor', () => {
 
 test('both screens reconcile paged history on a head refresh', () => {
   for (const [label, source] of screens) {
-    assert.match(source, /_reconcilePagedHistory\(thread\);/, label);
+    assert.match(source, /_reconcilePagedHistory\(checked\);/, label);
     assert.match(
       source,
       /_mergeMessages\(_earlierMessages, retained\)/,
@@ -181,6 +181,37 @@ test('both screens page earlier history on their own track', () => {
       source,
       /_mergeMessages\(_earlierMessages, thread\.messages\)|_mergeMessages\(_earlierMessages, fresh\)/,
       `${label}: paged history must merge with the head by id`,
+    );
+  }
+});
+
+test('server revalidation judges retained history on both list paths', () => {
+  for (const [label, source] of handlers) {
+    assert.match(
+      source,
+      /visibleKnownSenderUids\(knownSenderUids, context\.blockedUids\)/,
+      `${label}: visibility must be judged against the current blocked set`,
+    );
+    assert.match(
+      source,
+      /\.\.\.\(visibleSenderUids \? \{visibleSenderUids\} : \{\}\)/,
+      `${label}: the answer is returned only when it was requested`,
+    );
+  }
+  assert.match(fields, /export function visibleKnownSenderUids\(/);
+  assert.match(service, /final List<String>\? visibleSenderUids;/);
+  assert.match(service, /'knownSenderUids': knownSenderUids,/);
+  assert.match(service, /result\.data\['visibleSenderUids'\]/);
+});
+
+test('both screens apply the server revalidation to retained history', () => {
+  for (const [label, source] of screens) {
+    assert.match(source, /knownSenderUids: _knownSenderUids\(\),/, label);
+    assert.match(source, /_filterToVisibleSenders\(thread\)/, label);
+    assert.match(
+      source,
+      /_dropInvisibleEarlier\(checked\.visibleSenderUids\)/,
+      `${label}: paged history must be filtered by the server answer`,
     );
   }
 });

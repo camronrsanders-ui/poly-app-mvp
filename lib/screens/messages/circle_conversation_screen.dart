@@ -203,7 +203,10 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
   Future<CircleConversationThread> _fetchThread() {
     return widget.loader != null
         ? widget.loader!(widget.circleId)
-        : _serviceOrCreate.listCircleConversationMessages(widget.circleId);
+        : _serviceOrCreate.listCircleConversationMessages(
+            widget.circleId,
+            knownSenderUids: _knownSenderUids(),
+          );
   }
 
   /// Runs one load and applies its outcome. This future never
@@ -217,18 +220,20 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
       final thread = await _fetchThread();
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _reconcilePagedHistory(thread);
-        _thread = thread;
+        final checked = _filterToVisibleSenders(thread);
+        _reconcilePagedHistory(checked);
+        _thread = checked;
         _loadError = null;
         _refreshFailed = false;
         if (!_pagingSeeded) {
           _pagingSeeded = true;
-          _hasMoreEarlier = thread.hasMore;
-          _nextBeforeMs = thread.nextBeforeMs;
-          _nextBeforeSec = thread.nextBeforeSec;
-          _nextBeforeNanos = thread.nextBeforeNanos;
-          _nextBeforeId = thread.nextBeforeId;
+          _hasMoreEarlier = checked.hasMore;
+          _nextBeforeMs = checked.nextBeforeMs;
+          _nextBeforeSec = checked.nextBeforeSec;
+          _nextBeforeNanos = checked.nextBeforeNanos;
+          _nextBeforeId = checked.nextBeforeId;
         }
+        _dropInvisibleEarlier(checked.visibleSenderUids);
       });
     } catch (error) {
       if (!mounted || generation != _loadGeneration) return;
@@ -344,6 +349,68 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
     return merged;
   }
 
+
+  /// The senders of every message this screen currently holds —
+  /// sent with each head load so the server can revalidate the
+  /// retained history against the current blocked set.
+  List<String> _knownSenderUids() {
+    final senders = <String>{
+      for (final message in _earlierMessages) message.senderUid,
+      for (final message in _thread?.messages ?? const <GroupMessage>[])
+        message.senderUid,
+    };
+    senders.remove('');
+    return senders.toList(growable: false);
+  }
+
+  /// Applies the server's revalidation answer to the fresh head:
+  /// when the response names the senders still visible to the
+  /// viewer, retained head messages from any other sender are
+  /// dropped. A block confirmed anywhere — this screen, a
+  /// profile, another session, or the other party — is judged by
+  /// the server against the current blocked set, so the client
+  /// never infers visibility from page shapes.
+  CircleConversationThread _filterToVisibleSenders(
+    CircleConversationThread thread,
+  ) {
+    final visible = thread.visibleSenderUids;
+    if (visible == null) return thread;
+    final keep = visible.toSet();
+    if (thread.messages.every((m) => keep.contains(m.senderUid))) {
+      return thread;
+    }
+    return CircleConversationThread(
+      circleId: thread.circleId,
+      circleName: thread.circleName,
+      messages: [
+        for (final message in thread.messages)
+          if (keep.contains(message.senderUid)) message,
+      ],
+      members: thread.members,
+      hasMore: thread.hasMore,
+      nextBeforeMs: thread.nextBeforeMs,
+      nextBeforeSec: thread.nextBeforeSec,
+      nextBeforeNanos: thread.nextBeforeNanos,
+      nextBeforeId: thread.nextBeforeId,
+      visibleSenderUids: thread.visibleSenderUids,
+    );
+  }
+
+  /// The paged-history half of the revalidation: after a head
+  /// load, drop already-paged messages whose sender the server no
+  /// longer reports as visible. Runs after reconciliation so even
+  /// messages reconciliation just retained are covered.
+  void _dropInvisibleEarlier(List<String>? visibleSenderUids) {
+    if (visibleSenderUids == null || _earlierMessages.isEmpty) return;
+    final keep = visibleSenderUids.toSet();
+    if (_earlierMessages.every((m) => keep.contains(m.senderUid))) {
+      return;
+    }
+    _earlierMessages = _earlierMessages
+        .where((message) => keep.contains(message.senderUid))
+        .toList(growable: false);
+  }
+
   static int _compareMessageKeys(GroupMessage a, GroupMessage b) {
     final byTime = a.createdAtMs.compareTo(b.createdAtMs);
     return byTime != 0 ? byTime : a.messageId.compareTo(b.messageId);
@@ -366,12 +433,15 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
   ///   takes effect over the whole visible thread at the next
   ///   successful refresh, not just over the newest page.
   ///
-  /// A block that lands in the same interval as newer messages is
-  /// indistinguishable from displacement here; that sender's
-  /// already-paged messages then stay cached for the rest of this
-  /// screen session (they were delivered while authorized). The
-  /// head page itself is always server-fresh, and any block made
-  /// from this screen purges every cached page immediately.
+  /// Authorization itself is NOT inferred here when the server
+  /// answers the revalidation (see _filterToVisibleSenders and
+  /// _dropInvisibleEarlier): that answer covers older-only
+  /// senders and blocks masked by simultaneous new messages
+  /// exactly. The vanish-based purge below is the fallback for
+  /// loads that carry no revalidation answer; in that case a
+  /// block landing in the same interval as newer messages is
+  /// indistinguishable from displacement, and the head page
+  /// itself is always server-fresh.
   void _reconcilePagedHistory(CircleConversationThread fresh) {
     final previous = _thread;
     if (previous == null || !_pagingSeeded) return;

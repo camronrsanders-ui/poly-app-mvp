@@ -307,6 +307,31 @@ export function groupMessagePageCursor(
   };
 }
 
+/// The subset of the client's already-loaded sender uids whose
+/// messages remain visible to the viewer, judged by the server
+/// against the viewer's CURRENT blocked set (either direction).
+/// The client sends the senders of every message it has retained
+/// (head + paged history); any sender missing from this answer has
+/// become invisible since those messages were fetched — a block
+/// landed somewhere — and the client drops their retained
+/// messages. The answer never says WHY a sender is missing, and
+/// the blocked set itself is never returned. Input is deduped and
+/// capped so a client cannot make the check unbounded.
+export function visibleKnownSenderUids(
+  knownSenderUids: readonly unknown[],
+  blockedUids: ReadonlySet<string>,
+): string[] {
+  const seen = new Set<string>();
+  const visible: string[] = [];
+  for (const uid of knownSenderUids) {
+    if (typeof uid !== 'string' || uid === '' || seen.has(uid)) continue;
+    if (seen.size >= 200) break;
+    seen.add(uid);
+    if (!blockedUids.has(uid)) visible.push(uid);
+  }
+  return visible;
+}
+
 export interface GroupMemberView {
   uid: string;
   displayName?: string;

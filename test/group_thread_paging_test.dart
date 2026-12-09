@@ -27,6 +27,7 @@ GroupChatThread _groupThread(
   bool hasMore = false,
   int? nextBeforeMs,
   String? nextBeforeId,
+  List<String>? visibleSenderUids,
 }) =>
     GroupChatThread(
       groupId: 'group-1',
@@ -37,6 +38,7 @@ GroupChatThread _groupThread(
       hasMore: hasMore,
       nextBeforeMs: nextBeforeMs,
       nextBeforeId: nextBeforeId,
+      visibleSenderUids: visibleSenderUids,
     );
 
 CircleConversationThread _circleThread(
@@ -44,6 +46,7 @@ CircleConversationThread _circleThread(
   bool hasMore = false,
   int? nextBeforeMs,
   String? nextBeforeId,
+  List<String>? visibleSenderUids,
 }) =>
     CircleConversationThread(
       circleId: 'circle-1',
@@ -53,6 +56,7 @@ CircleConversationThread _circleThread(
       hasMore: hasMore,
       nextBeforeMs: nextBeforeMs,
       nextBeforeId: nextBeforeId,
+      visibleSenderUids: visibleSenderUids,
     );
 
 void _bigView(WidgetTester tester) {
@@ -536,6 +540,260 @@ void main() {
       expect(find.text('two'), findsOneWidget);
       expect(find.text('eight'), findsOneWidget);
       expect(find.text('Load earlier messages'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'group: a block confirmed elsewhere purges an older-only sender '
+    'from paged history on the next refresh',
+    (tester) async {
+      var loads = 0;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _groupThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          // A block landed elsewhere (profile / other session /
+          // the other party). Bailey never appears in the head at
+          // all — only in paged history — and the server's
+          // revalidation answer names only Alice as still visible.
+          return _groupThread(
+            [
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _groupThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+      expect(find.text('four'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'group: the same purge lands even when new messages arrive in '
+    'the same interval',
+    (tester) async {
+      var loads = 0;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _groupThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          return _groupThread(
+            [
+              _msg('m6', 'alice', 'six', 6000),
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _groupThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      expect(find.text('six'), findsOneWidget);
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'circle: a block confirmed elsewhere purges an older-only '
+    'sender from paged history on the next refresh',
+    (tester) async {
+      var loads = 0;
+      await _pumpCircle(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _circleThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          return _circleThread(
+            [
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _circleThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+      expect(find.text('four'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'circle: the same purge lands even when new messages arrive '
+    'in the same interval',
+    (tester) async {
+      var loads = 0;
+      await _pumpCircle(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _circleThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          return _circleThread(
+            [
+              _msg('m6', 'alice', 'six', 6000),
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _circleThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      expect(find.text('six'), findsOneWidget);
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
     },
   );
 }
