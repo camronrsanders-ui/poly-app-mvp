@@ -736,9 +736,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     // refresh can retain its own portrait while the
                     // re-resolved lookup is in flight.
                     return _ConversationRow(
-                      key: ValueKey<String>(
-                        'conversation-row-$conversationId',
-                      ),
                       name: name,
                       preview: preview,
                       timestamp: timestamp,
