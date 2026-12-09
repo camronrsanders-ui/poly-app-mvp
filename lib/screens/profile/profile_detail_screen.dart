@@ -316,11 +316,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   Widget _shootingStarLoadError() {
     return Row(
       key: const ValueKey('profile-shoot-star-load-error'),
-      mainAxisAlignment: MainAxisAlignment.center,
       children: [
         const Icon(Icons.star_outline_rounded, size: 16),
         const SizedBox(width: 7),
-        const Text("Couldn't load star options"),
+        const Expanded(
+          child: Text("Couldn't load star options"),
+        ),
         TextButton(
           key: const ValueKey('profile-shoot-star-retry'),
           onPressed: () => unawaited(_loadStarAvailability()),
