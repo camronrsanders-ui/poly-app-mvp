@@ -47,10 +47,12 @@ DiscoveryOrbit _orbit({
   bool hasMoreProfiles = false,
   bool loadingMore = false,
   bool enableIdleDrift = false,
+  ValueChanged<Map<String, dynamic>>? onShootStar,
 }) {
   return DiscoveryOrbit(
     profiles: profiles,
     enableIdleDrift: enableIdleDrift,
+    onShootStar: onShootStar,
     imageBuilder: (uid) => ColoredBox(
       key: ValueKey('image-$uid'),
       color: Colors.blue,
@@ -949,6 +951,212 @@ void main() {
         (_nodeCenter(tester, 'profile-2') - settledCenter).distance,
         greaterThan(8),
       );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('DiscoveryOrbit idle drift tap integrity', () {
+    // The drift may move the focus only while nobody is touching the
+    // surface. A finger held on one of the focused card's actions
+    // across the moment the drift would have crossed a focus boundary
+    // must still deliver the tap — exactly once, and for the person
+    // who was focused when the finger landed. These tests hold each
+    // action down for far longer than the drift needs to cross the
+    // next boundary on its own; on a build where a card touch does
+    // not pause the drift, the card is replaced mid-hold and the
+    // callback never fires.
+
+    /// Lets the drift run untouched long enough to prove it is live,
+    /// while the focus is still on the first profile.
+    Future<void> proveDriftLive(
+      WidgetTester tester,
+      List<int> focusLog,
+    ) async {
+      final start = _nodeCenter(tester, 'profile-2');
+      await _pumpSeconds(tester, 5);
+      expect(
+        (_nodeCenter(tester, 'profile-2') - start).distance,
+        greaterThan(8),
+      );
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+    }
+
+    /// Presses [button] and holds the pointer down for twenty
+    /// seconds of drift time before releasing it.
+    Future<void> holdAcrossBoundary(
+      WidgetTester tester,
+      Finder button,
+    ) async {
+      await tester.ensureVisible(button);
+      await tester.pump();
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await _pumpSeconds(tester, 20);
+      await gesture.up();
+      await tester.pump();
+    }
+
+    testWidgets('Connect held across a drift boundary fires once, '
+        'for the person visible at touch-down', (tester) async {
+      final liked = <String>[];
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+            onLike: (profile) => liked.add(profile['uid'] as String),
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      await proveDriftLive(tester, focusLog);
+      await holdAcrossBoundary(
+        tester,
+        find.byKey(const ValueKey('discovery-connect')),
+      );
+
+      expect(liked, ['profile-0']);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Pass held across a drift boundary fires once, '
+        'for the person visible at touch-down', (tester) async {
+      final passed = <String>[];
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+            onPass: (profile) => passed.add(profile['uid'] as String),
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      await proveDriftLive(tester, focusLog);
+      await holdAcrossBoundary(
+        tester,
+        find.byKey(const ValueKey('discovery-pass')),
+      );
+
+      expect(passed, ['profile-0']);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('View held across a drift boundary fires once, '
+        'for the person visible at touch-down', (tester) async {
+      final viewed = <String>[];
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+            onViewProfile: (profile) =>
+                viewed.add(profile['uid'] as String),
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      await proveDriftLive(tester, focusLog);
+      await holdAcrossBoundary(
+        tester,
+        find.byKey(const ValueKey('discovery-enter-profile-world')),
+      );
+
+      expect(viewed, ['profile-0']);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Shooting Star held across a drift boundary fires '
+        'once, for the person visible at touch-down', (tester) async {
+      final starred = <String>[];
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+            onShootStar: (profile) =>
+                starred.add(profile['uid'] as String),
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      await proveDriftLive(tester, focusLog);
+      await holdAcrossBoundary(
+        tester,
+        find.byKey(const ValueKey('discovery-shoot-star')),
+      );
+
+      expect(starred, ['profile-0']);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a cancelled hold on Connect fires nothing and '
+        'leaves the drift free to resume', (tester) async {
+      final liked = <String>[];
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(15),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+            onLike: (profile) => liked.add(profile['uid'] as String),
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      await proveDriftLive(tester, focusLog);
+
+      final button = find.byKey(const ValueKey('discovery-connect'));
+      await tester.ensureVisible(button);
+      await tester.pump();
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await _pumpSeconds(tester, 6);
+      await gesture.cancel();
+      await tester.pump();
+
+      // A cancelled touch is not a tap, and the card it rested on is
+      // still the one that was focused at touch-down.
+      expect(liked, isEmpty);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
+
+      // The cancellation also released the surface: the drift takes
+      // up again on its own and walks the focus forward.
+      await _pumpSeconds(tester, 12);
+      expect(focusLog, contains(1));
+      expect(find.text('Profile 1, 21'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
