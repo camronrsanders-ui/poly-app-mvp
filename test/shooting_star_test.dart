@@ -1016,6 +1016,103 @@ void main() {
     expect(painter().settleGlintOpacity as double, 1);
   });
 
+  // The arrival is a one-shot moment. However it is interrupted —
+  // Reduce Motion switching on, or the app leaving the foreground —
+  // it finishes exactly once: the static mark while Reduce Motion is
+  // active, and the settled mark afterwards. Never a frozen
+  // mid-bloom frame, never a replayed burst.
+  group('interrupted arrivals settle exactly once', () {
+    Widget flightApp({required bool reduceMotion}) {
+      return MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data:
+              MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+          child: child!,
+        ),
+        home: const Scaffold(body: ShootingStarFlight()),
+      );
+    }
+
+    final painterFinder = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.painter != null &&
+          widget.painter.runtimeType.toString() == '_ShootingStarPainter',
+    );
+
+    testWidgets('reduce motion on mid-bloom, then off: settled, never frozen',
+        (tester) async {
+      await tester.pumpWidget(flightApp(reduceMotion: false));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 820));
+      dynamic painter() =>
+          tester.widget<CustomPaint>(painterFinder).painter as dynamic;
+      // Mid-bloom when the interruption lands (820 / 1900 = 43.16%).
+      expect(painter().progress as double, closeTo(0.4316, 0.01));
+      expect(painter().phase.toString(), 'ShootingStarFlightPhase.bloom');
+
+      // Reduce Motion on: the static Glint badge replaces the flight.
+      await tester.pumpWidget(flightApp(reduceMotion: true));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('shooting-star-static-badge')),
+        findsOneWidget,
+      );
+      expect(painterFinder, findsNothing);
+
+      // Reduce Motion off again: the SETTLED mark — not the frozen
+      // 43.16% bloom frame, and not a restarted flight.
+      await tester.pumpWidget(flightApp(reduceMotion: false));
+      await tester.pump();
+      expect(painter().progress as double, 1);
+      expect(painter().phase.toString(), 'ShootingStarFlightPhase.settle');
+      expect(painter().settleGlintOpacity as double, 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(painter().progress as double, 1);
+    });
+
+    testWidgets(
+        'opened under reduce motion, motion enabled later: '
+        'settled at once, no delayed flight', (tester) async {
+      await tester.pumpWidget(flightApp(reduceMotion: true));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('shooting-star-static-badge')),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(flightApp(reduceMotion: false));
+      await tester.pump();
+      dynamic painter() =>
+          tester.widget<CustomPaint>(painterFinder).painter as dynamic;
+      expect(painter().progress as double, 1);
+      expect(painter().phase.toString(), 'ShootingStarFlightPhase.settle');
+      // A delayed flight would be mid-approach by now.
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(painter().progress as double, 1);
+    });
+
+    testWidgets('backgrounded mid-flight: settled on return, no replay',
+        (tester) async {
+      await tester.pumpWidget(flightApp(reduceMotion: false));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      dynamic painter() =>
+          tester.widget<CustomPaint>(painterFinder).painter as dynamic;
+      // Mid-approach when the app leaves (500 / 1900 = 26.32%).
+      expect(painter().progress as double, closeTo(0.2632, 0.01));
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(painter().progress as double, 1);
+      expect(painter().phase.toString(), 'ShootingStarFlightPhase.settle');
+      expect(painter().settleGlintOpacity as double, 1);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(painter().progress as double, 1);
+    });
+  });
+
   testWidgets('reduced motion badge holds the Glint, not the stock glyph',
       (tester) async {
     await tester.pumpWidget(
