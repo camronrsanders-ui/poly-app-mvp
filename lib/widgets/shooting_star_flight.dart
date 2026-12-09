@@ -310,11 +310,11 @@ class _ShootingStarPainter extends CustomPainter {
       right.add(point - normal * w);
     }
     if (left.length < 2) return;
+    // One closed contour: the left edge followed by the reversed
+    // right edge. (Separate addPolygon calls would start new
+    // subpaths and fill as two slivers with a gap.)
     final path = Path()
-      ..moveTo(left.first.dx, left.first.dy)
-      ..addPolygon(left.skip(1).toList(), false)
-      ..addPolygon(right.reversed.toList(), false)
-      ..close();
+      ..addPolygon([...left, ...right.reversed], true);
     final tailPoint = _pointOnCurve(start, control, end, tailT);
     final headPoint = _pointOnCurve(start, control, end, headT);
     canvas.drawPath(
