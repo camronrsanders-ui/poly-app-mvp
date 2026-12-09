@@ -181,11 +181,13 @@ class DiscoveryOrbit extends StatefulWidget {
   /// returns, shown on the spent state.
   final String? nextFreeStarLabel;
 
-  /// True when the star inbox failed to load. The focus panel then
-  /// shows a small retryable "Couldn't load star options" note where
-  /// the send action would sit, instead of the feature silently
-  /// vanishing. Ignored while [onShootStar] is provided (a loaded
-  /// inbox always wins over a stale failure flag).
+  /// True when the latest star inbox load failed. The focus panel
+  /// then shows a small retryable "Couldn't load star options" note
+  /// where the send action would sit, instead of the feature
+  /// silently vanishing. The failure takes precedence over
+  /// [onShootStar]: an inbox loaded earlier is stale the moment a
+  /// refresh fails, so its send action must not keep promising a
+  /// star until a retry re-verifies the quota.
   final bool shootingStarLoadFailed;
 
   /// Retries the star inbox load; wired to the Retry button of the
@@ -1125,11 +1127,11 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                 ),
               ],
               const SizedBox(height: 13),
-              if (widget.onShootStar != null) ...[
-                _shootingStarAction(profile, uid, acting),
-                const SizedBox(height: 9),
-              ] else if (widget.shootingStarLoadFailed) ...[
+              if (widget.shootingStarLoadFailed) ...[
                 _shootingStarLoadError(),
+                const SizedBox(height: 9),
+              ] else if (widget.onShootStar != null) ...[
+                _shootingStarAction(profile, uid, acting),
                 const SizedBox(height: 9),
               ],
               SizedBox(

@@ -222,8 +222,10 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
   /// Loads the shooting-star state for this profile. A failure never
   /// renders an unconfirmed quota state, but it is not silent either:
-  /// the actions area shows the retryable load-failed note (see the
-  /// field documentation) until a retry succeeds.
+  /// the actions area shows the retryable load-failed note until a
+  /// retry succeeds. The failure takes precedence over any earlier
+  /// loaded state — a stale availability must not keep offering the
+  /// star once a refresh has failed.
   Future<void> _loadStarAvailability() async {
     try {
       final loader = widget.loadShootingStarAvailability ??
@@ -926,12 +928,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
               icon: const Icon(Icons.favorite_border),
               label: Text(_acting ? 'Please wait…' : 'Send interest'),
             ),
-            if (_starAvailability != null) ...[
-              const SizedBox(height: 12),
-              _shootingStarButton(),
-            ] else if (_starLoadFailed) ...[
+            if (_starLoadFailed) ...[
               const SizedBox(height: 12),
               _shootingStarLoadError(),
+            ] else if (_starAvailability != null) ...[
+              const SizedBox(height: 12),
+              _shootingStarButton(),
             ],
           ],
           const SizedBox(height: 28),
