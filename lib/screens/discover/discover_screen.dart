@@ -14,7 +14,6 @@ import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
 import '../../widgets/learn_entry_button.dart';
-import '../../widgets/shooting_star_mark.dart';
 import '../../widgets/safety_entry_button.dart';
 import '../../widgets/orbit_night_sky.dart';
 import '../profile/profile_detail_screen.dart';
@@ -284,7 +283,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
-                const ShootingStarGlint(size: 22),
+                const Icon(
+                  Icons.star_rounded,
+                  color: Color(0xFFFFD97A),
+                  size: 22,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(

@@ -276,7 +276,7 @@ class _ShootingStarPainter extends CustomPainter {
         ).createShader(Rect.fromCircle(center: head, radius: coreRadius)),
     );
     canvas.drawCircle(
-      head + Offset(-2.5, -2.5) * unit * depth,
+      head + const Offset(-2.5, -2.5) * unit * depth,
       4 * unit * depth,
       Paint()..color = const Color(0xFFFFFDF4).withValues(alpha: alpha),
     );
