@@ -1253,11 +1253,11 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                 ),
               ],
               const SizedBox(height: 13),
-              if (widget.shootingStarLoadFailed) ...[
-                _shootingStarLoadError(),
-                const SizedBox(height: 9),
-              ] else if (widget.onShootStar != null) ...[
+              if (widget.onShootStar != null) ...[
                 _shootingStarAction(profile, uid, acting),
+                const SizedBox(height: 9),
+              ] else if (widget.shootingStarLoadFailed) ...[
+                _shootingStarLoadError(),
                 const SizedBox(height: 9),
               ],
               SizedBox(
