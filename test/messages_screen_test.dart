@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/messages/messages_screen.dart';
+import 'package:polycircle/services/group_messaging_service.dart';
 import 'package:polycircle/services/profile_media_service.dart';
 
 Future<void> pumpMessages(
@@ -10,6 +11,7 @@ Future<void> pumpMessages(
   OpenConversationAction? openConversation,
   EnsureConversationAction? ensureConversation,
   PickerPhotoLoader? loadVisiblePhotos,
+  GroupConversationListLoader? loadGroupConversations,
 }) async {
   tester.view.physicalSize = const Size(1000, 1400);
   tester.view.devicePixelRatio = 1;
@@ -26,6 +28,7 @@ Future<void> pumpMessages(
           ensureConversation: ensureConversation,
           loadVisiblePhotos:
               loadVisiblePhotos ?? (_) async => const <VisibleProfilePhoto>[],
+          loadGroupConversations: loadGroupConversations,
         ),
       ),
     ),
@@ -426,6 +429,158 @@ void main() {
 
       expect(attempts, 3);
       expect(find.text('Alex'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'one-to-one conversation row shows the other member\'s photo',
+    (tester) async {
+      final photoRequests = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async {
+          photoRequests.add(ownerUid);
+          return [
+            VisibleProfilePhoto(
+              photoId: 'photo-alex',
+              url: Uri.parse('https://example.com/alex.jpg'),
+            ),
+          ];
+        },
+      );
+
+      // The row asked the photo loader for the other member, and
+      // renders that photo as the row's face. The row's cacheWidth
+      // wraps the network provider in a ResizeImage, so unwrap it.
+      expect(photoRequests, ['alex']);
+      final image = tester.widget<Image>(find.byType(Image));
+      final provider = image.image;
+      final networkImage = provider is ResizeImage
+          ? provider.imageProvider as NetworkImage
+          : provider as NetworkImage;
+      expect(networkImage.url, 'https://example.com/alex.jpg');
+    },
+  );
+
+  testWidgets(
+    'one-to-one conversation row keeps the initial when there is no photo',
+    (tester) async {
+      final photoRequests = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async {
+          photoRequests.add(ownerUid);
+          return const <VisibleProfilePhoto>[];
+        },
+      );
+
+      // The lookup still happens; an empty result keeps the
+      // initial-letter gradient rather than a blank or broken face.
+      expect(photoRequests, ['alex']);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('A'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'refreshing the conversation list re-resolves row photos',
+    (tester) async {
+      final photoRequests = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async {
+          photoRequests.add(ownerUid);
+          return [
+            VisibleProfilePhoto(
+              photoId: 'photo-alex',
+              url: Uri.parse('https://example.com/alex.jpg'),
+            ),
+          ];
+        },
+      );
+
+      expect(photoRequests, ['alex']);
+
+      // Pull to refresh. The reload must not reuse the first load's
+      // photo lookup: the backend signs photo URLs for 120 seconds,
+      // so a cached lookup would leave the row holding a dead URL.
+      await tester.drag(find.byType(ListView), const Offset(0, 500));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(photoRequests, ['alex', 'alex']);
+    },
+  );
+
+  testWidgets(
+    'group conversation rows never look up a photo',
+    (tester) async {
+      final photoRequests = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => const <Map<String, dynamic>>[],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async {
+          photoRequests.add(ownerUid);
+          return [
+            VisibleProfilePhoto(
+              photoId: 'photo-group',
+              url: Uri.parse('https://example.com/group.jpg'),
+            ),
+          ];
+        },
+        loadGroupConversations: () async => const [
+          GroupConversationSummary(
+            kind: 'group',
+            conversationId: '',
+            circleId: '',
+            groupId: 'group-1',
+            title: 'Weekend Crew',
+            memberCount: 3,
+            lastMessageAtMs: 200,
+            lastMessagePreview: 'See you Saturday',
+          ),
+        ],
+      );
+
+      // No single face stands for a group: the row keeps its
+      // initial and the photo loader is never consulted for it.
+      expect(find.text('Weekend Crew'), findsOneWidget);
+      expect(photoRequests, isEmpty);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('W'), findsOneWidget);
     },
   );
 }

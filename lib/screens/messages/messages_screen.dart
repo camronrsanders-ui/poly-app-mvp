@@ -149,6 +149,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _startLoad() async {
+    // Photo URLs are short-lived — the backend signs them for 120
+    // seconds — so each list load re-resolves row faces instead of
+    // keeping a previous load's URLs for the life of the screen.
+    // That is the same lifetime the new-message picker's per-open
+    // photo cache has.
+    _rowPhotoFutures.clear();
     final conversations = await _loadConversations();
     // Presence never blocks the list: the rows render first, and the
     // "Active now" lines land when the projection returns.
@@ -200,6 +206,21 @@ class _MessagesScreenState extends State<MessagesScreen> {
     return Future.sync(
       () => (_media ??= ProfileMediaService()).listVisiblePhotos(ownerUid),
     );
+  }
+
+  /// Photo lookups for one-to-one conversation rows, keyed by the
+  /// other member's uid and cached across the rebuilds of one list
+  /// load: the new-message picker resolves faces through the same
+  /// loader, and a rebuild never refetches a face the current load
+  /// already asked for. [_startLoad] clears the cache on every
+  /// load, because the photo URLs it holds expire quickly.
+  final Map<String, Future<List<VisibleProfilePhoto>>> _rowPhotoFutures = {};
+
+  Future<List<VisibleProfilePhoto>> _photosFor(String uid) {
+    if (uid.isEmpty) {
+      return Future.value(const <VisibleProfilePhoto>[]);
+    }
+    return _rowPhotoFutures.putIfAbsent(uid, () => _loadPickerPhotos(uid));
   }
 
   Future<GroupConversationData> _loadGroupConversationData() async {
@@ -712,6 +733,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       preview: preview,
                       timestamp: timestamp,
                       activeNow: _activeNowUids.contains(otherUid),
+                      photoFuture: _photosFor(otherUid),
                       onTap: () => _openConversation(
                         conversationId: conversationId,
                         otherUid: otherUid,
@@ -737,6 +759,7 @@ class _ConversationRow extends StatelessWidget {
     required this.onTap,
     this.kindLabel,
     this.activeNow = false,
+    this.photoFuture,
   });
 
   final String name;
@@ -744,6 +767,15 @@ class _ConversationRow extends StatelessWidget {
   final String timestamp;
   final VoidCallback onTap;
   final String? kindLabel;
+
+  /// The other member's visible photos, for one-to-one rows only.
+  /// Circle and group rows pass null: no single face stands for
+  /// them, so they always keep the initial treatment. When the
+  /// future resolves with a photo, the row shows the face; while
+  /// it is loading, when there is no photo, and when the photo
+  /// itself fails to load, the row keeps the initial gradient —
+  /// the same photo-state pattern as the new-message picker.
+  final Future<List<VisibleProfilePhoto>>? photoFuture;
 
   /// Cycle 4 §4.1: presence renders in this list as a dot PLUS the words
   /// "Active now" — never color alone — and only for peers the backend
@@ -756,6 +788,27 @@ class _ConversationRow extends StatelessWidget {
     final theme = Theme.of(context);
     final semantic = PolycircleColors.of(context);
     final initial = name.characters.first.toUpperCase();
+
+    final initialAvatar = Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppTheme.brandPurple, AppTheme.accentPink],
+        ),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initial,
+        style: theme.textTheme.titleLarge?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
 
     return Semantics(
       button: true,
@@ -784,26 +837,31 @@ class _ConversationRow extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [AppTheme.brandPurple, AppTheme.accentPink],
-                      ),
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
+                  if (photoFuture == null)
+                    initialAvatar
+                  else
+                    FutureBuilder<List<VisibleProfilePhoto>>(
+                      future: photoFuture,
+                      builder: (context, snapshot) {
+                        final photos =
+                            snapshot.data ?? const <VisibleProfilePhoto>[];
+                        if (photos.isEmpty) return initialAvatar;
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(AppRadius.lg),
+                          child: Image.network(
+                            photos.first.url.toString(),
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.cover,
+                            cacheWidth:
+                                (128 * MediaQuery.devicePixelRatioOf(context))
+                                    .ceil()
+                                    .clamp(128, 512),
+                            errorBuilder: (_, __, ___) => initialAvatar,
+                          ),
+                        );
+                      },
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      initial,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Column(
