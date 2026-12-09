@@ -12,6 +12,7 @@
 // history, view shaping) live in group_messaging_fields.ts.
 
 import {
+  FieldPath,
   FieldValue,
   Timestamp,
   getFirestore,
@@ -35,6 +36,10 @@ import {
   filterMessagesFromJoinForward,
   groupInviteId,
   groupMemberJoinedAtMs,
+  groupMessagePageCursor,
+  groupMessageRawKey,
+  visibleKnownSenderUids,
+  groupMessageRawKeyFromMs,
   hasAnyBlockedPair,
   membershipJoinedAtMs,
   selectVisibleConversationPreview,
@@ -530,14 +535,49 @@ export const listCircleConversationMessages = onCall(
       Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50),
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
+    const beforeId = String(data['beforeId'] ?? '');
+    const knownSenderUids = Array.isArray(data['knownSenderUids'])
+      ? (data['knownSenderUids'] as unknown[])
+      : null;
+    const beforeSecRaw = data['beforeSec'];
+    const beforeSec =
+      typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
+        ? Math.floor(beforeSecRaw)
+        : null;
+    const beforeNanosRaw = Number(data['beforeNanos'] ?? 0);
+    const beforeNanos = Number.isFinite(beforeNanosRaw)
+      ? Math.min(999999999, Math.max(0, Math.floor(beforeNanosRaw)))
+      : 0;
 
     const context = await loadCircleConversationContext(uid, circleId);
+    // Server-authoritative revalidation for the client's retained
+    // history: which of the senders it already holds are still
+    // visible to this viewer under the current blocked set.
+    const visibleSenderUids =
+      knownSenderUids && knownSenderUids.length > 0
+        ? visibleKnownSenderUids(knownSenderUids, context.blockedUids)
+        : undefined;
 
     let query = db
       .collection('group_messages')
       .where('conversationId', '==', circleId)
-      .orderBy('createdAt', 'desc');
-    if (beforeMs > 0) {
+      .orderBy('createdAt', 'desc')
+      .orderBy(FieldPath.documentId(), 'desc');
+    if (beforeSec !== null && beforeId !== '') {
+      // Cursor v2: resume strictly after the exact raw document the
+      // previous page ended on, at full timestamp precision
+      // (seconds + nanoseconds + id), so messages that share a
+      // millisecond — or a whole timestamp — are never skipped or
+      // repeated across pages.
+      query = query.startAfter(
+        new Timestamp(beforeSec, beforeNanos),
+        beforeId,
+      );
+    } else if (beforeMs > 0 && beforeId !== '') {
+      // Legacy millisecond cursor (pre-v2 clients): same resume
+      // shape, at millisecond precision.
+      query = query.startAfter(Timestamp.fromMillis(beforeMs), beforeId);
+    } else if (beforeMs > 0) {
       query = query.where(
         'createdAt',
         '<',
@@ -546,11 +586,32 @@ export const listCircleConversationMessages = onCall(
     }
     const messagesSnap = await query.limit(limit + 1).get();
     const hasMore = messagesSnap.docs.length > limit;
+    const pageDocs = messagesSnap.docs.slice(0, limit);
+    const rawViews: GroupMessageView[] = pageDocs.map((doc) =>
+      toGroupMessageView(doc.id, doc.data()),
+    );
+    // The next-page cursor comes from the RAW page's last document
+    // (see groupMessagePageCursor): a page whose messages all
+    // filter out still advances it, and the continuation carries
+    // the document's full-precision sort key (seconds + nanoseconds
+    // + id), never the truncated display millisecond.
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    const lastRawView = rawViews[rawViews.length - 1];
+    const lastRawKey = lastDoc
+      ? (groupMessageRawKey(lastDoc.id, lastDoc.data()) ??
+        (lastRawView
+          ? groupMessageRawKeyFromMs(
+              lastRawView.messageId,
+              lastRawView.createdAtMs,
+            )
+          : null))
+      : null;
+    const {nextBeforeMs, nextBeforeSec, nextBeforeNanos, nextBeforeId} =
+      groupMessagePageCursor(lastRawKey, lastRawView?.createdAtMs ?? null);
 
-    const views: GroupMessageView[] = messagesSnap.docs
-      .slice(0, limit)
-      .map((doc) => toGroupMessageView(doc.id, doc.data()))
-      .filter((view) => view.senderUid !== '');
+    const views: GroupMessageView[] = rawViews.filter(
+      (view) => view.senderUid !== '',
+    );
     // Join-forward first, then blocked-pair filtering; the departed
     // sender's messages remain visible to remaining members.
     const visible = filterBlockedMessages(
@@ -588,6 +649,11 @@ export const listCircleConversationMessages = onCall(
       messages: visible,
       members,
       hasMore,
+      nextBeforeMs,
+      nextBeforeSec,
+      nextBeforeNanos,
+      nextBeforeId,
+      ...(visibleSenderUids ? {visibleSenderUids} : {}),
     };
   },
 );
@@ -1049,14 +1115,49 @@ export const listGroupChatMessages = onCall(
       Math.max(1, Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50),
     );
     const beforeMs = Number(data['beforeMs'] ?? 0);
+    const beforeId = String(data['beforeId'] ?? '');
+    const knownSenderUids = Array.isArray(data['knownSenderUids'])
+      ? (data['knownSenderUids'] as unknown[])
+      : null;
+    const beforeSecRaw = data['beforeSec'];
+    const beforeSec =
+      typeof beforeSecRaw === 'number' && Number.isFinite(beforeSecRaw)
+        ? Math.floor(beforeSecRaw)
+        : null;
+    const beforeNanosRaw = Number(data['beforeNanos'] ?? 0);
+    const beforeNanos = Number.isFinite(beforeNanosRaw)
+      ? Math.min(999999999, Math.max(0, Math.floor(beforeNanosRaw)))
+      : 0;
 
     const context = await loadGroupChatContext(uid, groupId);
+    // Server-authoritative revalidation for the client's retained
+    // history: which of the senders it already holds are still
+    // visible to this viewer under the current blocked set.
+    const visibleSenderUids =
+      knownSenderUids && knownSenderUids.length > 0
+        ? visibleKnownSenderUids(knownSenderUids, context.blockedUids)
+        : undefined;
 
     let query = db
       .collection('group_messages')
       .where('conversationId', '==', groupId)
-      .orderBy('createdAt', 'desc');
-    if (beforeMs > 0) {
+      .orderBy('createdAt', 'desc')
+      .orderBy(FieldPath.documentId(), 'desc');
+    if (beforeSec !== null && beforeId !== '') {
+      // Cursor v2: resume strictly after the exact raw document the
+      // previous page ended on, at full timestamp precision
+      // (seconds + nanoseconds + id), so messages that share a
+      // millisecond — or a whole timestamp — are never skipped or
+      // repeated across pages.
+      query = query.startAfter(
+        new Timestamp(beforeSec, beforeNanos),
+        beforeId,
+      );
+    } else if (beforeMs > 0 && beforeId !== '') {
+      // Legacy millisecond cursor (pre-v2 clients): same resume
+      // shape, at millisecond precision.
+      query = query.startAfter(Timestamp.fromMillis(beforeMs), beforeId);
+    } else if (beforeMs > 0) {
       query = query.where(
         'createdAt',
         '<',
@@ -1065,11 +1166,32 @@ export const listGroupChatMessages = onCall(
     }
     const messagesSnap = await query.limit(limit + 1).get();
     const hasMore = messagesSnap.docs.length > limit;
+    const pageDocs = messagesSnap.docs.slice(0, limit);
+    const rawViews: GroupMessageView[] = pageDocs.map((doc) =>
+      toGroupMessageView(doc.id, doc.data()),
+    );
+    // The next-page cursor comes from the RAW page's last document
+    // (see groupMessagePageCursor): a page whose messages all
+    // filter out still advances it, and the continuation carries
+    // the document's full-precision sort key (seconds + nanoseconds
+    // + id), never the truncated display millisecond.
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    const lastRawView = rawViews[rawViews.length - 1];
+    const lastRawKey = lastDoc
+      ? (groupMessageRawKey(lastDoc.id, lastDoc.data()) ??
+        (lastRawView
+          ? groupMessageRawKeyFromMs(
+              lastRawView.messageId,
+              lastRawView.createdAtMs,
+            )
+          : null))
+      : null;
+    const {nextBeforeMs, nextBeforeSec, nextBeforeNanos, nextBeforeId} =
+      groupMessagePageCursor(lastRawKey, lastRawView?.createdAtMs ?? null);
 
-    const views: GroupMessageView[] = messagesSnap.docs
-      .slice(0, limit)
-      .map((doc) => toGroupMessageView(doc.id, doc.data()))
-      .filter((view) => view.senderUid !== '');
+    const views: GroupMessageView[] = rawViews.filter(
+      (view) => view.senderUid !== '',
+    );
     // Same composition as the Circle path: join-forward first, then
     // blocked-author filtering over the viewer's complete block set.
     const visible = filterBlockedMessages(
@@ -1108,6 +1230,11 @@ export const listGroupChatMessages = onCall(
       messages: visible,
       members,
       hasMore,
+      nextBeforeMs,
+      nextBeforeSec,
+      nextBeforeNanos,
+      nextBeforeId,
+      ...(visibleSenderUids ? {visibleSenderUids} : {}),
     };
   },
 );

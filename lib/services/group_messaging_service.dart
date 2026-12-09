@@ -142,6 +142,11 @@ class GroupChatThread {
     required this.messages,
     required this.members,
     required this.hasMore,
+    this.nextBeforeMs,
+    this.nextBeforeSec,
+    this.nextBeforeNanos,
+    this.nextBeforeId,
+    this.visibleSenderUids,
   });
 
   final String groupId;
@@ -150,6 +155,30 @@ class GroupChatThread {
   final List<GroupMessage> messages;
   final List<GroupMember> members;
   final bool hasMore;
+
+  /// Cursor for the next older page: the creation time and document
+  /// id of the last RAW message of this page, before the backend's
+  /// join-forward and blocked filtering. Null when the page was
+  /// empty. Passing both back as beforeMs/beforeId resumes strictly
+  /// after that document, so same-timestamp messages are never
+  /// skipped or repeated across pages.
+  final int? nextBeforeMs;
+
+  /// Full-precision half of the cursor (v2): the raw document's
+  /// timestamp seconds + nanoseconds. Passing these back with
+  /// nextBeforeId resumes at the exact stored sort key; the
+  /// millisecond value alone cannot (it truncates sub-millisecond
+  /// differences and can skip messages sharing a millisecond).
+  final int? nextBeforeSec;
+  final int? nextBeforeNanos;
+  final String? nextBeforeId;
+
+  /// Server-authoritative visibility for retained history: when
+  /// the request supplied the senders of the messages this client
+  /// already holds, the response names the subset still visible to
+  /// the viewer under the current blocked set. Null when the
+  /// server did not revalidate (the field was not requested).
+  final List<String>? visibleSenderUids;
 }
 
 class GroupMessage {
@@ -202,6 +231,11 @@ class CircleConversationThread {
     required this.messages,
     required this.members,
     required this.hasMore,
+    this.nextBeforeMs,
+    this.nextBeforeSec,
+    this.nextBeforeNanos,
+    this.nextBeforeId,
+    this.visibleSenderUids,
   });
 
   final String circleId;
@@ -209,6 +243,25 @@ class CircleConversationThread {
   final List<GroupMessage> messages;
   final List<GroupMember> members;
   final bool hasMore;
+
+  /// Cursor for the next older page — see [GroupChatThread].
+  final int? nextBeforeMs;
+
+  /// Full-precision half of the cursor (v2): the raw document's
+  /// timestamp seconds + nanoseconds. Passing these back with
+  /// nextBeforeId resumes at the exact stored sort key; the
+  /// millisecond value alone cannot (it truncates sub-millisecond
+  /// differences and can skip messages sharing a millisecond).
+  final int? nextBeforeSec;
+  final int? nextBeforeNanos;
+  final String? nextBeforeId;
+
+  /// Server-authoritative visibility for retained history: when
+  /// the request supplied the senders of the messages this client
+  /// already holds, the response names the subset still visible to
+  /// the viewer under the current blocked set. Null when the
+  /// server did not revalidate (the field was not requested).
+  final List<String>? visibleSenderUids;
 }
 
 /// Client for the backend-only group messaging callables. Like the
@@ -265,14 +318,22 @@ class GroupMessagingService {
   Future<CircleConversationThread> listCircleConversationMessages(
     String circleId, {
     int? beforeMs,
+    int? beforeSec,
+    int? beforeNanos,
+    String? beforeId,
     int? limit,
+    List<String>? knownSenderUids,
   }) async {
     _requireUid();
     final callable = _functions.httpsCallable('listCircleConversationMessages');
     final result = await callable.call<Map<String, dynamic>>({
       'circleId': circleId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeSec != null) 'beforeSec': beforeSec,
+      if (beforeNanos != null) 'beforeNanos': beforeNanos,
+      if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
+      if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
     final rawMessages = result.data['messages'];
     final rawMembers = result.data['members'];
@@ -295,6 +356,16 @@ class GroupMessagingService {
               .toList(growable: false)
           : const [],
       hasMore: result.data['hasMore'] == true,
+      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
+      nextBeforeId: result.data['nextBeforeId']?.toString(),
+      visibleSenderUids: result.data['visibleSenderUids'] is List
+          ? (result.data['visibleSenderUids'] as List)
+              .map((uid) => uid.toString())
+              .where((uid) => uid.isNotEmpty)
+              .toList(growable: false)
+          : null,
     );
   }
 
@@ -372,14 +443,22 @@ class GroupMessagingService {
   Future<GroupChatThread> listGroupChatMessages(
     String groupId, {
     int? beforeMs,
+    int? beforeSec,
+    int? beforeNanos,
+    String? beforeId,
     int? limit,
+    List<String>? knownSenderUids,
   }) async {
     _requireUid();
     final callable = _functions.httpsCallable('listGroupChatMessages');
     final result = await callable.call<Map<String, dynamic>>({
       'groupId': groupId,
       if (beforeMs != null) 'beforeMs': beforeMs,
+      if (beforeSec != null) 'beforeSec': beforeSec,
+      if (beforeNanos != null) 'beforeNanos': beforeNanos,
+      if (beforeId != null) 'beforeId': beforeId,
       if (limit != null) 'limit': limit,
+      if (knownSenderUids != null) 'knownSenderUids': knownSenderUids,
     });
     final rawMessages = result.data['messages'];
     final rawMembers = result.data['members'];
@@ -403,6 +482,16 @@ class GroupMessagingService {
               .toList(growable: false)
           : const [],
       hasMore: result.data['hasMore'] == true,
+      nextBeforeMs: (result.data['nextBeforeMs'] as num?)?.toInt(),
+      nextBeforeSec: (result.data['nextBeforeSec'] as num?)?.toInt(),
+      nextBeforeNanos: (result.data['nextBeforeNanos'] as num?)?.toInt(),
+      nextBeforeId: result.data['nextBeforeId']?.toString(),
+      visibleSenderUids: result.data['visibleSenderUids'] is List
+          ? (result.data['visibleSenderUids'] as List)
+              .map((uid) => uid.toString())
+              .where((uid) => uid.isNotEmpty)
+              .toList(growable: false)
+          : null,
     );
   }
 
