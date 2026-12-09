@@ -1106,13 +1106,6 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                 ),
               ],
               const SizedBox(height: 13),
-              if (widget.onShootStar != null) ...[
-                _shootingStarAction(profile, uid, acting),
-                const SizedBox(height: 9),
-              ] else if (widget.shootingStarLoadFailed) ...[
-                _shootingStarLoadError(),
-                const SizedBox(height: 9),
-              ],
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -1140,6 +1133,13 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                 ),
               ),
               const SizedBox(height: 9),
+              if (widget.onShootStar != null) ...[
+                _shootingStarAction(profile, uid, acting),
+                const SizedBox(height: 9),
+              ] else if (widget.shootingStarLoadFailed) ...[
+                _shootingStarLoadError(),
+                const SizedBox(height: 9),
+              ],
               Row(
                 children: [
                   Expanded(
