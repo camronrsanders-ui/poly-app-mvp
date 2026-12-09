@@ -349,7 +349,6 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
     return merged;
   }
 
-
   /// The senders of every message this screen currently holds —
   /// sent with each head load so the server can revalidate the
   /// retained history against the current blocked set.

@@ -390,7 +390,6 @@ class _GroupChatScreenState extends State<GroupChatScreen>
     return merged;
   }
 
-
   /// The senders of every message this screen currently holds —
   /// sent with each head load so the server can revalidate the
   /// retained history against the current blocked set.
