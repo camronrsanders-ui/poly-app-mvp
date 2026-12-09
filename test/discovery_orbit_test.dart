@@ -996,7 +996,8 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('Connect held across a drift boundary fires once, '
+    testWidgets(
+        'Connect held across a drift boundary fires once, '
         'for the person visible at touch-down', (tester) async {
       final liked = <String>[];
       final focusLog = <int>[];
@@ -1026,7 +1027,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Pass held across a drift boundary fires once, '
+    testWidgets(
+        'Pass held across a drift boundary fires once, '
         'for the person visible at touch-down', (tester) async {
       final passed = <String>[];
       final focusLog = <int>[];
@@ -1056,7 +1058,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('View held across a drift boundary fires once, '
+    testWidgets(
+        'View held across a drift boundary fires once, '
         'for the person visible at touch-down', (tester) async {
       final viewed = <String>[];
       final focusLog = <int>[];
@@ -1067,8 +1070,7 @@ void main() {
             profiles: _profiles(15),
             enableIdleDrift: true,
             onFocusChanged: focusLog.add,
-            onViewProfile: (profile) =>
-                viewed.add(profile['uid'] as String),
+            onViewProfile: (profile) => viewed.add(profile['uid'] as String),
           ),
           reduceMotion: false,
         ),
@@ -1087,7 +1089,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Shooting Star held across a drift boundary fires '
+    testWidgets(
+        'Shooting Star held across a drift boundary fires '
         'once, for the person visible at touch-down', (tester) async {
       final starred = <String>[];
       final focusLog = <int>[];
@@ -1098,8 +1101,7 @@ void main() {
             profiles: _profiles(15),
             enableIdleDrift: true,
             onFocusChanged: focusLog.add,
-            onShootStar: (profile) =>
-                starred.add(profile['uid'] as String),
+            onShootStar: (profile) => starred.add(profile['uid'] as String),
           ),
           reduceMotion: false,
         ),
@@ -1118,7 +1120,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a cancelled hold on Connect fires nothing and '
+    testWidgets(
+        'a cancelled hold on Connect fires nothing and '
         'leaves the drift free to resume', (tester) async {
       final liked = <String>[];
       final focusLog = <int>[];
