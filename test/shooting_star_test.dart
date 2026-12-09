@@ -1025,8 +1025,8 @@ void main() {
     Widget flightApp({required bool reduceMotion}) {
       return MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(disableAnimations: reduceMotion),
+          data:
+              MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
           child: child!,
         ),
         home: const Scaffold(body: ShootingStarFlight()),
@@ -1040,8 +1040,7 @@ void main() {
           widget.painter.runtimeType.toString() == '_ShootingStarPainter',
     );
 
-    testWidgets(
-        'reduce motion on mid-bloom, then off: settled, never frozen',
+    testWidgets('reduce motion on mid-bloom, then off: settled, never frozen',
         (tester) async {
       await tester.pumpWidget(flightApp(reduceMotion: false));
       await tester.pump();
@@ -1072,7 +1071,8 @@ void main() {
       expect(painter().progress as double, 1);
     });
 
-    testWidgets('opened under reduce motion, motion enabled later: '
+    testWidgets(
+        'opened under reduce motion, motion enabled later: '
         'settled at once, no delayed flight', (tester) async {
       await tester.pumpWidget(flightApp(reduceMotion: true));
       await tester.pump();
