@@ -46,12 +46,10 @@ DiscoveryOrbit _orbit({
   VoidCallback? onRequestMore,
   bool hasMoreProfiles = false,
   bool loadingMore = false,
-  bool enableIdleDrift = false,
   ValueChanged<Map<String, dynamic>>? onShootStar,
 }) {
   return DiscoveryOrbit(
     profiles: profiles,
-    enableIdleDrift: enableIdleDrift,
     onShootStar: onShootStar,
     imageBuilder: (uid) => ColoredBox(
       key: ValueKey('image-$uid'),
@@ -796,8 +794,15 @@ void main() {
     });
   }
 
-  group('DiscoveryOrbit idle drift', () {
-    testWidgets('idle drift advances the orbit with no interaction',
+  // Founder ruling, Dec 9: while a person's card is viewed, the
+  // rotation stops — the selected person changes only by the user's
+  // own navigation — and the sky behind the surface (not this
+  // widget; the Discover screen tests pin it) keeps moving. The
+  // card is rendered whenever profiles exist, so there is no state
+  // in which an idle drift may advance the focus: the #134 drift
+  // is retired, and these tests pin the stillness it used to break.
+  group('DiscoveryOrbit stillness (founder ruling)', () {
+    testWidgets('time passing never changes the focused profile',
         (tester) async {
       final focusLog = <int>[];
 
@@ -805,7 +810,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
           ),
           reduceMotion: false,
@@ -817,19 +821,16 @@ void main() {
 
       await _pumpSeconds(tester, 10);
 
-      // The ring itself turned: a non-focused planet has visibly moved.
-      expect(
-        (_nodeCenter(tester, 'profile-2') - start).distance,
-        greaterThan(10),
-      );
-      // And the advance is real feed movement, not just a visual sway:
-      // the focus walked to the next profile and published the change.
-      expect(focusLog, contains(1));
-      expect(find.text('Profile 1, 21'), findsOneWidget);
+      // Nothing turned on its own: the ring is exactly where it
+      // was, and the focus never published a change.
+      expect(_nodeCenter(tester, 'profile-2'), start);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('arrow navigation completes while idle drift is running',
+    testWidgets(
+        'arrow navigation lands on the requested profile and stays there',
         (tester) async {
       final focusLog = <int>[];
 
@@ -837,7 +838,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(5),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
           ),
           reduceMotion: false,
@@ -845,20 +845,6 @@ void main() {
       );
       await tester.pump();
 
-      // Prove the drift is live first, so the tap below really does
-      // land in the middle of a running drift.
-      final initial = _nodeCenter(tester, 'profile-2');
-      await _pumpSeconds(tester, 4);
-      expect(
-        (_nodeCenter(tester, 'profile-2') - initial).distance,
-        greaterThan(8),
-      );
-      expect(focusLog, isEmpty);
-
-      // The arrows sit outside the orbit's pointer tracking; the tap
-      // must still win outright — its travel animation completes and
-      // the requested profile is focused within the animation window,
-      // not whenever the drift would have wandered there.
       await tester.tap(
         find.byKey(const ValueKey('discovery-next-profile')),
       );
@@ -867,17 +853,24 @@ void main() {
 
       expect(focusLog, [1]);
       expect(find.text('Profile 1, 21'), findsOneWidget);
+
+      // And there it stays: no idle motion walks the focus onward
+      // after the user's own navigation settles.
+      final settled = _nodeCenter(tester, 'profile-2');
+      await _pumpSeconds(tester, 6);
+      expect(_nodeCenter(tester, 'profile-2'), settled);
+      expect(focusLog, [1]);
+      expect(find.text('Profile 1, 21'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('idle drift stays still under Reduce Motion', (tester) async {
+    testWidgets('nothing moves on its own under Reduce Motion', (tester) async {
       final focusLog = <int>[];
 
       await tester.pumpWidget(
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
           ),
           reduceMotion: true,
@@ -895,15 +888,15 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('idle drift pauses while dragging and resumes after',
-        (tester) async {
+    testWidgets(
+        'a hand drag still turns the orbit; after the snap, '
+        'time passing moves nothing', (tester) async {
       final focusLog = <int>[];
 
       await tester.pumpWidget(
         _testApp(
           _orbit(
             profiles: _profiles(5),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
           ),
           reduceMotion: false,
@@ -911,13 +904,10 @@ void main() {
       );
       await tester.pump();
 
-      // The drift is live before any touch: the ring has started to turn.
+      // Untouched, the ring does not turn on its own.
       final initial = _nodeCenter(tester, 'profile-2');
       await _pumpSeconds(tester, 4);
-      expect(
-        (_nodeCenter(tester, 'profile-2') - initial).distance,
-        greaterThan(8),
-      );
+      expect(_nodeCenter(tester, 'profile-2'), initial);
 
       // Take hold of the orbit and drag it into an engaged drag.
       final scene = tester.getRect(
@@ -935,56 +925,54 @@ void main() {
       final heldCenter = _nodeCenter(tester, 'profile-2');
       final heldFocusEvents = focusLog.length;
 
-      // Six seconds with the pointer held: nothing may move on its own.
+      // Six seconds with the pointer held: nothing moves on its own.
       await _pumpSeconds(tester, 6);
       expect(_nodeCenter(tester, 'profile-2'), heldCenter);
       expect(focusLog.length, heldFocusEvents);
 
-      // Release: the snap settles, and then the drift takes up again.
+      // Release: the snap settles — and then nothing takes up on
+      // its own. The orbit rests exactly where the user left it.
       await gesture.up();
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
 
       final settledCenter = _nodeCenter(tester, 'profile-2');
+      final settledFocusEvents = focusLog.length;
       await _pumpSeconds(tester, 8);
-      expect(
-        (_nodeCenter(tester, 'profile-2') - settledCenter).distance,
-        greaterThan(8),
-      );
+      expect(_nodeCenter(tester, 'profile-2'), settledCenter);
+      expect(focusLog.length, settledFocusEvents);
       expect(tester.takeException(), isNull);
     });
   });
 
-  group('DiscoveryOrbit idle drift tap integrity', () {
-    // The drift may move the focus only while nobody is touching the
-    // surface. A finger held on one of the focused card's actions
-    // across the moment the drift would have crossed a focus boundary
-    // must still deliver the tap — exactly once, and for the person
-    // who was focused when the finger landed. These tests hold each
-    // action down for far longer than the drift needs to cross the
-    // next boundary on its own; on a build where a card touch does
-    // not pause the drift, the card is replaced mid-hold and the
-    // callback never fires.
+  group('DiscoveryOrbit tap integrity', () {
+    // A finger held on one of the focused card's actions must
+    // deliver the tap — exactly once, and for the person who was
+    // focused when the finger landed. Under the retired idle
+    // drift, a card touch that failed to pause the drift watched
+    // its card be replaced mid-hold and the callback never fired
+    // (PR #135). The drift is gone (founder ruling, Dec 9), so the
+    // property is structural now; these tests keep the long holds
+    // and pin that it stays true.
 
-    /// Lets the drift run untouched long enough to prove it is live,
-    /// while the focus is still on the first profile.
-    Future<void> proveDriftLive(
+    /// Pumps five seconds of untouched time and proves the surface
+    /// is still: the ring has not turned and the focus is still on
+    /// the first profile.
+    Future<void> proveStillness(
       WidgetTester tester,
       List<int> focusLog,
     ) async {
       final start = _nodeCenter(tester, 'profile-2');
       await _pumpSeconds(tester, 5);
-      expect(
-        (_nodeCenter(tester, 'profile-2') - start).distance,
-        greaterThan(8),
-      );
+      expect(_nodeCenter(tester, 'profile-2'), start);
       expect(focusLog, isEmpty);
       expect(find.text('Profile 0, 20'), findsOneWidget);
     }
 
     /// Presses [button] and holds the pointer down for twenty
-    /// seconds of drift time before releasing it.
-    Future<void> holdAcrossBoundary(
+    /// seconds before releasing it — far longer than any self-
+    /// motion would need to replace the card, if any existed.
+    Future<void> holdTwentySeconds(
       WidgetTester tester,
       Finder button,
     ) async {
@@ -997,7 +985,7 @@ void main() {
     }
 
     testWidgets(
-        'Connect held across a drift boundary fires once, '
+        'Connect held down for twenty seconds fires once, '
         'for the person visible at touch-down', (tester) async {
       final liked = <String>[];
       final focusLog = <int>[];
@@ -1006,7 +994,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
             onLike: (profile) => liked.add(profile['uid'] as String),
           ),
@@ -1015,8 +1002,8 @@ void main() {
       );
       await tester.pump();
 
-      await proveDriftLive(tester, focusLog);
-      await holdAcrossBoundary(
+      await proveStillness(tester, focusLog);
+      await holdTwentySeconds(
         tester,
         find.byKey(const ValueKey('discovery-connect')),
       );
@@ -1028,7 +1015,7 @@ void main() {
     });
 
     testWidgets(
-        'Pass held across a drift boundary fires once, '
+        'Pass held down for twenty seconds fires once, '
         'for the person visible at touch-down', (tester) async {
       final passed = <String>[];
       final focusLog = <int>[];
@@ -1037,7 +1024,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
             onPass: (profile) => passed.add(profile['uid'] as String),
           ),
@@ -1046,8 +1032,8 @@ void main() {
       );
       await tester.pump();
 
-      await proveDriftLive(tester, focusLog);
-      await holdAcrossBoundary(
+      await proveStillness(tester, focusLog);
+      await holdTwentySeconds(
         tester,
         find.byKey(const ValueKey('discovery-pass')),
       );
@@ -1059,7 +1045,7 @@ void main() {
     });
 
     testWidgets(
-        'View held across a drift boundary fires once, '
+        'View held down for twenty seconds fires once, '
         'for the person visible at touch-down', (tester) async {
       final viewed = <String>[];
       final focusLog = <int>[];
@@ -1068,7 +1054,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
             onViewProfile: (profile) => viewed.add(profile['uid'] as String),
           ),
@@ -1077,8 +1062,8 @@ void main() {
       );
       await tester.pump();
 
-      await proveDriftLive(tester, focusLog);
-      await holdAcrossBoundary(
+      await proveStillness(tester, focusLog);
+      await holdTwentySeconds(
         tester,
         find.byKey(const ValueKey('discovery-enter-profile-world')),
       );
@@ -1090,7 +1075,7 @@ void main() {
     });
 
     testWidgets(
-        'Shooting Star held across a drift boundary fires '
+        'Shooting Star held down for twenty seconds fires '
         'once, for the person visible at touch-down', (tester) async {
       final starred = <String>[];
       final focusLog = <int>[];
@@ -1099,7 +1084,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
             onShootStar: (profile) => starred.add(profile['uid'] as String),
           ),
@@ -1108,8 +1092,8 @@ void main() {
       );
       await tester.pump();
 
-      await proveDriftLive(tester, focusLog);
-      await holdAcrossBoundary(
+      await proveStillness(tester, focusLog);
+      await holdTwentySeconds(
         tester,
         find.byKey(const ValueKey('discovery-shoot-star')),
       );
@@ -1122,7 +1106,7 @@ void main() {
 
     testWidgets(
         'a cancelled hold on Connect fires nothing and '
-        'leaves the drift free to resume', (tester) async {
+        'the focus stays put', (tester) async {
       final liked = <String>[];
       final focusLog = <int>[];
 
@@ -1130,7 +1114,6 @@ void main() {
         _testApp(
           _orbit(
             profiles: _profiles(15),
-            enableIdleDrift: true,
             onFocusChanged: focusLog.add,
             onLike: (profile) => liked.add(profile['uid'] as String),
           ),
@@ -1139,7 +1122,7 @@ void main() {
       );
       await tester.pump();
 
-      await proveDriftLive(tester, focusLog);
+      await proveStillness(tester, focusLog);
 
       final button = find.byKey(const ValueKey('discovery-connect'));
       await tester.ensureVisible(button);
@@ -1155,11 +1138,11 @@ void main() {
       expect(focusLog, isEmpty);
       expect(find.text('Profile 0, 20'), findsOneWidget);
 
-      // The cancellation also released the surface: the drift takes
-      // up again on its own and walks the focus forward.
+      // Nothing resumes on its own afterwards either: the focus
+      // stays exactly where the user left it.
       await _pumpSeconds(tester, 12);
-      expect(focusLog, contains(1));
-      expect(find.text('Profile 1, 21'), findsOneWidget);
+      expect(focusLog, isEmpty);
+      expect(find.text('Profile 0, 20'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

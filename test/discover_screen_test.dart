@@ -132,12 +132,13 @@ Widget _app(
   Widget Function(String uid)? profileImageBuilder,
   Future<List<VisibleProfilePhoto>> Function(String uid)? profilePhotosLoader,
   VoidCallback? openLearnAction,
+  bool reduceMotion = true,
 }) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(
-        disableAnimations: true,
-        accessibleNavigation: true,
+        disableAnimations: reduceMotion,
+        accessibleNavigation: reduceMotion,
       ),
       child: child!,
     ),
@@ -311,6 +312,74 @@ void main() {
     expect(find.text('WORLD PREVIEW'), findsOneWidget);
     expect(find.text('Connected to you'), findsNothing);
     expect(find.byType(DiscoveryOrbit), findsOneWidget);
+  });
+
+  // Founder ruling, Dec 9: the orbit stays still while a card is
+  // viewed, but the sky in the background keeps moving. Discover
+  // now asks the shared night sky to drift — the same living
+  // backdrop My Circle uses — and the widget's own gating keeps
+  // Reduce Motion in charge.
+  testWidgets(
+      'Discover sky drifts on its own while a profile card is displayed',
+      (tester) async {
+    await tester.pumpWidget(
+      _app(
+        _FakeDiscoverRepository(),
+        _FakeLocationProvider(_readyLocation()),
+        reduceMotion: false,
+      ),
+    );
+    // No pumpAndSettle in this test: with motion allowed, the
+    // sky's controller repeats forever by design, so the test
+    // pumps fixed durations, the way the My Circle sky test does.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+
+    // A person's card is on screen — the state the ruling is about.
+    expect(find.text('WORLD PREVIEW'), findsOneWidget);
+    expect(find.text('Profile 0, 25'), findsOneWidget);
+    final sky = tester.widget<OrbitNightSky>(find.byType(OrbitNightSky));
+    expect(sky.driftEnabled, isTrue);
+
+    Offset skyOffset() {
+      final transform =
+          tester.widget<Transform>(find.byKey(OrbitNightSky.driftKey));
+      final translation = transform.transform.getTranslation();
+      return Offset(translation.x, translation.y);
+    }
+
+    final first = skyOffset();
+    await tester.pump(const Duration(seconds: 5));
+
+    // The sky moved on its own; the person on the card did not change.
+    expect((skyOffset() - first).distance, greaterThan(3));
+    expect(find.text('Profile 0, 25'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Discover sky stays still under Reduce Motion', (tester) async {
+    await tester.pumpWidget(
+      _app(_FakeDiscoverRepository(), _FakeLocationProvider(_readyLocation())),
+    );
+    await tester.pumpAndSettle();
+
+    // The wiring is on — the sky is asked to drift — but Reduce
+    // Motion wins, as it does on My Circle: the phase never
+    // leaves rest, even as seconds pass.
+    final sky = tester.widget<OrbitNightSky>(find.byType(OrbitNightSky));
+    expect(sky.driftEnabled, isTrue);
+
+    Offset skyOffset() {
+      final transform =
+          tester.widget<Transform>(find.byKey(OrbitNightSky.driftKey));
+      final translation = transform.transform.getTranslation();
+      return Offset(translation.x, translation.y);
+    }
+
+    expect(skyOffset(), Offset.zero);
+    await tester.pump(const Duration(seconds: 5));
+    expect(skyOffset(), Offset.zero);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('20-mile default is saved-state authoritative and loads nearby',
