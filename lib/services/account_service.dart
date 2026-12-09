@@ -4,8 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'callable_http.dart';
 
 class AccountService {
-  AccountService({FirebaseAuth? auth})
-      : _auth = auth ?? FirebaseAuth.instance;
+  AccountService({FirebaseAuth? auth}) : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
 

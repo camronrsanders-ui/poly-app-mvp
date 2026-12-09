@@ -2,7 +2,6 @@ import '../config/compliance_policy.dart';
 import 'callable_http.dart';
 
 class ComplianceService {
-
   Future<void> recordAdultPolicyAcceptance({
     required String ageAssuranceMethod,
     required String ageSignalStatus,

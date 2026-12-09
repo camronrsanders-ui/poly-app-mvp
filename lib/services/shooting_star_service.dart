@@ -169,10 +169,14 @@ abstract interface class ShootingStarRepository {
 }
 
 class ShootingStarService implements ShootingStarRepository {
-  ShootingStarService({FirebaseAuth? auth})
-      : _auth = auth ?? FirebaseAuth.instance;
+  ShootingStarService({
+    FirebaseAuth? auth,
+    FirebaseFunctions? functions,
+  })  : _auth = auth ?? FirebaseAuth.instance,
+        _functions = functions ?? FirebaseFunctions.instance;
 
   final FirebaseAuth _auth;
+  final FirebaseFunctions _functions;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) throw StateError('No signed-in user.');
@@ -192,11 +196,9 @@ class ShootingStarService implements ShootingStarRepository {
   @override
   Future<ShootingStarInbox> loadInbox() async {
     _requireSignedIn();
-    final data = await callFunction('listMyShootingStars');
-    final resultData = data is Map
-        ? Map<String, dynamic>.from(data)
-        : const <String, dynamic>{};
-    return _parseInbox(resultData);
+    final callable = _functions.httpsCallable('listMyShootingStars');
+    final result = await callable.call<Map<String, dynamic>>();
+    return _parseInbox(result.data);
   }
 
   @override

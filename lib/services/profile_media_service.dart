@@ -98,7 +98,6 @@ class VisibleProfilePhoto {
 }
 
 class ProfileMediaService {
-
   Future<ProfileMediaUpload> beginUpload(String contentType) async {
     final data = await callFunction('beginProfilePhotoUpload', {
       'contentType': contentType,
@@ -233,8 +232,7 @@ class ProfileMediaService {
   }
 
   Future<void> deletePhoto(String photoId) async {
-    final data =
-        await callFunction('deleteProfilePhoto', {'photoId': photoId});
+    final data = await callFunction('deleteProfilePhoto', {'photoId': photoId});
     final resultData = data is Map
         ? Map<String, dynamic>.from(data)
         : const <String, dynamic>{};

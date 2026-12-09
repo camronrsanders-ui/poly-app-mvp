@@ -5,7 +5,6 @@ import '../models/subscription_entitlement.dart';
 import 'callable_http.dart';
 
 class EntitlementService {
-
   Future<SubscriptionEntitlement> loadCurrent() async {
     final debugTier = debugSubscriptionTierOverride;
     if (debugTier != null) {
