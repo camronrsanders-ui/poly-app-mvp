@@ -136,10 +136,10 @@ ShootingStarReceived _receivedStar() {
 }
 
 class _FlakyShootingStarRepository implements ShootingStarRepository {
-  _FlakyShootingStarRepository(this.inbox, {this.failuresRemaining = 1});
+  _FlakyShootingStarRepository(this.inbox);
 
   final ShootingStarInbox inbox;
-  int failuresRemaining;
+  int failuresRemaining = 1;
   int inboxLoads = 0;
 
   @override
