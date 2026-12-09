@@ -45,10 +45,17 @@ class ShootingStarFlight extends StatefulWidget {
 }
 
 class _ShootingStarFlightState extends State<ShootingStarFlight>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller;
   bool _reduceMotion = false;
   bool _started = false;
+
+  /// True once the one-shot arrival has been interrupted before it
+  /// could finish — Reduce Motion switched on, or the app left the
+  /// foreground. An interrupted arrival is finished, not paused: when
+  /// motion returns, the painter is pinned to its settled end state —
+  /// never a frozen mid-bloom frame, and never a replayed burst.
+  bool _interrupted = false;
 
   @override
   void initState() {
@@ -57,6 +64,7 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
       vsync: this,
       duration: const Duration(milliseconds: _ShootingStarPainter.durationMs),
     );
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
@@ -65,12 +73,20 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
     final reduce = OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
     _reduceMotion = reduce;
     if (reduce) {
+      // Showing the static mark spends the arrival: a flight caught
+      // mid-air is interrupted, and a flight that had not started yet
+      // has missed its moment. Neither may play out late.
+      if (!_controller.isCompleted) _interrupted = true;
       _controller.stop();
       return;
     }
+    if (_interrupted) {
+      // Motion is back after an interruption: show the settled mark.
+      _settle();
+      return;
+    }
     // The flight plays once, when the band first appears with motion
-    // allowed (including a mid-session toggle away from reduced
-    // motion). It does not replay on later dependency changes.
+    // allowed. It does not replay on later dependency changes.
     if (!_started) {
       _started = true;
       _controller.forward();
@@ -78,7 +94,24 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Backgrounding mid-arrival finishes the arrival: when the app
+    // returns, the settled mark is on screen — not a frozen frame
+    // from the moment the app left, and not a second burst.
+    if (state != AppLifecycleState.resumed && !_controller.isCompleted) {
+      _interrupted = true;
+      _settle();
+    }
+  }
+
+  /// Pin the painter to its settled end state (progress 1).
+  void _settle() {
+    if (!_controller.isCompleted) _controller.value = 1;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
