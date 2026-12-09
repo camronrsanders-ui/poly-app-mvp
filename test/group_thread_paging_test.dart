@@ -122,7 +122,8 @@ void main() {
           nextBeforeMs: 5000,
           nextBeforeId: 'm5a',
         ),
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -194,7 +195,8 @@ void main() {
           nextBeforeMs: 9000,
           nextBeforeId: 'm9',
         ),
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -240,7 +242,8 @@ void main() {
           nextBeforeMs: 9000,
           nextBeforeId: 'm9',
         ),
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -283,7 +286,8 @@ void main() {
       await _pumpGroup(
         tester,
         loader: (_) async => head,
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -409,7 +413,8 @@ void main() {
             nextBeforeId: 'm5',
           );
         },
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -456,7 +461,8 @@ void main() {
           nextBeforeMs: 100000,
           nextBeforeId: 'm100',
         ),
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
@@ -503,7 +509,8 @@ void main() {
           nextBeforeMs: 8000,
           nextBeforeId: 'm8',
         ),
-        pageLoader: (_, {
+        pageLoader: (
+          _, {
           int? beforeMs,
           int? beforeSec,
           int? beforeNanos,
