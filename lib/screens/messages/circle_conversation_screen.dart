@@ -220,20 +220,19 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
       final thread = await _fetchThread();
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        final checked = _filterToVisibleSenders(thread);
-        _reconcilePagedHistory(checked);
-        _thread = checked;
+        _reconcilePagedHistory(thread);
+        _thread = thread;
         _loadError = null;
         _refreshFailed = false;
         if (!_pagingSeeded) {
           _pagingSeeded = true;
-          _hasMoreEarlier = checked.hasMore;
-          _nextBeforeMs = checked.nextBeforeMs;
-          _nextBeforeSec = checked.nextBeforeSec;
-          _nextBeforeNanos = checked.nextBeforeNanos;
-          _nextBeforeId = checked.nextBeforeId;
+          _hasMoreEarlier = thread.hasMore;
+          _nextBeforeMs = thread.nextBeforeMs;
+          _nextBeforeSec = thread.nextBeforeSec;
+          _nextBeforeNanos = thread.nextBeforeNanos;
+          _nextBeforeId = thread.nextBeforeId;
         }
-        _dropInvisibleEarlier(checked.visibleSenderUids);
+        _dropInvisibleEarlier(thread.visibleSenderUids);
       });
     } catch (error) {
       if (!mounted || generation != _loadGeneration) return;
@@ -362,43 +361,15 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
     return senders.toList(growable: false);
   }
 
-  /// Applies the server's revalidation answer to the fresh head:
-  /// when the response names the senders still visible to the
-  /// viewer, retained head messages from any other sender are
-  /// dropped. A block confirmed anywhere — this screen, a
-  /// profile, another session, or the other party — is judged by
-  /// the server against the current blocked set, so the client
-  /// never infers visibility from page shapes.
-  CircleConversationThread _filterToVisibleSenders(
-    CircleConversationThread thread,
-  ) {
-    final visible = thread.visibleSenderUids;
-    if (visible == null) return thread;
-    final keep = visible.toSet();
-    if (thread.messages.every((m) => keep.contains(m.senderUid))) {
-      return thread;
-    }
-    return CircleConversationThread(
-      circleId: thread.circleId,
-      circleName: thread.circleName,
-      messages: [
-        for (final message in thread.messages)
-          if (keep.contains(message.senderUid)) message,
-      ],
-      members: thread.members,
-      hasMore: thread.hasMore,
-      nextBeforeMs: thread.nextBeforeMs,
-      nextBeforeSec: thread.nextBeforeSec,
-      nextBeforeNanos: thread.nextBeforeNanos,
-      nextBeforeId: thread.nextBeforeId,
-      visibleSenderUids: thread.visibleSenderUids,
-    );
-  }
-
-  /// The paged-history half of the revalidation: after a head
-  /// load, drop already-paged messages whose sender the server no
-  /// longer reports as visible. Runs after reconciliation so even
-  /// messages reconciliation just retained are covered.
+  /// The revalidation, applied to CACHED content only: after a
+  /// head load, drop already-paged messages whose sender the
+  /// server no longer reports as visible. Runs after
+  /// reconciliation so even messages reconciliation just retained
+  /// (displaced prior-page rows) are covered. The fresh page
+  /// itself is never re-filtered: the server already authorizes
+  /// what it returns, and the revalidation answer only covers
+  /// senders the client already knew — a first-ever message from
+  /// a new sender is not in it and must not be dropped.
   void _dropInvisibleEarlier(List<String>? visibleSenderUids) {
     if (visibleSenderUids == null || _earlierMessages.isEmpty) return;
     final keep = visibleSenderUids.toSet();
@@ -433,14 +404,14 @@ class _CircleConversationScreenState extends State<CircleConversationScreen>
   ///   successful refresh, not just over the newest page.
   ///
   /// Authorization itself is NOT inferred here when the server
-  /// answers the revalidation (see _filterToVisibleSenders and
-  /// _dropInvisibleEarlier): that answer covers older-only
-  /// senders and blocks masked by simultaneous new messages
-  /// exactly. The vanish-based purge below is the fallback for
-  /// loads that carry no revalidation answer; in that case a
-  /// block landing in the same interval as newer messages is
-  /// indistinguishable from displacement, and the head page
-  /// itself is always server-fresh.
+  /// answers the revalidation (see _dropInvisibleEarlier): that
+  /// answer covers older-only senders and blocks masked by
+  /// simultaneous new messages exactly, and it is applied to
+  /// cached content only — the fresh page is kept exactly as the
+  /// server returned it. The vanish-based purge below is the
+  /// fallback for loads that carry no revalidation answer; in
+  /// that case a block landing in the same interval as newer
+  /// messages is indistinguishable from displacement.
   void _reconcilePagedHistory(CircleConversationThread fresh) {
     final previous = _thread;
     if (previous == null || !_pagingSeeded) return;

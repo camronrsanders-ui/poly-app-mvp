@@ -145,7 +145,7 @@ test('service threads carry the cursor and forward it on request', () => {
 
 test('both screens seed and forward the full-precision cursor', () => {
   for (const [label, source] of screens) {
-    assert.match(source, /_nextBeforeSec = checked\.nextBeforeSec;/, label);
+    assert.match(source, /_nextBeforeSec = thread\.nextBeforeSec;/, label);
     assert.match(source, /_nextBeforeSec = page\.nextBeforeSec;/, label);
     assert.match(source, /beforeSec: _nextBeforeSec,/, label);
     assert.match(source, /beforeNanos: _nextBeforeNanos,/, label);
@@ -154,7 +154,7 @@ test('both screens seed and forward the full-precision cursor', () => {
 
 test('both screens reconcile paged history on a head refresh', () => {
   for (const [label, source] of screens) {
-    assert.match(source, /_reconcilePagedHistory\(checked\);/, label);
+    assert.match(source, /_reconcilePagedHistory\(thread\);/, label);
     assert.match(
       source,
       /_mergeMessages\(_earlierMessages, retained\)/,
@@ -207,11 +207,15 @@ test('server revalidation judges retained history on both list paths', () => {
 test('both screens apply the server revalidation to retained history', () => {
   for (const [label, source] of screens) {
     assert.match(source, /knownSenderUids: _knownSenderUids\(\),/, label);
-    assert.match(source, /_filterToVisibleSenders\(thread\)/, label);
+    assert.doesNotMatch(
+      source,
+      /_filterToVisibleSenders/,
+      `${label}: the fresh page must never be re-filtered against the cached-sender answer`,
+    );
     assert.match(
       source,
-      /_dropInvisibleEarlier\(checked\.visibleSenderUids\)/,
-      `${label}: paged history must be filtered by the server answer`,
+      /_dropInvisibleEarlier\(thread\.visibleSenderUids\)/,
+      `${label}: cached history must be filtered by the server answer`,
     );
   }
 });

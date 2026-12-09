@@ -796,4 +796,138 @@ void main() {
       expect(find.text('two'), findsNothing);
     },
   );
+  testWidgets(
+    'group: one refresh renders a new sender\'s first message AND '
+    'purges blocked older history in the same pass',
+    (tester) async {
+      var loads = 0;
+      await _pumpGroup(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _groupThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          // Carol's first-ever message arrives in the same
+          // interval as Bailey's block. The server returns Carol's
+          // message as authorized; the revalidation answer covers
+          // only the senders the client already knew (Alice and
+          // Bailey) and now names only Alice.
+          return _groupThread(
+            [
+              _msg('m7', 'carol', 'seven', 7000),
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _groupThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      // The new sender's authorized message renders...
+      expect(find.text('seven'), findsOneWidget);
+      // ...and the blocked sender's older history is gone in the
+      // same pass.
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'circle: one refresh renders a new sender\'s first message AND '
+    'purges blocked older history in the same pass',
+    (tester) async {
+      var loads = 0;
+      await _pumpCircle(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _circleThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'alice', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          return _circleThread(
+            [
+              _msg('m7', 'carol', 'seven', 7000),
+              _msg('m5', 'alice', 'five', 5000),
+              _msg('m4', 'alice', 'four', 4000),
+            ],
+            hasMore: true,
+            nextBeforeMs: 4000,
+            nextBeforeId: 'm4',
+            visibleSenderUids: const ['alice'],
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _circleThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'bailey', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      expect(find.text('seven'), findsOneWidget);
+      expect(find.text('three'), findsNothing);
+      expect(find.text('two'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+    },
+  );
+
 }
