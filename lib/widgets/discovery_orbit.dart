@@ -1042,7 +1042,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
             borderRadius: BorderRadius.circular(15),
           ),
         ),
-        icon: ShootingStarGlint(size: 18, opacity: enabled ? 1 : 0.38),
+        icon: const Icon(Icons.star_rounded, size: 18),
         label: Text(label, softWrap: false),
       ),
     );
