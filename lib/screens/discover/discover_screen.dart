@@ -152,8 +152,6 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         debugPrint('Shooting stars load failed: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
-      if (!mounted) return;
-      setState(() => _starLoadFailed = true);
     }
   }
 
