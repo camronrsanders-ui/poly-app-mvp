@@ -21,6 +21,7 @@ import {
 import {HttpsError, onCall} from 'firebase-functions/v2/https';
 
 import {assertActiveCompliantMember} from './account_compliance';
+import {notifyGroupInvite} from './push_notifications';
 
 import {
   GROUP_MESSAGES_MAX_PAGE,
@@ -845,6 +846,18 @@ export const createGroupChat = onCall(
     }
     await batch.commit();
 
+    // The invitations have committed; tell each invitee (X7). The
+    // notify wrapper applies every send-time gate itself and never
+    // throws, so a push failure cannot fail the group creation.
+    for (const [index, inviteeUid] of inviteeUids.entries()) {
+      await notifyGroupInvite(db, {
+        inviterUid: uid,
+        inviteeUid,
+        groupId,
+        inviteId: inviteIds[index],
+      });
+    }
+
     return {groupId, inviteIds};
   },
 );
@@ -1057,6 +1070,16 @@ export const inviteToGroupChat = onCall(
       ...buildGroupChatInviteDoc(groupId, uid, inviteeUid),
       createdAt: FieldValue.serverTimestamp(),
       respondedAt: null,
+    });
+
+    // The invitation has committed; tell the invitee (X7). The
+    // notify wrapper applies every send-time gate itself and never
+    // throws, so a push failure cannot fail the invite.
+    await notifyGroupInvite(db, {
+      inviterUid: uid,
+      inviteeUid,
+      groupId,
+      inviteId,
     });
 
     return {inviteId};

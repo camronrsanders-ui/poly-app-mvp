@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 
 import '../config/feature_flags.dart';
 import '../services/circle_membership_service.dart';
 import '../services/message_state_service.dart';
+import '../services/push_notification_router.dart';
+import '../services/push_notification_service.dart';
 import '../widgets/learn_entry_button.dart';
 import '../widgets/orbit_night_sky.dart';
 import '../widgets/safety_entry_button.dart';
@@ -12,6 +15,7 @@ import 'circle/my_circle_screen.dart';
 import 'discover/discover_screen.dart';
 import 'learn/learn_screen.dart';
 import 'messages/messages_screen.dart';
+import 'profile/past_connections_screen.dart';
 import 'profile/self_profile_screen.dart';
 import 'safety/safety_center_screen.dart';
 
@@ -26,6 +30,8 @@ typedef MainShellInvitationCountLoader = Future<int> Function();
 
 typedef MainShellPresenceHeartbeat = Future<void> Function();
 
+typedef MainShellPushRouteHandler = void Function(PushNotificationRoute route);
+
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -34,11 +40,22 @@ class MainShell extends StatefulWidget {
     this.loadInvitationCount,
     this.initialRoute,
     this.presenceHeartbeat,
+    this.pushService,
+    this.onPushRoute,
   });
 
   final MainShellPageBuilder? pageBuilder;
   final MainShellSafetyAction? openSafety;
   final MainShellInvitationCountLoader? loadInvitationCount;
+
+  /// Push notifications (X7) seams. Production constructs a default
+  /// [PushNotificationService]; tests inject one (or leave both seams
+  /// null with a page builder, which disables push wiring — an
+  /// injected page builder stands in for the whole backend).
+  final PushNotificationService? pushService;
+
+  /// Observes each resolved push route instead of navigating (tests).
+  final MainShellPushRouteHandler? onPushRoute;
 
   /// Cycle 4 §4.1 foreground heartbeat seam. Production defaults to
   /// [MessageStateService.touchPresence]; tests inject a counter (or
@@ -78,6 +95,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   Timer? _presenceTimer;
   bool _appForegrounded = true;
 
+  StreamSubscription<RemoteMessage>? _pushOpenedSubscription;
+
   static const _titles = [
     'Discover',
     'My Circle',
@@ -91,6 +110,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   bool get _heartbeatEnabled =>
       widget.presenceHeartbeat != null || widget.pageBuilder == null;
 
+  /// Push wiring follows the same rule as heartbeats: live in
+  /// production (or when a service is injected), absent when an
+  /// injected page builder stands in for the backend.
+  bool get _pushEnabled =>
+      widget.pushService != null || widget.pageBuilder == null;
+
   @override
   void initState() {
     super.initState();
@@ -98,6 +123,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     _pages = List<Widget?>.filled(_titles.length, null, growable: false);
     _pages[_index] = _buildPage(_index);
     _refreshInvitationCount();
+    if (_pushEnabled) _initPush();
     if (_heartbeatEnabled) {
       WidgetsBinding.instance.addObserver(this);
       _touchPresence();
@@ -115,8 +141,55 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _presenceTimer?.cancel();
+    _pushOpenedSubscription?.cancel();
     if (_heartbeatEnabled) WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// Push wiring (X7). Startup NEVER prompts for permission: the
+  /// token syncs only when the member already granted it (they grant
+  /// it from the notifications settings screen), token rotations keep
+  /// the server record current, and taps — background or terminated —
+  /// resolve through the routing table. Foreground arrivals need no
+  /// handling here: the in-app banners already surface these events
+  /// while the member is looking at the app, and push complements
+  /// them rather than duplicating them.
+  void _initPush() {
+    final service = widget.pushService ?? PushNotificationService();
+    unawaited(service.syncTokenIfPermitted());
+    try {
+      service.startTokenRefreshSync();
+    } catch (_) {
+      // Token refresh is additive; startup proceeds without it.
+    }
+    _pushOpenedSubscription =
+        FirebaseMessaging.onMessageOpenedApp.listen(_handlePushMessage);
+    unawaited(() async {
+      try {
+        final initial = await service.initialMessage();
+        if (initial != null) _handlePushMessage(initial);
+      } catch (_) {
+        // A failed initial-message read only means no deep link.
+      }
+    }());
+  }
+
+  void _handlePushMessage(RemoteMessage message) {
+    final route = routeForPushData(message.data);
+    if (route == null) return;
+    final injected = widget.onPushRoute;
+    if (injected != null) {
+      injected(route);
+      return;
+    }
+    if (!mounted) return;
+    _selectTab(route.tabIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (route.openPastConnections) {
+        unawaited(openPastConnectionsRoute(context));
+      }
+    });
   }
 
   @override

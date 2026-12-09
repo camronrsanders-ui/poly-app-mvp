@@ -9,6 +9,7 @@ import {loadCallerTierLimits} from './entitlement_limits';
 import {resolveTierLimits} from './monetization_entitlements';
 import {pairIdFor} from './past_connection_fields';
 import {canViewOwnerProfile} from './profile_access';
+import {notifyShootingStarReceived} from './push_notifications';
 import {toProfileView} from './profile_view_fields';
 import {
   SHOOTING_STAR_INBOX_PAGE_SIZE,
@@ -323,6 +324,11 @@ export const sendShootingStar = onCall(
       const after = shootingStarQuotaVerdict(nextSentList, allowance, nowMs);
       return {expiresAtMs, nextFreeStarAtMs: after.nextFreeStarAtMs};
     });
+
+    // The star has committed; tell the recipient (X7). The notify
+    // wrapper applies every send-time gate itself and never throws,
+    // so a push failure cannot fail the send that already succeeded.
+    await notifyShootingStarReceived(db, {fromUid: uid, toUid, starId: pair});
 
     return {
       sent: true,
