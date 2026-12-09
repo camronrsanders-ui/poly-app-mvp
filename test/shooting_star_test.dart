@@ -7,6 +7,7 @@ import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/shooting_star_service.dart';
 import 'package:polycircle/widgets/shooting_star_flight.dart';
+import 'package:polycircle/widgets/shooting_star_mark.dart';
 
 Map<String, dynamic> _profile(int index) => {
       'uid': 'profile-$index',
@@ -699,5 +700,344 @@ void main() {
     expect(find.text("Couldn't load star options"), findsNothing);
     expect(find.byKey(const ValueKey('profile-shoot-star')), findsOneWidget);
     expect(find.text('Send a Shooting Star'), findsOneWidget);
+  });
+
+  // ── The founder mix (2026-12-09): the feature wears the
+  // Starlight Glint on every everyday surface, never the stock
+  // Material star glyph ──
+
+  testWidgets('the send action wears the Glint when available',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(_inbox());
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(
+      find.descendant(of: button, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+    expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
+  });
+
+  testWidgets('the send action wears the Glint when pending',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(
+        sent: const [
+          ShootingStarSent(
+            toUid: 'profile-0',
+            displayName: 'Profile 0',
+            state: ShootingStarSentState.pending,
+            createdAtMs: 1000,
+            expiresAtMs: 2000,
+          ),
+        ],
+        sentInWindow: 1,
+        nextFreeStarAtMs: 1797000000000,
+      ),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(find.text('Shooting star sent'), findsOneWidget);
+    expect(
+      find.descendant(of: button, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets('the send action wears the Glint when spent', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(sentInWindow: 1, nextFreeStarAtMs: 1797000000000),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(
+      find.descendant(of: button, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets('the received banner wears the Glint', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('discover-shooting-stars-banner'));
+    expect(banner, findsOneWidget);
+    expect(
+      find.descendant(of: banner, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets('the review Connect action wears the Glint', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(
+      _inbox(received: [_receivedStar()]),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: ShootingStarReviewScreen(
+          star: _receivedStar(),
+          repository: stars,
+          loadVisiblePhotos: (_) async => const [],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final connect = find.byKey(const ValueKey('shooting-star-connect'));
+    expect(
+      find.descendant(of: connect, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets('the profile star button wears the Glint when available',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async =>
+              const ShootingStarAvailability(
+            state: ShootingStarButtonState.available,
+            nextFreeStarAtMs: null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('profile-shoot-star'));
+    await tester.scrollUntilVisible(button, 200);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: button, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets('the profile star button wears the Glint when spent',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async =>
+              const ShootingStarAvailability(
+            state: ShootingStarButtonState.spent,
+            nextFreeStarAtMs: 1797000000000,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('profile-shoot-star'));
+    await tester.scrollUntilVisible(button, 200);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: button, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'both load-error stand-ins wear the muted Glint, not the '
+      'outline glyph', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FlakyShootingStarRepository(_inbox());
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    final discoverError =
+        find.byKey(const ValueKey('discovery-shoot-star-load-error'));
+    expect(discoverError, findsOneWidget);
+    expect(
+      find.descendant(
+        of: discoverError,
+        matching: find.byType(ShootingStarGlint),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async =>
+              throw StateError('Star options unavailable.'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final profileError =
+        find.byKey(const ValueKey('profile-shoot-star-load-error'));
+    expect(profileError, findsOneWidget);
+    expect(
+      find.descendant(
+        of: profileError,
+        matching: find.byType(ShootingStarGlint),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'the arrival runs approach, bloom, then settles on the Glint',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: ShootingStarFlight()),
+      ),
+    );
+    await tester.pump();
+
+    final painterFinder = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint &&
+          widget.painter != null &&
+          widget.painter.runtimeType.toString() == '_ShootingStarPainter',
+    );
+    expect(painterFinder, findsOneWidget);
+    dynamic painter() =>
+        tester.widget<CustomPaint>(painterFinder).painter as dynamic;
+
+    // Approach: the comet is diving; no bloom, no glint yet.
+    expect(painter().phase.toString(), 'ShootingStarFlightPhase.approach');
+    expect(painter().bloomEnvelope as double, 0);
+    expect(painter().settleGlintOpacity as double, 0);
+
+    // 900 ms in: the comet has landed and the supernova is blooming.
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(painter().phase.toString(), 'ShootingStarFlightPhase.bloom');
+    expect(painter().bloomEnvelope as double, greaterThan(0.5));
+    expect(painter().settleGlintOpacity as double, 0);
+
+    // 1600 ms in: the bloom is decaying and the Glint has arrived.
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(painter().phase.toString(), 'ShootingStarFlightPhase.settle');
+    expect(painter().settleGlintOpacity as double, 1);
+
+    // The end state persists: the settled Glint stays in the sky.
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(painter().progress as double, 1);
+    expect(painter().phase.toString(), 'ShootingStarFlightPhase.settle');
+    expect(painter().settleGlintOpacity as double, 1);
+  });
+
+  testWidgets('reduced motion badge holds the Glint, not the stock glyph',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: const Scaffold(body: ShootingStarFlight()),
+      ),
+    );
+    await tester.pump();
+
+    final badge = find.byKey(const ValueKey('shooting-star-static-badge'));
+    expect(badge, findsOneWidget);
+    expect(
+      find.descendant(of: badge, matching: find.byType(ShootingStarGlint)),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.star_rounded), findsNothing);
   });
 }

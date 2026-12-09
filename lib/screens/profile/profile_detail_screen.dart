@@ -11,6 +11,7 @@ import '../../services/profile_views_service.dart';
 import '../../services/safety_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/shooting_star_mark.dart';
 import '../../widgets/sky_app_bar.dart';
 import '../../widgets/why_our_worlds_cross.dart';
 import '../messages/chat_screen.dart';
@@ -304,7 +305,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     return OutlinedButton.icon(
       key: const ValueKey('profile-shoot-star'),
       onPressed: enabled ? _shootStar : null,
-      icon: const Icon(Icons.star_rounded, size: 18),
+      icon: ShootingStarGlint(size: 18, opacity: enabled ? 1 : 0.38),
       label: Text(label),
     );
   }
@@ -317,7 +318,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     return Row(
       key: const ValueKey('profile-shoot-star-load-error'),
       children: [
-        const Icon(Icons.star_outline_rounded, size: 16),
+        const ShootingStarGlint(size: 16, muted: true),
         const SizedBox(width: 7),
         const Expanded(
           child: Text("Couldn't load star options"),
