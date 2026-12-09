@@ -87,6 +87,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Future<void> _photoLoadTail = Future<void>.value();
   ShootingStarRepository? _starRepository;
   ShootingStarInbox? _starInbox;
+  bool _starLoadFailed = false;
   List<Map<String, dynamic>> _profiles = const [];
   String? _nextCursor;
   int _distanceMiles = defaultDiscoverDistanceMiles;
@@ -133,20 +134,26 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   ShootingStarRepository get _stars => _starRepository ??=
       widget.shootingStarRepository ?? ShootingStarService();
 
-  /// Loads the shooting-star inbox (received stars + quota). Any
-  /// failure hides the star affordances for this entry: the banner
-  /// disappears and the send action is not offered, rather than
-  /// showing a state the server has not confirmed.
+  /// Loads the shooting-star inbox (received stars + quota). A
+  /// failure is never silent: the banner still hides (there is
+  /// nothing confirmed to announce), but the focus panel swaps the
+  /// send action for a small retryable "Couldn't load star options"
+  /// note rather than the feature vanishing without a trace.
   Future<void> _loadShootingStars() async {
     try {
       final inbox = await _stars.loadInbox();
       if (!mounted) return;
-      setState(() => _starInbox = inbox);
+      setState(() {
+        _starInbox = inbox;
+        _starLoadFailed = false;
+      });
     } catch (error, stackTrace) {
       if (kDebugMode) {
         debugPrint('Shooting stars load failed: $error');
         debugPrintStack(stackTrace: stackTrace);
       }
+      if (!mounted) return;
+      setState(() => _starLoadFailed = true);
     }
   }
 
@@ -1057,6 +1064,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   onShootStar: _starInbox == null ? null : _shootStar,
                   shootingStarStateFor: _shootingStarStateFor,
                   nextFreeStarLabel: _nextFreeStarLabel,
+                  shootingStarLoadFailed: _starLoadFailed,
+                  onRetryShootingStars: () => unawaited(_loadShootingStars()),
                   isActing: (uid) => _actingOn.contains(uid),
                   onFocusChanged: _focusChanged,
                   onRequestMore: () => unawaited(_prefetchNextPage()),

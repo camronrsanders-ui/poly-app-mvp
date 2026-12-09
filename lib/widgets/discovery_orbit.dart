@@ -151,6 +151,8 @@ class DiscoveryOrbit extends StatefulWidget {
     this.onShootStar,
     this.shootingStarStateFor,
     this.nextFreeStarLabel,
+    this.shootingStarLoadFailed = false,
+    this.onRetryShootingStars,
   });
 
   final List<Map<String, dynamic>> profiles;
@@ -187,6 +189,17 @@ class DiscoveryOrbit extends StatefulWidget {
   /// Preformatted label like 'Dec 15' for when the next free star
   /// returns, shown on the spent state.
   final String? nextFreeStarLabel;
+
+  /// True when the star inbox failed to load. The focus panel then
+  /// shows a small retryable "Couldn't load star options" note where
+  /// the send action would sit, instead of the feature silently
+  /// vanishing. Ignored while [onShootStar] is provided (a loaded
+  /// inbox always wins over a stale failure flag).
+  final bool shootingStarLoadFailed;
+
+  /// Retries the star inbox load; wired to the Retry button of the
+  /// load-failed note in the focus panel.
+  final VoidCallback? onRetryShootingStars;
 
   @override
   State<DiscoveryOrbit> createState() => _DiscoveryOrbitState();
@@ -1033,6 +1046,35 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     );
   }
 
+  /// The calm, retryable stand-in for the Shooting Star action when
+  /// the star inbox could not be loaded. The feature is never silently
+  /// absent: the panel says what happened and offers the retry in the
+  /// same spot the send action occupies.
+  Widget _shootingStarLoadError() {
+    return Row(
+      key: const ValueKey('discovery-shoot-star-load-error'),
+      children: [
+        const Icon(
+          Icons.star_outline_rounded,
+          size: 16,
+          color: Color(0xFFCFC2DB),
+        ),
+        const SizedBox(width: 7),
+        const Expanded(
+          child: Text(
+            "Couldn't load star options",
+            style: TextStyle(color: Color(0xFFCFC2DB), fontSize: 13),
+          ),
+        ),
+        TextButton(
+          key: const ValueKey('discovery-shoot-star-retry'),
+          onPressed: widget.onRetryShootingStars,
+          child: const Text('Retry'),
+        ),
+      ],
+    );
+  }
+
   Widget _selectedCard() {
     final profile = widget.profiles[_selectedIndex];
     final uid = profile['uid']?.toString() ?? '';
@@ -1209,6 +1251,13 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                 ),
               ],
               const SizedBox(height: 13),
+              if (widget.onShootStar != null) ...[
+                _shootingStarAction(profile, uid, acting),
+                const SizedBox(height: 9),
+              ] else if (widget.shootingStarLoadFailed) ...[
+                _shootingStarLoadError(),
+                const SizedBox(height: 9),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -1235,10 +1284,6 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
                   label: const Text('Enter their profile world'),
                 ),
               ),
-              if (widget.onShootStar != null) ...[
-                const SizedBox(height: 9),
-                _shootingStarAction(profile, uid, acting),
-              ],
               const SizedBox(height: 9),
               Row(
                 children: [
