@@ -149,6 +149,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _startLoad() async {
+    // Photo URLs are short-lived — the backend signs them for 120
+    // seconds — so each list load re-resolves row faces instead of
+    // keeping a previous load's URLs for the life of the screen.
+    // That is the same lifetime the new-message picker's per-open
+    // photo cache has.
+    _rowPhotoFutures.clear();
     final conversations = await _loadConversations();
     // Presence never blocks the list: the rows render first, and the
     // "Active now" lines land when the projection returns.
@@ -203,9 +209,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   /// Photo lookups for one-to-one conversation rows, keyed by the
-  /// other member's uid and cached for the life of this screen: the
-  /// new-message picker resolves faces through the same loader, and
-  /// a list refresh never refetches a face it already asked for.
+  /// other member's uid and cached across the rebuilds of one list
+  /// load: the new-message picker resolves faces through the same
+  /// loader, and a rebuild never refetches a face the current load
+  /// already asked for. [_startLoad] clears the cache on every
+  /// load, because the photo URLs it holds expire quickly.
   final Map<String, Future<List<VisibleProfilePhoto>>> _rowPhotoFutures = {};
 
   Future<List<VisibleProfilePhoto>> _photosFor(String uid) {

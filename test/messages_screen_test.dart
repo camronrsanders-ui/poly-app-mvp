@@ -503,6 +503,47 @@ void main() {
   );
 
   testWidgets(
+    'refreshing the conversation list re-resolves row photos',
+    (tester) async {
+      final photoRequests = <String>[];
+
+      await pumpMessages(
+        tester,
+        loadConnections: () async => [
+          conversation(
+            uid: 'alex',
+            name: 'Alex',
+            conversationId: 'chat-alex',
+            lastMessageAtMs: 100,
+          ),
+        ],
+        loadBlockedUsers: () async => const <Map<String, dynamic>>[],
+        loadVisiblePhotos: (ownerUid) async {
+          photoRequests.add(ownerUid);
+          return [
+            VisibleProfilePhoto(
+              photoId: 'photo-alex',
+              url: Uri.parse('https://example.com/alex.jpg'),
+            ),
+          ];
+        },
+      );
+
+      expect(photoRequests, ['alex']);
+
+      // Pull to refresh. The reload must not reuse the first load's
+      // photo lookup: the backend signs photo URLs for 120 seconds,
+      // so a cached lookup would leave the row holding a dead URL.
+      await tester.drag(find.byType(ListView), const Offset(0, 500));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(photoRequests, ['alex', 'alex']);
+    },
+  );
+
+  testWidgets(
     'group conversation rows never look up a photo',
     (tester) async {
       final photoRequests = <String>[];
