@@ -92,6 +92,13 @@ class _FakeAuthPlatform extends FirebaseAuthPlatform {
 
   @override
   FirebaseAuthPlatform delegateFor({required FirebaseApp app}) => this;
+
+  @override
+  FirebaseAuthPlatform setInitialValues({
+    InternalUserDetails? currentUser,
+    String? languageCode,
+  }) =>
+      this;
 }
 
 /// A callable platform stub whose reply each test controls.
