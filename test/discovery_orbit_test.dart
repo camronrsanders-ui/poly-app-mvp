@@ -47,10 +47,14 @@ DiscoveryOrbit _orbit({
   bool hasMoreProfiles = false,
   bool loadingMore = false,
   ValueChanged<Map<String, dynamic>>? onShootStar,
+  bool shootingStarLoadFailed = false,
+  VoidCallback? onRetryShootingStars,
 }) {
   return DiscoveryOrbit(
     profiles: profiles,
     onShootStar: onShootStar,
+    shootingStarLoadFailed: shootingStarLoadFailed,
+    onRetryShootingStars: onRetryShootingStars,
     imageBuilder: (uid) => ColoredBox(
       key: ValueKey('image-$uid'),
       color: Colors.blue,
@@ -1145,5 +1149,40 @@ void main() {
       expect(find.text('Profile 0, 20'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  });
+  testWidgets(
+      'a failed star load takes precedence over a stale send action '
+      'in the focus panel', (tester) async {
+    var retries = 0;
+    await tester.pumpWidget(
+      _testApp(
+        _orbit(
+          profiles: _profiles(2),
+          onShootStar: (_) {},
+          shootingStarLoadFailed: true,
+          onRetryShootingStars: () => retries++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // A send callback IS provided (an inbox loaded earlier), but the
+    // latest load failed: its quota state is unverified, so the
+    // panel must not offer the star — the retryable note takes the
+    // action's place until a load succeeds again.
+    expect(find.byKey(const ValueKey('discovery-shoot-star')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('discovery-shoot-star-load-error')),
+      findsOneWidget,
+    );
+    expect(find.text("Couldn't load star options"), findsOneWidget);
+
+    final retry = find.byKey(const ValueKey('discovery-shoot-star-retry'));
+    expect(retry, findsOneWidget);
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retries, 1);
   });
 }

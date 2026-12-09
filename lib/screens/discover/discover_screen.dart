@@ -140,6 +140,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   /// nothing confirmed to announce), but the focus panel swaps the
   /// send action for a small retryable "Couldn't load star options"
   /// note rather than the feature vanishing without a trace.
+  ///
+  /// A failure after an earlier success is no different: from that
+  /// moment the earlier inbox's quota state is unverified, so the
+  /// send action is withdrawn (see the DiscoveryOrbit construction)
+  /// and the note takes its place until a load succeeds again.
+  /// Confirmed state is never rewritten — a star that truly sent
+  /// stays in the inbox; only the offer to send another one waits
+  /// for re-verification.
   Future<void> _loadShootingStars() async {
     try {
       final inbox = await _stars.loadInbox();
@@ -1057,7 +1065,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   onViewProfile: _viewProfile,
                   onLike: _like,
                   onPass: _pass,
-                  onShootStar: _starInbox == null ? null : _shootStar,
+                  onShootStar: (_starInbox == null || _starLoadFailed)
+                      ? null
+                      : _shootStar,
                   shootingStarStateFor: _shootingStarStateFor,
                   nextFreeStarLabel: _nextFreeStarLabel,
                   shootingStarLoadFailed: _starLoadFailed,
