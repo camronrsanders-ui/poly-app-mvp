@@ -25,6 +25,8 @@ import {
   loadCallerTierLimits,
 } from './entitlement_limits';
 
+import {notifyCircleInvite} from './push_notifications';
+
 function requireUid(
   auth: {uid: string} | undefined,
 ): string {
@@ -538,6 +540,16 @@ export const inviteCircleMember = onCall(
         });
       },
     );
+
+    // The invitation has committed; tell the invitee (X7). The
+    // notify wrapper applies every send-time gate itself and never
+    // throws, so a push failure cannot fail the invite.
+    await notifyCircleInvite(db, {
+      inviterUid,
+      inviteeUid,
+      circleId: circleIdValue,
+      inviteId: invitationRef.id,
+    });
 
     return {
       invited: true,

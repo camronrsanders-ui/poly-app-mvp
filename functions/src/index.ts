@@ -31,6 +31,10 @@ import {
   uniqueDiscoverCandidateUids,
 } from './discovery_pagination';
 import {toProfileView} from './profile_view_fields';
+import {
+  normalizePushTokenRecords,
+  pushTokenOwnerDocId,
+} from './push_notification_fields';
 
 initializeApp();
 
@@ -767,7 +771,7 @@ export const deleteMyAccount = onCall(
         requestsTo, preferencesAsRecipient, preferencesAsRequester, reportsFrom,
         reportsAgainst, profileMedia,
         discoverSessionsContainingMember, endedConnections, shootingStars,
-        profileViewsAsOwner, profileViewsAsViewer,
+        profileViewsAsOwner, profileViewsAsViewer, pushTokenDoc,
       ] = await Promise.all([
         db.collection('relationship_cards').where('ownerUid', '==', uid).get(),
         db.collection('likes').where('fromUid', '==', uid).get(),
@@ -797,6 +801,7 @@ export const deleteMyAccount = onCall(
         db.collection('shooting_stars').where('participantUids', 'array-contains', uid).get(),
         db.collection('profile_views').where('ownerUid', '==', uid).get(),
         db.collection('profile_views').where('viewerUid', '==', uid).get(),
+        db.collection('push_tokens').doc(uid).get(),
       ]);
 
       const writer = db.bulkWriter();
@@ -868,6 +873,25 @@ export const deleteMyAccount = onCall(
       // delivery/read state outlives the account either.
       writer.delete(db.collection('messaging_settings').doc(uid));
       writer.delete(db.collection('presence_heartbeats').doc(uid));
+      // Push notification state (X7) dies with the account too: the
+      // member's device tokens must never outlive the account (a
+      // deleted member's devices would otherwise keep receiving
+      // sends addressed to a recycled uid), and neither may their
+      // per-category preferences.
+      writer.delete(db.collection('push_tokens').doc(uid));
+      writer.delete(db.collection('push_notification_settings').doc(uid));
+      // The token -> account bindings (X7 exclusive ownership) for
+      // every token this account held die too, so a stale binding can
+      // never point at a deleted account.
+      for (const record of normalizePushTokenRecords(
+        pushTokenDoc.exists ? pushTokenDoc.get('tokens') : null,
+      )) {
+        writer.delete(
+          db.collection('push_token_owners').doc(
+            pushTokenOwnerDocId(record.token),
+          ),
+        );
+      }
       // The who-viewed sharing setting (P10) is the same class of
       // backend-only privacy state and dies with the account too.
       writer.delete(db.collection('profile_view_settings').doc(uid));
@@ -938,6 +962,8 @@ export const deleteMyAccount = onCall(
         'past_connections_list', 'past_pass_return', 'past_pass_dismiss',
         'past_reconnect_request', 'past_reconnect_respond', 'past_ended_dismiss',
         'shooting_star_send', 'shooting_star_respond', 'shooting_stars_list',
+        'push_token_register', 'push_token_unregister',
+        'push_settings_get', 'push_settings_update',
         'group_list_conversations', 'group_list_circle_messages',
         'group_send_circle_message',
       ]) {

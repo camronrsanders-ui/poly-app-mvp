@@ -170,6 +170,18 @@ String _fullDate(DateTime? value) {
   return '${_monthNames[value.month - 1]} ${value.day}, ${value.year}';
 }
 
+/// Pushes the Past Connections surface onto [context]'s navigator.
+/// Shared by the Profile entry and the push-notification deep link
+/// for reconnection requests (X7), so both land in exactly the same
+/// place.
+Future<void> openPastConnectionsRoute(BuildContext context) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => const PastConnectionsScreen(),
+    ),
+  );
+}
+
 /// Past Connections (spec §5b.3–§5b.5): the owner-private Profile
 /// surface holding the Passed group and the Ended connections group.
 /// Blocked people never appear here — the callable excludes them.
