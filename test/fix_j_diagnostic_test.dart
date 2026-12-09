@@ -104,8 +104,7 @@ String snap(WidgetTester tester, String label, List<String> ids) {
   );
   final orbitSize =
       orbit.evaluate().isEmpty ? 'none' : '${tester.getSize(orbit.first)}';
-  final scroll =
-      find.byType(SingleChildScrollView).evaluate().isNotEmpty;
+  final scroll = find.byType(SingleChildScrollView).evaluate().isNotEmpty;
   final parts = <String>[];
   for (final id in ids) {
     final portrait = find.descendant(
