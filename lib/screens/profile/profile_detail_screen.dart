@@ -929,7 +929,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             if (_starAvailability != null) ...[
               const SizedBox(height: 12),
               _shootingStarButton(),
-            ] else if (_starLoadFailed) ...[
+            ] else if (_starLoadFailed && _starAvailability != null) ...[
               const SizedBox(height: 12),
               _shootingStarLoadError(),
             ],
