@@ -929,4 +929,114 @@ void main() {
       expect(find.text('five'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'circle: a sender filtered out of a quiet refresh loses their '
+    'paged-in messages too',
+    (tester) async {
+      var loads = 0;
+      await _pumpCircle(
+        tester,
+        loader: (_) async {
+          loads++;
+          if (loads == 1) {
+            return _circleThread(
+              [
+                _msg('m5', 'alice', 'five', 5000),
+                _msg('m4', 'bailey', 'four', 4000),
+              ],
+              hasMore: true,
+              nextBeforeMs: 4000,
+              nextBeforeId: 'm4',
+            );
+          }
+          // A block landed in either direction from another
+          // session: the server now filters Bailey out, and nothing
+          // newer arrived in the same interval.
+          return _circleThread(
+            [_msg('m5', 'alice', 'five', 5000)],
+            hasMore: true,
+            nextBeforeMs: 5000,
+            nextBeforeId: 'm5',
+          );
+        },
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          return _circleThread(
+            [
+              _msg('m3', 'bailey', 'three', 3000),
+              _msg('m2', 'alice', 'two', 2000),
+            ],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+      expect(find.text('three'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pumpAndSettle();
+
+      // Bailey's messages are gone from the head AND from paged
+      // history; Alice's paged message stays.
+      expect(find.text('four'), findsNothing);
+      expect(find.text('three'), findsNothing);
+      expect(find.text('five'), findsOneWidget);
+      expect(find.text('two'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'circle: a fully filtered page auto-advances to visible history',
+    (tester) async {
+      var pageCalls = 0;
+      await _pumpCircle(
+        tester,
+        loader: (_) async => _circleThread(
+          [_msg('m9', 'bailey', 'nine', 9000)],
+          hasMore: true,
+          nextBeforeMs: 9000,
+          nextBeforeId: 'm9',
+        ),
+        pageLoader: (
+          _, {
+          int? beforeMs,
+          int? beforeSec,
+          int? beforeNanos,
+          String? beforeId,
+        }) async {
+          pageCalls++;
+          if (pageCalls == 1) {
+            // Everything on this page filtered out server-side
+            // (blocked sender / pre-join): empty, but the raw
+            // cursor advanced and history remains.
+            return _circleThread(
+              const [],
+              hasMore: true,
+              nextBeforeMs: 5000,
+              nextBeforeId: 'm5',
+            );
+          }
+          return _circleThread(
+            [_msg('m2', 'bailey', 'two', 2000)],
+            hasMore: false,
+          );
+        },
+      );
+
+      await tester.tap(find.text('Load earlier messages'));
+      await tester.pumpAndSettle();
+
+      expect(pageCalls, 2);
+      expect(find.text('two'), findsOneWidget);
+      expect(find.text('Load earlier messages'), findsNothing);
+    },
+  );
 }
