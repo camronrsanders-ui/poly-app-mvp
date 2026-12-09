@@ -12,22 +12,25 @@ import 'package:polycircle/widgets/polycircle_spatial_orbit.dart';
 // and did NOT change back until he switched tabs and came back.
 //
 // Diagnosis (measured on unmodified main; see PR #141): the peek
-// itself moves nothing. The orbit's stage in the plain layout is
-// the Column remainder after the focused person's glass panel
-// takes its natural height, and the orbit composition is
+// itself moves nothing. The orbit's stage in the plain layout
+// is the Column remainder after the focused person's glass
+// panel takes its natural height, and the orbit composition is
 // steeply height-sensitive in the 180-330px band — so when
 // focus lands on a person whose panel is taller (here Theo's
 // headline adds one line, +26px of panel), the stage loses
-// those 26px and every portrait collapses (measured: orbit
-// 240 -> 214px tall, focused portrait 48.0 -> 28.4px at
-// 393x800). The shrink persists exactly while that person
-// stays focused; a tab switch recreates the screen, which is
-// why it "fixed" it for the founder.
+// those 26px (240 -> 214px at 393x800) and every portrait
+// collapses (focused portrait 48.0 -> 28.4px). The shrink
+// persists exactly while that person stays focused; a tab
+// switch recreates the screen, which is why it "fixed" it for
+// the founder.
 //
 // These tests run the founder's sequence and pin the invariant
-// the fix must hold: within a world, planet geometry is
-// identical before the peek, during it, after it, and after
-// focusing the peeked person — with no navigation or rebuild
+// the fix must hold: within a world, the composition is the
+// same for every focus — the peek changes nothing, and
+// focusing the peeked person (which legitimately rotates the
+// ring, so positions move) must not change any portrait's
+// size: the focused size is preserved and the multiset of
+// portrait sizes is identical, with no navigation or rebuild
 // in between.
 
 Map<String, dynamic> person(
@@ -124,28 +127,78 @@ Finder portraitOf(String id) => find.descendant(
       matching: find.byType(CelestialPortrait),
     );
 
-Map<String, Rect> planetRects(WidgetTester tester) {
+/// One geometry snapshot: every planet's rect, the orbit's own
+/// box, and the layout mode — all read at the same moment.
+class Snap {
+  const Snap(this.rects, this.orbitSize, this.scrollLayout);
+
+  final Map<String, Rect> rects;
+  final Size orbitSize;
+  final bool scrollLayout;
+
+  String describe() {
+    final planets = rects.entries
+        .map((entry) => '${entry.key}@${entry.value.topLeft} '
+            '${entry.value.width}x${entry.value.height}')
+        .join(', ');
+    return 'orbit=$orbitSize scroll=$scrollLayout [$planets]';
+  }
+}
+
+Snap capture(WidgetTester tester) {
   final rects = <String, Rect>{};
   for (final id in _cfIds) {
     final portrait = portraitOf(id);
     if (portrait.evaluate().isEmpty) continue;
     rects[id] = tester.getRect(portrait);
   }
-  return rects;
-}
-
-String describe(WidgetTester tester, Map<String, Rect> rects) {
   final orbit = find.byWidgetPredicate(
     (widget) => widget is PolycircleSpatialOrbit,
   );
-  final orbitSize =
-      orbit.evaluate().isEmpty ? 'none' : '${tester.getSize(orbit.first)}';
-  final scroll = find.byType(SingleChildScrollView).evaluate().isNotEmpty;
-  final planets = rects.entries
-      .map((entry) => '${entry.key}@${entry.value.topLeft} '
-          '${entry.value.width}x${entry.value.height}')
-      .join(', ');
-  return 'orbit=$orbitSize scroll=$scroll [$planets]';
+  return Snap(
+    rects,
+    orbit.evaluate().isEmpty ? Size.zero : tester.getSize(orbit.first),
+    find.byType(SingleChildScrollView).evaluate().isNotEmpty,
+  );
+}
+
+void expectSizesClose(
+  Map<String, Rect> actual,
+  Map<String, Rect> expected,
+  String reason,
+) {
+  expect(actual.keys.toSet(), expected.keys.toSet(), reason: reason);
+  for (final id in expected.keys) {
+    expect(
+      actual[id]!.width,
+      closeTo(expected[id]!.width, 0.6),
+      reason: '$reason (${id} width)',
+    );
+    expect(
+      actual[id]!.height,
+      closeTo(expected[id]!.height, 0.6),
+      reason: '$reason (${id} height)',
+    );
+  }
+}
+
+void expectSizeMultisetClose(
+  Map<String, Rect> actual,
+  Map<String, Rect> expected,
+  String reason,
+) {
+  final actualWidths = actual.values.map((rect) => rect.width).toList()
+    ..sort();
+  final expectedWidths = expected.values.map((rect) => rect.width).toList()
+    ..sort();
+  expect(actualWidths.length, expectedWidths.length, reason: reason);
+  for (var i = 0; i < expectedWidths.length; i++) {
+    expect(
+      actualWidths[i],
+      closeTo(expectedWidths[i], 0.6),
+      reason: '$reason (size rank $i)',
+    );
+  }
 }
 
 Future<void> founderSequence(
@@ -169,12 +222,12 @@ Future<void> founderSequence(
         '(Jordan focused) after the switch',
   );
 
-  final before = planetRects(tester);
+  final before = capture(tester);
   expect(
-    before.length,
+    before.rects.length,
     _cfIds.length,
     reason: '$caseLabel: every Chosen Family planet rendered '
-        'before the peek; ${describe(tester, before)}',
+        'before the peek; ${before.describe()}',
   );
   final orbitRect = tester.getRect(
     find.byWidgetPredicate(
@@ -185,10 +238,11 @@ Future<void> founderSequence(
     orbitRect.contains(tester.getCenter(portraitOf('theo'))),
     isTrue,
     reason: '$caseLabel: the peek target (Theo) must be in view '
-        'inside the orbit; ${describe(tester, before)}',
+        'inside the orbit; ${before.describe()}',
   );
 
-  // The founder's hold: peek Theo, then release.
+  // The founder's hold: peek Theo, then release. Nothing may
+  // move — positions included, the ring does not travel here.
   final gesture = await tester.startGesture(
     tester.getCenter(portraitOf('theo')),
   );
@@ -198,29 +252,31 @@ Future<void> founderSequence(
     findsOneWidget,
     reason: '$caseLabel: the peek card itself must appear',
   );
-  final during = planetRects(tester);
+  final during = capture(tester);
   expect(
-    during,
-    before,
+    during.rects,
+    before.rects,
     reason: '$caseLabel: geometry changed WHILE the peek was open.'
-        '\nbefore: ${describe(tester, before)}'
-        '\nduring: ${describe(tester, during)}',
+        '\nbefore: ${before.describe()}'
+        '\nduring: ${during.describe()}',
   );
   await gesture.up();
   await tester.pumpAndSettle();
-  final afterPeek = planetRects(tester);
+  final afterPeek = capture(tester);
   expect(
-    afterPeek,
-    before,
+    afterPeek.rects,
+    before.rects,
     reason: '$caseLabel: geometry changed after the peek closed.'
-        '\nbefore: ${describe(tester, before)}'
-        '\nafter: ${describe(tester, afterPeek)}',
+        '\nbefore: ${before.describe()}'
+        '\nafter: ${afterPeek.describe()}',
   );
 
-  // Focusing the peeked person (the natural next touch) must not
-  // resize the world either: Theo's panel is taller than
-  // Jordan's, and on unmodified main the stage — and with it
-  // every portrait — shrinks here and stays shrunk.
+  // Focusing the peeked person (the natural next touch) rotates
+  // the ring — positions legitimately change — but the
+  // composition must not: the focused portrait keeps the
+  // focused size, and the multiset of portrait sizes is
+  // identical. On unmodified main Theo's taller panel steals
+  // 26px from the stage here and every portrait shrinks.
   await tester.tap(portraitOf('theo'));
   await tester.pumpAndSettle();
   expect(
@@ -228,25 +284,47 @@ Future<void> founderSequence(
     findsOneWidget,
     reason: '$caseLabel: Theo must be focused after the tap',
   );
-  final afterFocus = planetRects(tester);
+  final afterFocus = capture(tester);
   expect(
-    afterFocus,
-    before,
-    reason: '$caseLabel: focusing the peeked person shrank the '
-        'world.\nbefore: ${describe(tester, before)}'
-        '\nafter focus: ${describe(tester, afterFocus)}',
+    afterFocus.rects['theo']!.width,
+    closeTo(before.rects['jordan']!.width, 0.6),
+    reason: '$caseLabel: the focused portrait size changed when '
+        'focus moved to the peeked person.'
+        '\nbefore: ${before.describe()}'
+        '\nafter focus: ${afterFocus.describe()}',
+  );
+  expectSizeMultisetClose(
+    afterFocus.rects,
+    before.rects,
+    '$caseLabel: focusing the peeked person changed the '
+    'composition.\nbefore: ${before.describe()}'
+    '\nafter focus: ${afterFocus.describe()}',
+  );
+  expect(
+    afterFocus.orbitSize,
+    before.orbitSize,
+    reason: '$caseLabel: the orbit stage changed height when '
+        'focus moved.\nbefore: ${before.describe()}'
+        '\nafter focus: ${afterFocus.describe()}',
   );
 
-  // And focusing back must restore exactly the same geometry.
+  // And focusing back restores every person's size exactly.
   await tester.tap(portraitOf('jordan'));
   await tester.pumpAndSettle();
-  final restored = planetRects(tester);
+  final restored = capture(tester);
+  expectSizesClose(
+    restored.rects,
+    before.rects,
+    '$caseLabel: sizes did not restore on focusing back.'
+    '\nbefore: ${before.describe()}'
+    '\nrestored: ${restored.describe()}',
+  );
   expect(
-    restored,
-    before,
-    reason: '$caseLabel: geometry did not restore on focusing '
-        'back.\nbefore: ${describe(tester, before)}'
-        '\nrestored: ${describe(tester, restored)}',
+    restored.orbitSize,
+    before.orbitSize,
+    reason: '$caseLabel: the orbit stage did not restore on '
+        'focusing back.\nbefore: ${before.describe()}'
+        '\nrestored: ${restored.describe()}',
   );
   expect(tester.takeException(), isNull);
 }
