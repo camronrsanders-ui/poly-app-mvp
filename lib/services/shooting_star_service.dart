@@ -193,7 +193,9 @@ class ShootingStarService implements ShootingStarRepository {
   Future<ShootingStarInbox> loadInbox() async {
     _requireSignedIn();
     final data = await callFunction('listMyShootingStars');
-    final resultData = data is Map ? Map<String, dynamic>.from(data) : const <String, dynamic>{};
+    final resultData = data is Map
+        ? Map<String, dynamic>.from(data)
+        : const <String, dynamic>{};
     return _parseInbox(resultData);
   }
 
