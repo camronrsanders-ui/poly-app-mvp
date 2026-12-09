@@ -1064,8 +1064,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                   shootingStarStateFor: _shootingStarStateFor,
                   nextFreeStarLabel: _nextFreeStarLabel,
                   shootingStarLoadFailed: _starLoadFailed,
-                  onRetryShootingStars: () =>
-                      unawaited(_loadShootingStars()),
+                  onRetryShootingStars: () => unawaited(_loadShootingStars()),
                   isActing: (uid) => _actingOn.contains(uid),
                   onFocusChanged: _focusChanged,
                   onRequestMore: () => unawaited(_prefetchNextPage()),

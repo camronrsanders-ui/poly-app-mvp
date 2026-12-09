@@ -591,7 +591,8 @@ void main() {
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });
 
-  testWidgets('focus panel puts the Shooting Star first, above the '
+  testWidgets(
+      'focus panel puts the Shooting Star first, above the '
       'profile world action', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -617,7 +618,8 @@ void main() {
     );
   });
 
-  testWidgets('a failed star inbox load shows a retry in the focus '
+  testWidgets(
+      'a failed star inbox load shows a retry in the focus '
       'panel and the retry restores the send action', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -646,7 +648,8 @@ void main() {
     expect(find.text('Send a Shooting Star'), findsOneWidget);
   });
 
-  testWidgets('profile screen shows a retry when the star load fails '
+  testWidgets(
+      'profile screen shows a retry when the star load fails '
       'and the retry restores the button', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
