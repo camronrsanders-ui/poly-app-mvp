@@ -317,12 +317,13 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
   }
 
   void _motionStatusChanged(AnimationStatus status) {
-    // A fling, snap, or tap travel just settled: the drift gate may
-    // reopen now that nothing is animating.
-    if (status == AnimationStatus.completed ||
-        status == AnimationStatus.dismissed) {
-      _syncIdleDrift();
-    }
+    // The gate follows the controller both ways. An animation
+    // starting (arrow keys, a tap, a fling settling into its snap)
+    // must stop the drift ticker before its next value assignment
+    // can cancel that animation; an animation settling may reopen
+    // the gate. The arrow controls sit outside the scene's pointer
+    // tracking, so this listener is what covers them.
+    _syncIdleDrift();
   }
 
   // One lap in 76s with a smooth take-up after the thumb lets go —

@@ -827,6 +827,47 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('arrow navigation completes while idle drift is running',
+        (tester) async {
+      final focusLog = <int>[];
+
+      await tester.pumpWidget(
+        _testApp(
+          _orbit(
+            profiles: _profiles(5),
+            enableIdleDrift: true,
+            onFocusChanged: focusLog.add,
+          ),
+          reduceMotion: false,
+        ),
+      );
+      await tester.pump();
+
+      // Prove the drift is live first, so the tap below really does
+      // land in the middle of a running drift.
+      final initial = _nodeCenter(tester, 'profile-2');
+      await _pumpSeconds(tester, 4);
+      expect(
+        (_nodeCenter(tester, 'profile-2') - initial).distance,
+        greaterThan(8),
+      );
+      expect(focusLog, isEmpty);
+
+      // The arrows sit outside the orbit's pointer tracking; the tap
+      // must still win outright — its travel animation completes and
+      // the requested profile is focused within the animation window,
+      // not whenever the drift would have wandered there.
+      await tester.tap(
+        find.byKey(const ValueKey('discovery-next-profile')),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(focusLog, [1]);
+      expect(find.text('Profile 1, 21'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('idle drift stays still under Reduce Motion', (tester) async {
       final focusLog = <int>[];
 
