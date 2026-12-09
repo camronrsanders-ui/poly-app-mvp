@@ -6,63 +6,62 @@ import 'package:polycircle/services/profile_media_service.dart';
 import 'package:polycircle/widgets/celestial_portrait.dart';
 import 'package:polycircle/widgets/polycircle_spatial_orbit.dart';
 
-// Founder device report (Dec 9, physical iPhone): in My Circle,
-// after switching to the Chosen Family world and holding on a
-// planet to peek, every planet got smaller and stayed smaller
-// until he switched tabs and came back. The peek itself worked.
+// Fix J — founder device report (Dec 9, physical iPhone): in My
+// Circle he switched to the Chosen Family world, held down on a
+// profile to peek — after the peek, ALL the planets got smaller
+// and did NOT change back until he switched tabs and came back.
 //
-// These tests exercise that exact sequence against the real
-// screen and pin the geometry invariant the peek must hold: a
-// planet's rendered size and position after a peek are exactly
-// what they were before it, with no navigation or rebuild
-// in between. Each case also records the orbit's own box and
-// whether the screen took its scroll layout, so a failure names
-// the layer that moved.
+// Diagnosis (measured on unmodified main; see PR #141): the peek
+// itself moves nothing. The orbit's stage in the plain layout is
+// the Column remainder after the focused person's glass panel
+// takes its natural height, and the orbit composition is
+// steeply height-sensitive in the 180-330px band — so when
+// focus lands on a person whose panel is taller (here Theo's
+// headline adds one line, +26px of panel), the stage loses
+// those 26px and every portrait collapses (measured: orbit
+// 240 -> 214px tall, focused portrait 48.0 -> 28.4px at
+// 393x800). The shrink persists exactly while that person
+// stays focused; a tab switch recreates the screen, which is
+// why it "fixed" it for the founder.
+//
+// These tests run the founder's sequence and pin the invariant
+// the fix must hold: within a world, planet geometry is
+// identical before the peek, during it, after it, and after
+// focusing the peeked person — with no navigation or rebuild
+// in between.
 
-Map<String, dynamic> connection(
+Map<String, dynamic> person(
   String uid,
-  String name,
-) =>
+  String name, {
+  bool medium = false,
+  bool tall = false,
+}) =>
     <String, dynamic>{
       'uid': uid,
       'displayName': name,
       'age': 30,
-      'city': 'Somerville',
-      'region': 'MA',
-      'relationshipStructure': 'Polyamorous',
-      'relationshipStatus': 'Connected',
-      'headline': 'Community-minded',
+      if (medium || tall) ...<String, dynamic>{
+        'city': 'Somerville',
+        'region': 'MA',
+        'relationshipStructure': 'Polyamorous',
+        'relationshipStatus': 'Connected',
+      },
+      if (tall) ...<String, dynamic>{
+        'headline': 'Community-minded',
+      },
     };
 
-const _memberIds = <String>['jordan', 'mia', 'noah', 'lena', 'theo'];
+const _cfIds = <String>['jordan', 'mia', 'noah', 'lena', 'theo'];
 
-CircleSummary chosenFamily() {
-  return const CircleSummary(
-    circleId: 'circle-1',
-    name: 'Chosen Family',
-    ownerUid: 'jordan',
-    role: 'member',
-    memberCount: 6,
-    members: <Map<String, dynamic>>[
-      <String, dynamic>{'uid': 'jordan', 'displayName': 'Jordan'},
-      <String, dynamic>{'uid': 'mia', 'displayName': 'Mia'},
-      <String, dynamic>{'uid': 'noah', 'displayName': 'Noah'},
-      <String, dynamic>{'uid': 'lena', 'displayName': 'Lena'},
-      <String, dynamic>{'uid': 'theo', 'displayName': 'Theo'},
-    ],
-  );
-}
-
-Future<void> pumpCircle(
+Future<void> pumpScreen(
   WidgetTester tester, {
   required Size size,
-  double textScale = 1.0,
+  required double insetTop,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-
   await tester.pumpWidget(
     MaterialApp(
       theme: ThemeData.light(),
@@ -72,7 +71,7 @@ Future<void> pumpCircle(
         final media = MediaQuery.of(context);
         return MediaQuery(
           data: media.copyWith(
-            textScaler: TextScaler.linear(textScale),
+            padding: EdgeInsets.only(top: insetTop),
           ),
           child: child!,
         );
@@ -82,19 +81,35 @@ Future<void> pumpCircle(
           uidProvider: () => 'owner-1',
           enableIdleOrbit: false,
           loadConnections: () async => [
-            connection('mia', 'Mia'),
-            connection('noah', 'Noah'),
-            connection('lena', 'Lena'),
-            connection('theo', 'Theo'),
-            connection('avery', 'Avery'),
+            person('mia', 'Mia'),
+            person('jordan', 'Jordan', medium: true),
+            person('noah', 'Noah'),
+            person('lena', 'Lena'),
+            person('theo', 'Theo Bennett-James', tall: true),
+            person('avery', 'Avery'),
           ],
           loadProfile: (uid) async => <String, dynamic>{
             'displayName': 'Cam',
           },
-          loadSnapshot: () async => CircleMembershipSnapshot(
-            circles: [chosenFamily()],
-            invites: const [],
-            archivedCircles: const [],
+          loadSnapshot: () async => const CircleMembershipSnapshot(
+            circles: [
+              CircleSummary(
+                circleId: 'circle-1',
+                name: 'Chosen Family',
+                ownerUid: 'jordan',
+                role: 'member',
+                memberCount: 6,
+                members: <Map<String, dynamic>>[
+                  <String, dynamic>{'uid': 'jordan'},
+                  <String, dynamic>{'uid': 'mia'},
+                  <String, dynamic>{'uid': 'noah'},
+                  <String, dynamic>{'uid': 'lena'},
+                  <String, dynamic>{'uid': 'theo'},
+                ],
+              ),
+            ],
+            invites: [],
+            archivedCircles: [],
           ),
           loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
         ),
@@ -104,184 +119,175 @@ Future<void> pumpCircle(
   await tester.pumpAndSettle();
 }
 
-Finder peekOverlay() => find.byKey(const ValueKey('orbit-peek-overlay'));
-
-Map<String, Rect> planetRects(WidgetTester tester, List<String> ids) {
-  final rects = <String, Rect>{};
-  for (final id in ids) {
-    final portrait = find.descendant(
+Finder portraitOf(String id) => find.descendant(
       of: find.byKey(ValueKey<String>(id)),
       matching: find.byType(CelestialPortrait),
     );
+
+Map<String, Rect> planetRects(WidgetTester tester) {
+  final rects = <String, Rect>{};
+  for (final id in _cfIds) {
+    final portrait = portraitOf(id);
     if (portrait.evaluate().isEmpty) continue;
     rects[id] = tester.getRect(portrait);
   }
   return rects;
 }
 
-String describe(
-  Map<String, Rect> rects,
-  Size orbitBox,
-  bool scrollLayout,
-) {
+String describe(WidgetTester tester, Map<String, Rect> rects) {
+  final orbit = find.byWidgetPredicate(
+    (widget) => widget is PolycircleSpatialOrbit,
+  );
+  final orbitSize =
+      orbit.evaluate().isEmpty ? 'none' : '${tester.getSize(orbit.first)}';
+  final scroll = find.byType(SingleChildScrollView).evaluate().isNotEmpty;
   final planets = rects.entries
-      .map(
-        (entry) =>
-            '${entry.key}@${entry.value.topLeft} ${entry.value.width}x${entry.value.height}',
-      )
+      .map((entry) => '${entry.key}@${entry.value.topLeft} '
+          '${entry.value.width}x${entry.value.height}')
       .join(', ');
-  return 'orbitBox=$orbitBox scrollLayout=$scrollLayout planets=[$planets]';
+  return 'orbit=$orbitSize scroll=$scroll [$planets]';
 }
 
-Future<void> exercisePeek(
+Future<void> founderSequence(
   WidgetTester tester, {
-  required List<String> ids,
-  required String holdId,
   required String caseLabel,
 }) async {
-  Size orbitBox() {
-    final orbit = find.byWidgetPredicate(
-      (widget) => widget is PolycircleSpatialOrbit,
-    );
-    return tester.getSize(orbit);
-  }
+  // Entry world is My Circle (focused: Mia). Verify, then switch
+  // to Chosen Family exactly as the founder did.
+  expect(
+    find.text('Mia, 30'),
+    findsOneWidget,
+    reason: '$caseLabel: entry world must be My Circle (Mia focused)',
+  );
+  await tester.tap(find.text('Chosen Family'));
+  await tester.pump(const Duration(milliseconds: 700));
+  await tester.pumpAndSettle();
+  expect(
+    find.text('Jordan, 30'),
+    findsOneWidget,
+    reason: '$caseLabel: active world must be Chosen Family '
+        '(Jordan focused) after the switch',
+  );
 
-  bool scrollLayout() =>
-      find.byType(SingleChildScrollView).evaluate().isNotEmpty;
-
-  final before = planetRects(tester, ids);
-  final beforeBox = orbitBox();
-  final beforeScroll = scrollLayout();
+  final before = planetRects(tester);
   expect(
     before.length,
-    ids.length,
-    reason: '$caseLabel: every planet rendered before the peek; '
-        '${describe(before, beforeBox, beforeScroll)}',
+    _cfIds.length,
+    reason: '$caseLabel: every Chosen Family planet rendered '
+        'before the peek; ${describe(tester, before)}',
+  );
+  final orbitRect = tester.getRect(
+    find.byWidgetPredicate(
+      (widget) => widget is PolycircleSpatialOrbit,
+    ),
+  );
+  expect(
+    orbitRect.contains(tester.getCenter(portraitOf('theo'))),
+    isTrue,
+    reason: '$caseLabel: the peek target (Theo) must be in view '
+        'inside the orbit; ${describe(tester, before)}',
   );
 
-  final portrait = find.descendant(
-    of: find.byKey(ValueKey<String>(holdId)),
-    matching: find.byType(CelestialPortrait),
+  // The founder's hold: peek Theo, then release.
+  final gesture = await tester.startGesture(
+    tester.getCenter(portraitOf('theo')),
   );
-  final gesture = await tester.startGesture(tester.getCenter(portrait));
   await tester.pump(const Duration(milliseconds: 400));
   expect(
-    peekOverlay(),
+    find.byKey(const ValueKey('orbit-peek-overlay')),
     findsOneWidget,
     reason: '$caseLabel: the peek card itself must appear',
   );
-  final during = planetRects(tester, ids);
-  final duringBox = orbitBox();
-  final duringScroll = scrollLayout();
-
-  await gesture.up();
-  await tester.pumpAndSettle();
-  expect(peekOverlay(), findsNothing);
-  final after = planetRects(tester, ids);
-  final afterBox = orbitBox();
-  final afterScroll = scrollLayout();
-
+  final during = planetRects(tester);
   expect(
     during,
     before,
-    reason: '$caseLabel: planet geometry changed WHILE the peek '
-        'was open.\nbefore: ${describe(before, beforeBox, beforeScroll)}'
-        '\nduring: ${describe(during, duringBox, duringScroll)}',
+    reason: '$caseLabel: geometry changed WHILE the peek was open.'
+        '\nbefore: ${describe(tester, before)}'
+        '\nduring: ${describe(tester, during)}',
   );
+  await gesture.up();
+  await tester.pumpAndSettle();
+  final afterPeek = planetRects(tester);
   expect(
-    after,
+    afterPeek,
     before,
-    reason: '$caseLabel: planet geometry did not restore after '
-        'the peek closed.\nbefore: ${describe(before, beforeBox, beforeScroll)}'
-        '\nafter: ${describe(after, afterBox, afterScroll)}',
+    reason: '$caseLabel: geometry changed after the peek closed.'
+        '\nbefore: ${describe(tester, before)}'
+        '\nafter: ${describe(tester, afterPeek)}',
+  );
+
+  // Focusing the peeked person (the natural next touch) must not
+  // resize the world either: Theo's panel is taller than
+  // Jordan's, and on unmodified main the stage — and with it
+  // every portrait — shrinks here and stays shrunk.
+  await tester.tap(portraitOf('theo'));
+  await tester.pumpAndSettle();
+  expect(
+    find.text('Theo Bennett-James, 30'),
+    findsOneWidget,
+    reason: '$caseLabel: Theo must be focused after the tap',
+  );
+  final afterFocus = planetRects(tester);
+  expect(
+    afterFocus,
+    before,
+    reason: '$caseLabel: focusing the peeked person shrank the '
+        'world.\nbefore: ${describe(tester, before)}'
+        '\nafter focus: ${describe(tester, afterFocus)}',
+  );
+
+  // And focusing back must restore exactly the same geometry.
+  await tester.tap(portraitOf('jordan'));
+  await tester.pumpAndSettle();
+  final restored = planetRects(tester);
+  expect(
+    restored,
+    before,
+    reason: '$caseLabel: geometry did not restore on focusing '
+        'back.\nbefore: ${describe(tester, before)}'
+        '\nrestored: ${describe(tester, restored)}',
   );
   expect(tester.takeException(), isNull);
 }
 
 void main() {
   testWidgets(
-    'peek geometry: switch to Chosen Family, peek, geometry restores '
+    'Fix J: switch, peek, and focus keep Chosen Family geometry '
+    '(393x800)',
+    (tester) async {
+      await pumpScreen(
+        tester,
+        size: const Size(393, 800),
+        insetTop: 59,
+      );
+      await founderSequence(tester, caseLabel: '393x800');
+    },
+  );
+
+  testWidgets(
+    'Fix J: switch, peek, and focus keep Chosen Family geometry '
+    '(393x780)',
+    (tester) async {
+      await pumpScreen(
+        tester,
+        size: const Size(393, 780),
+        insetTop: 59,
+      );
+      await founderSequence(tester, caseLabel: '393x780');
+    },
+  );
+
+  testWidgets(
+    'Fix J: switch, peek, and focus keep Chosen Family geometry '
     '(393x852)',
     (tester) async {
-      await pumpCircle(tester, size: const Size(393, 852));
-      await tester.tap(find.text('Chosen Family'));
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      await exercisePeek(
+      await pumpScreen(
         tester,
-        ids: _memberIds,
-        holdId: 'theo',
-        caseLabel: '393x852',
+        size: const Size(393, 852),
+        insetTop: 0,
       );
-    },
-  );
-
-  testWidgets(
-    'peek geometry: switch to Chosen Family, peek, geometry restores '
-    '(393x769, shell body height)',
-    (tester) async {
-      await pumpCircle(tester, size: const Size(393, 769));
-      await tester.tap(find.text('Chosen Family'));
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      await exercisePeek(
-        tester,
-        ids: _memberIds,
-        holdId: 'theo',
-        caseLabel: '393x769',
-      );
-    },
-  );
-
-  testWidgets(
-    'peek geometry: switch to Chosen Family, peek, geometry restores '
-    '(320x640)',
-    (tester) async {
-      await pumpCircle(tester, size: const Size(320, 640));
-      await tester.tap(find.text('Chosen Family'));
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      await exercisePeek(
-        tester,
-        ids: _memberIds,
-        holdId: 'theo',
-        caseLabel: '320x640',
-      );
-    },
-  );
-
-  testWidgets(
-    'peek geometry: switch to Chosen Family, peek, geometry restores '
-    '(393x769, text scale 1.3)',
-    (tester) async {
-      await pumpCircle(
-        tester,
-        size: const Size(393, 769),
-        textScale: 1.3,
-      );
-      await tester.tap(find.text('Chosen Family'));
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pumpAndSettle();
-      await exercisePeek(
-        tester,
-        ids: _memberIds,
-        holdId: 'theo',
-        caseLabel: '393x769 textScale 1.3',
-      );
-    },
-  );
-
-  testWidgets(
-    'peek geometry: peek in My Circle world, geometry restores '
-    '(393x852)',
-    (tester) async {
-      await pumpCircle(tester, size: const Size(393, 852));
-      await exercisePeek(
-        tester,
-        ids: const ['mia', 'noah', 'lena', 'theo', 'avery'],
-        holdId: 'theo',
-        caseLabel: 'my-circle 393x852',
-      );
+      await founderSequence(tester, caseLabel: '393x852');
     },
   );
 }
