@@ -135,7 +135,36 @@ ShootingStarReceived _receivedStar() {
   );
 }
 
-Widget _discoverApp(_FakeShootingStarRepository stars) {
+class _FlakyShootingStarRepository implements ShootingStarRepository {
+  _FlakyShootingStarRepository(this.inbox, {this.failuresRemaining = 1});
+
+  final ShootingStarInbox inbox;
+  int failuresRemaining;
+  int inboxLoads = 0;
+
+  @override
+  Future<ShootingStarInbox> loadInbox() async {
+    inboxLoads++;
+    if (failuresRemaining > 0) {
+      failuresRemaining--;
+      throw StateError('Star inbox unavailable.');
+    }
+    return inbox;
+  }
+
+  @override
+  Future<ShootingStarSendOutcome> sendStar(String toUid) async {
+    return const ShootingStarSendOutcome(
+      expiresAtMs: 999,
+      nextFreeStarAtMs: null,
+    );
+  }
+
+  @override
+  Future<void> respondToStar(String otherUid, {required bool accept}) async {}
+}
+
+Widget _discoverApp(ShootingStarRepository stars) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: true),
@@ -560,5 +589,112 @@ void main() {
       findsOneWidget,
     );
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+  });
+
+  testWidgets('focus panel puts the Shooting Star first, above the '
+      'profile world action', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FakeShootingStarRepository(_inbox());
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    // Pinning: with a successfully loaded inbox the focus panel DOES
+    // render the send action, and it is the FIRST action — above
+    // "Enter their profile world", where a scanning thumb finds it.
+    final starAction = find.byKey(const ValueKey('discovery-shoot-star'));
+    final worldAction =
+        find.byKey(const ValueKey('discovery-enter-profile-world'));
+    expect(starAction, findsOneWidget);
+    expect(worldAction, findsOneWidget);
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
+    expect(
+      tester.getTopLeft(starAction).dy,
+      lessThan(tester.getTopLeft(worldAction).dy),
+    );
+  });
+
+  testWidgets('a failed star inbox load shows a retry in the focus '
+      'panel and the retry restores the send action', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _FlakyShootingStarRepository(_inbox());
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    // The failure must not silently hide the feature: no send action,
+    // but a calm retryable note in its place.
+    expect(find.byKey(const ValueKey('discovery-shoot-star')), findsNothing);
+    expect(find.text("Couldn't load star options"), findsOneWidget);
+    final retry = find.byKey(const ValueKey('discovery-shoot-star-retry'));
+    expect(retry, findsOneWidget);
+
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(stars.inboxLoads, 2);
+    expect(find.text("Couldn't load star options"), findsNothing);
+    expect(find.byKey(const ValueKey('discovery-shoot-star')), findsOneWidget);
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
+  });
+
+  testWidgets('profile screen shows a retry when the star load fails '
+      'and the retry restores the button', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var attempts = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileDetailScreen.test(
+          profile: const {'uid': 'target-1', 'displayName': 'Alex'},
+          showConnectAction: true,
+          reportUser: ({
+            required String reportedUid,
+            required String reason,
+            required String details,
+            required String contentType,
+            String? contentId,
+            String? conversationId,
+          }) async {},
+          loadCircle: (_) async => const [],
+          loadVisiblePhotos: (_) async => const [],
+          loadShootingStarAvailability: (_) async {
+            attempts++;
+            if (attempts == 1) {
+              throw StateError('Star options unavailable.');
+            }
+            return const ShootingStarAvailability(
+              state: ShootingStarButtonState.available,
+              nextFreeStarAtMs: null,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('profile-shoot-star')), findsNothing);
+    expect(find.text("Couldn't load star options"), findsOneWidget);
+    final retry = find.byKey(const ValueKey('profile-shoot-star-retry'));
+    await tester.scrollUntilVisible(retry, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(attempts, 2);
+    expect(find.text("Couldn't load star options"), findsNothing);
+    expect(find.byKey(const ValueKey('profile-shoot-star')), findsOneWidget);
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
   });
 }

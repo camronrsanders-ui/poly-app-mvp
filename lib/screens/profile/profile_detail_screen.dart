@@ -111,9 +111,10 @@ class ProfileDetailScreen extends StatefulWidget {
   final bool isConfirmedConnection;
 
   /// Shooting Stars (D8): the send action on a not-yet-connected
-  /// profile. Null loaders fall back to the real service; any load
-  /// failure hides the action rather than showing an unconfirmed
-  /// quota state.
+  /// profile. Null loaders fall back to the real service. A load
+  /// failure never renders an unconfirmed quota state and is never
+  /// silent either: the actions area shows a small retryable
+  /// "Couldn't load star options" note until a load succeeds.
   final ProfileShootingStarAvailabilityLoader? loadShootingStarAvailability;
   final ProfileShootingStarSender? sendShootingStar;
   final ProfileReportAction? _reportUser;
@@ -141,6 +142,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   late final Future<List<Map<String, dynamic>>> _circleFuture;
   bool _acting = false;
   ShootingStarAvailability? _starAvailability;
+  bool _starLoadFailed = false;
   bool _starActing = false;
 
   ConnectionService get _connections =>
@@ -218,17 +220,23 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     }
   }
 
-  /// Loads the shooting-star state for this profile. Any failure hides
-  /// the action: an unconfirmed quota state is never rendered.
+  /// Loads the shooting-star state for this profile. A failure never
+  /// renders an unconfirmed quota state, but it is not silent either:
+  /// the actions area shows the retryable load-failed note (see the
+  /// field documentation) until a retry succeeds.
   Future<void> _loadStarAvailability() async {
     try {
       final loader = widget.loadShootingStarAvailability ??
           ShootingStarService().loadAvailabilityFor;
       final availability = await loader(_uid);
       if (!mounted) return;
-      setState(() => _starAvailability = availability);
+      setState(() {
+        _starAvailability = availability;
+        _starLoadFailed = false;
+      });
     } catch (_) {
-      // Hidden on failure by design (see the field documentation).
+      if (!mounted) return;
+      setState(() => _starLoadFailed = true);
     }
   }
 
@@ -298,6 +306,27 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       onPressed: enabled ? _shootStar : null,
       icon: const Icon(Icons.star_rounded, size: 18),
       label: Text(label),
+    );
+  }
+
+  /// The calm, retryable stand-in for the Shooting Star button when
+  /// the availability load failed. The feature is never silently
+  /// absent: the actions area says what happened and offers the
+  /// retry in the same spot the button occupies.
+  Widget _shootingStarLoadError() {
+    return Row(
+      key: const ValueKey('profile-shoot-star-load-error'),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.star_outline_rounded, size: 16),
+        const SizedBox(width: 7),
+        const Text("Couldn't load star options"),
+        TextButton(
+          key: const ValueKey('profile-shoot-star-retry'),
+          onPressed: () => unawaited(_loadStarAvailability()),
+          child: const Text('Retry'),
+        ),
+      ],
     );
   }
 
@@ -899,6 +928,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             if (_starAvailability != null) ...[
               const SizedBox(height: 12),
               _shootingStarButton(),
+            ] else if (_starLoadFailed) ...[
+              const SizedBox(height: 12),
+              _shootingStarLoadError(),
             ],
           ],
           const SizedBox(height: 28),
