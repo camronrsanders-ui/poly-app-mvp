@@ -626,7 +626,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final stars = _FlakyShootingStarRepository(_inbox());
+    final stars = _FlakyShootingStarRepository(_inbox(), failuresRemaining: 1);
     await tester.pumpWidget(_discoverApp(stars));
     await tester.pumpAndSettle();
 
