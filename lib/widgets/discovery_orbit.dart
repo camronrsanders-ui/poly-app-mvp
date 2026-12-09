@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../services/shooting_star_service.dart';
 import '../theme/app_theme.dart';
 import 'orbit_scene_motion.dart';
+import 'shooting_star_mark.dart';
 
 /// Pure helpers for keeping every Discover candidate reachable while rendering
 /// only the part of a large orbit that can be presented clearly.
@@ -916,7 +917,7 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
             borderRadius: BorderRadius.circular(15),
           ),
         ),
-        icon: const Icon(Icons.star_rounded, size: 18),
+        icon: ShootingStarGlint(size: 18, opacity: enabled ? 1 : 0.38),
         label: Text(label, softWrap: false),
       ),
     );
@@ -930,9 +931,9 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     return Row(
       key: const ValueKey('discovery-shoot-star-load-error'),
       children: [
-        const Icon(
-          Icons.star_outline_rounded,
+        const ShootingStarGlint(
           size: 16,
+          muted: true,
           color: Color(0xFFCFC2DB),
         ),
         const SizedBox(width: 7),

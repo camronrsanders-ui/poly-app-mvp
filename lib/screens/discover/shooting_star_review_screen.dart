@@ -5,6 +5,7 @@ import '../../services/safety_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/shooting_star_flight.dart';
+import '../../widgets/shooting_star_mark.dart';
 import '../../widgets/sky_app_bar.dart';
 
 typedef ShootingStarReportAction = Future<void> Function({
@@ -425,7 +426,7 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
                                 strokeWidth: 2,
                               ),
                             )
-                          : const Icon(Icons.star_rounded),
+                          : const ShootingStarGlint(size: 20),
                       label: Text(_acting ? 'Working…' : 'Connect'),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
