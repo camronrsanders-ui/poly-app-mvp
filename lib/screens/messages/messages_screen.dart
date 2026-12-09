@@ -738,9 +738,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     // flight; any other row starts from its own
                     // initial.
                     return _ConversationRow(
-                      key: ValueKey<String>(
-                        'conversation-row-$conversationId',
-                      ),
                       name: name,
                       preview: preview,
                       timestamp: timestamp,
@@ -765,7 +762,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
 class _ConversationRow extends StatelessWidget {
   const _ConversationRow({
-    super.key,
     required this.name,
     required this.preview,
     required this.timestamp,
