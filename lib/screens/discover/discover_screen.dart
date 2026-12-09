@@ -1056,6 +1056,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 borderRadius: BorderRadius.circular(AppRadius.xl),
                 child: DiscoveryOrbit(
                   profiles: _profiles,
+                  enableIdleDrift: true,
                   imageBuilder: _profileImage,
                   onViewProfile: _viewProfile,
                   onLike: _like,
@@ -1332,11 +1333,7 @@ class _DiscoverWorld extends StatelessWidget {
       color: OrbitNightSky.baseColor,
       child: Stack(
         children: [
-          // Founder ruling, Dec 9: the orbit itself stays still
-          // while a card is viewed, but the sky behind it keeps
-          // moving — the shared night sky's own drift, the same
-          // living backdrop My Circle already uses.
-          const Positioned.fill(child: OrbitNightSky(driftEnabled: true)),
+          const Positioned.fill(child: OrbitNightSky()),
           SafeArea(
             bottom: false,
             child: Column(
