@@ -634,7 +634,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
           // unpinned and let a later build schedule again.
           return;
         }
-        if (panelObject.size.height > tallestPanel) {
+        if (tallestPanel == 0.0 || panelObject.size.height < tallestPanel) {
           tallestPanel = panelObject.size.height;
         }
       }
