@@ -17,8 +17,6 @@
 // They are imported here only to install the platform stubs that stand
 // in for the Firebase SDK during these tests.
 // ignore: depend_on_referenced_packages
-import 'package:cloud_functions/cloud_functions.dart';
-// ignore: depend_on_referenced_packages
 import 'package:cloud_functions_platform_interface/cloud_functions_platform_interface.dart';
 // ignore: depend_on_referenced_packages
 import 'package:firebase_auth_platform_interface/firebase_auth_platform_interface.dart';
