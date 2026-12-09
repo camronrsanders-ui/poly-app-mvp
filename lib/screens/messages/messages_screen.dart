@@ -202,6 +202,19 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+  /// Photo lookups for one-to-one conversation rows, keyed by the
+  /// other member's uid and cached for the life of this screen: the
+  /// new-message picker resolves faces through the same loader, and
+  /// a list refresh never refetches a face it already asked for.
+  final Map<String, Future<List<VisibleProfilePhoto>>> _rowPhotoFutures = {};
+
+  Future<List<VisibleProfilePhoto>> _photosFor(String uid) {
+    if (uid.isEmpty) {
+      return Future.value(const <VisibleProfilePhoto>[]);
+    }
+    return _rowPhotoFutures.putIfAbsent(uid, () => _loadPickerPhotos(uid));
+  }
+
   Future<GroupConversationData> _loadGroupConversationData() async {
     try {
       if (widget.loadGroupConversations != null) {
@@ -712,6 +725,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       preview: preview,
                       timestamp: timestamp,
                       activeNow: _activeNowUids.contains(otherUid),
+                      photoFuture: _photosFor(otherUid),
                       onTap: () => _openConversation(
                         conversationId: conversationId,
                         otherUid: otherUid,
@@ -737,6 +751,7 @@ class _ConversationRow extends StatelessWidget {
     required this.onTap,
     this.kindLabel,
     this.activeNow = false,
+    this.photoFuture,
   });
 
   final String name;
@@ -744,6 +759,15 @@ class _ConversationRow extends StatelessWidget {
   final String timestamp;
   final VoidCallback onTap;
   final String? kindLabel;
+
+  /// The other member's visible photos, for one-to-one rows only.
+  /// Circle and group rows pass null: no single face stands for
+  /// them, so they always keep the initial treatment. When the
+  /// future resolves with a photo, the row shows the face; while
+  /// it is loading, when there is no photo, and when the photo
+  /// itself fails to load, the row keeps the initial gradient —
+  /// the same photo-state pattern as the new-message picker.
+  final Future<List<VisibleProfilePhoto>>? photoFuture;
 
   /// Cycle 4 §4.1: presence renders in this list as a dot PLUS the words
   /// "Active now" — never color alone — and only for peers the backend
@@ -756,6 +780,27 @@ class _ConversationRow extends StatelessWidget {
     final theme = Theme.of(context);
     final semantic = PolycircleColors.of(context);
     final initial = name.characters.first.toUpperCase();
+
+    final initialAvatar = Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppTheme.brandPurple, AppTheme.accentPink],
+        ),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initial,
+        style: theme.textTheme.titleLarge?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
 
     return Semantics(
       button: true,
@@ -784,26 +829,31 @@ class _ConversationRow extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [AppTheme.brandPurple, AppTheme.accentPink],
-                      ),
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
+                  if (photoFuture == null)
+                    initialAvatar
+                  else
+                    FutureBuilder<List<VisibleProfilePhoto>>(
+                      future: photoFuture,
+                      builder: (context, snapshot) {
+                        final photos =
+                            snapshot.data ?? const <VisibleProfilePhoto>[];
+                        if (photos.isEmpty) return initialAvatar;
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(AppRadius.lg),
+                          child: Image.network(
+                            photos.first.url.toString(),
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.cover,
+                            cacheWidth:
+                                (128 * MediaQuery.devicePixelRatioOf(context))
+                                    .ceil()
+                                    .clamp(128, 512),
+                            errorBuilder: (_, __, ___) => initialAvatar,
+                          ),
+                        );
+                      },
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      initial,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Column(
