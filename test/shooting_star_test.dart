@@ -706,8 +706,7 @@ void main() {
   // Starlight Glint on every everyday surface, never the stock
   // Material star glyph ──
 
-  testWidgets('the send action wears the Glint when available',
-      (tester) async {
+  testWidgets('the send action wears the Glint when available', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -726,8 +725,7 @@ void main() {
     expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
   });
 
-  testWidgets('the send action wears the Glint when pending',
-      (tester) async {
+  testWidgets('the send action wears the Glint when pending', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -976,8 +974,7 @@ void main() {
     expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
   });
 
-  testWidgets(
-      'the arrival runs approach, bloom, then settles on the Glint',
+  testWidgets('the arrival runs approach, bloom, then settles on the Glint',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

@@ -157,7 +157,8 @@ class GlintArtwork {
     canvas.drawCircle(
       const Offset(27, 90),
       2.1,
-      Paint()..color = const Color(0xFFFFE9A8).withValues(alpha: 0.85 * opacity),
+      Paint()
+        ..color = const Color(0xFFFFE9A8).withValues(alpha: 0.85 * opacity),
     );
     canvas.drawCircle(
       const Offset(88, 97),
