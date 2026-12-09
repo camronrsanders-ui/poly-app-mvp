@@ -641,8 +641,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       final safeTop = MediaQuery.paddingOf(context).top;
       final contentHeight = rootObject.size.height - safeTop;
       final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
-      final headerDock =
-          stageObject.localToGlobal(Offset.zero).dy - contentTop;
+      final headerDock = stageObject.localToGlobal(Offset.zero).dy - contentTop;
       final pinned = contentHeight -
           headerDock -
           controlsObject.size.height -
@@ -2299,9 +2298,8 @@ class _MyCircleScreenState extends State<MyCircleScreen>
                       isConfirmedConnection:
                           connectedUids.contains(_uidOf(person)),
                       onOpen: () {},
-                      onMessage: connectedUids.contains(_uidOf(person))
-                          ? () {}
-                          : null,
+                      onMessage:
+                          connectedUids.contains(_uidOf(person)) ? () {} : null,
                     ),
                   ),
                 ),
