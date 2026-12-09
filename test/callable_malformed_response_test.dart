@@ -69,7 +69,7 @@ class _FakeUserPlatform extends UserPlatform {
           auth,
           _FakeMultiFactorPlatform(auth),
           InternalUserDetails(
-            providerData: null,
+            providerData: const [],
             userInfo: InternalUserInfo(
               uid: 'fake-test-uid',
               isAnonymous: false,
