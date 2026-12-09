@@ -187,8 +187,7 @@ void expectSizeMultisetClose(
   Map<String, Rect> expected,
   String reason,
 ) {
-  final actualWidths = actual.values.map((rect) => rect.width).toList()
-    ..sort();
+  final actualWidths = actual.values.map((rect) => rect.width).toList()..sort();
   final expectedWidths = expected.values.map((rect) => rect.width).toList()
     ..sort();
   expect(actualWidths.length, expectedWidths.length, reason: reason);
