@@ -382,7 +382,8 @@ class _DiscoveryOrbitState extends State<DiscoveryOrbit>
     if (canDrift) {
       if (_idleDrift.isActive) return;
       _lastDriftFrame = Duration.zero;
-      _idleDrift.start();
+      // QA134 MUTATION: drift driver disabled (start suppressed).
+      // _idleDrift.start();
     } else {
       _idleDrift.stop();
     }
