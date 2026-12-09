@@ -164,6 +164,40 @@ class _FlakyShootingStarRepository implements ShootingStarRepository {
   Future<void> respondToStar(String otherUid, {required bool accept}) async {}
 }
 
+/// Scripted for the success-then-failure sequence: the first inbox
+/// load succeeds with a free star, the send is refused (the free star
+/// was already spent), the refresh the refusal triggers fails, and
+/// the next load — the focus panel's Retry — succeeds with the spent
+/// quota the server actually holds.
+class _RefusedThenFlakyShootingStarRepository
+    implements ShootingStarRepository {
+  int inboxLoads = 0;
+  final List<String> sendAttempts = [];
+
+  static const nextFreeStarAtMs = 1893456000000;
+
+  @override
+  Future<ShootingStarInbox> loadInbox() async {
+    inboxLoads++;
+    if (inboxLoads == 2) {
+      throw StateError('Star inbox unavailable.');
+    }
+    if (inboxLoads >= 3) {
+      return _inbox(sentInWindow: 1, nextFreeStarAtMs: nextFreeStarAtMs);
+    }
+    return _inbox();
+  }
+
+  @override
+  Future<ShootingStarSendOutcome> sendStar(String toUid) async {
+    sendAttempts.add(toUid);
+    throw const ShootingStarQuotaSpentException(nextFreeStarAtMs);
+  }
+
+  @override
+  Future<void> respondToStar(String otherUid, {required bool accept}) async {}
+}
+
 Widget _discoverApp(ShootingStarRepository stars) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
@@ -699,5 +733,76 @@ void main() {
     expect(find.text("Couldn't load star options"), findsNothing);
     expect(find.byKey(const ValueKey('profile-shoot-star')), findsOneWidget);
     expect(find.text('Send a Shooting Star'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a refused send whose refresh fails swaps the stale send '
+      'action for a retry, and the retry restores the verified '
+      'spent state', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final stars = _RefusedThenFlakyShootingStarRepository();
+    await tester.pumpWidget(_discoverApp(stars));
+    await tester.pumpAndSettle();
+
+    // Load #1 succeeded: the free star is offered.
+    final button = find.byKey(const ValueKey('discovery-shoot-star'));
+    expect(button, findsOneWidget);
+    expect(find.text('Send a Shooting Star'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+    expect(stars.inboxLoads, 1);
+
+    // The send is refused — the star was already spent — and the
+    // refresh that refusal triggers (load #2) fails.
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(stars.sendAttempts, ['profile-0']);
+    expect(stars.inboxLoads, 2);
+
+    // The stale inbox must not keep promising the star: the send
+    // action is gone and the retryable failure note takes its place
+    // until a successful load re-verifies the quota state.
+    expect(button, findsNothing);
+    expect(find.text('Send a Shooting Star'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('discovery-shoot-star-load-error')),
+      findsOneWidget,
+    );
+    expect(find.text("Couldn't load star options"), findsOneWidget);
+    final retry = find.byKey(const ValueKey('discovery-shoot-star-retry'));
+    expect(retry, findsOneWidget);
+
+    // Let the refusal snackbar clear before tapping Retry.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Retry: load #3 succeeds with the spent quota the server holds,
+    // so the action returns disabled — it never offers the star again.
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+
+    expect(stars.inboxLoads, 3);
+    expect(
+      find.byKey(const ValueKey('discovery-shoot-star-load-error')),
+      findsNothing,
+    );
+    expect(button, findsOneWidget);
+    expect(
+      find.text(
+        'Next free star ${shootingStarDateLabel(_RefusedThenFlakyShootingStarRepository.nextFreeStarAtMs)}',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    // No second send was ever attempted.
+    expect(stars.sendAttempts, ['profile-0']);
   });
 }
