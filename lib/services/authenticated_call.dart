@@ -155,9 +155,7 @@ class _SessionBinding {
           final boundUid = _boundUid;
           if (boundUid == null) {
             final completer = _bindCompleter;
-            if (user != null &&
-                completer != null &&
-                !completer.isCompleted) {
+            if (user != null && completer != null && !completer.isCompleted) {
               _boundUid = user.uid;
               completer.complete(user);
             }
