@@ -321,8 +321,7 @@ class _OrbitNightSkyState extends State<OrbitNightSky>
                         return RepaintBoundary(
                           child: CustomPaint(
                             key: OrbitNightSky.starfieldKey,
-                            painter:
-                                OrbitNightSkyPainter(phase: _drift.value),
+                            painter: OrbitNightSkyPainter(phase: _drift.value),
                             size: Size.infinite,
                           ),
                         );
@@ -398,8 +397,8 @@ class OrbitNightSkyPainter extends CustomPainter {
           _wrap(star.x * size.width + offset.dx, size.width),
           _wrap(star.y * size.height + offset.dy, size.height),
         );
-        starPaint.color = star.color
-            .withValues(alpha: OrbitNightSky.starAlpha(star, phase));
+        starPaint.color =
+            star.color.withValues(alpha: OrbitNightSky.starAlpha(star, phase));
         canvas.drawCircle(center, star.radius, starPaint);
       }
     }
