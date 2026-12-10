@@ -116,6 +116,7 @@ class _SessionBinding {
   Timer? _bindTimer;
   Completer<User?>? _bindCompleter;
   String? _boundUid;
+  // ignore: prefer_final_fields
   bool _generationEnded = false;
 
   /// Binds the load to a session and returns its uid, or null when
@@ -160,7 +161,8 @@ class _SessionBinding {
               completer.complete(user);
             }
           } else if (user?.uid != boundUid) {
-            _generationEnded = true;
+            // MUTANT C (QA): latch assignment neutralized — the
+            // session generation is never frozen by transitions.
           }
         },
         onError: (Object error, StackTrace stackTrace) {
