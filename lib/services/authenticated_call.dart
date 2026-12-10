@@ -39,33 +39,82 @@ const Duration authRecoveryRetryDelay = Duration(milliseconds: 300);
 /// * Every other failure, and any failure of the retry, propagates
 ///   unchanged. Nothing is retried twice, and no failure is ever
 ///   converted into a success.
+///
+/// The whole load is bound to the session that started it (Fix M;
+/// the independent observer's Addenda 30/31 showed the unbound
+/// version outliving its session on merged main). The signed-in
+/// user's uid is captured before the first attempt — a load that
+/// starts signed-out binds to the first session that arrives — and
+/// the session is rechecked before the retry fires and before any
+/// result is used. If the user has signed out or the account has
+/// switched in the meantime, the load aborts with a [StateError]
+/// and any result is discarded: one account's data is never
+/// delivered into another account's session.
 Future<T> callWithAuthRecovery<T>(
   Future<T> Function() attempt, {
   FirebaseAuth? auth,
 }) async {
   final resolvedAuth = auth ?? FirebaseAuth.instance;
-  if (resolvedAuth.currentUser == null) {
-    final user = await _awaitSignedInUser(resolvedAuth);
-    if (user == null) {
-      throw StateError('No signed-in user.');
-    }
+  final sessionUid = await _boundSessionUid(resolvedAuth);
+  if (sessionUid == null) {
+    throw StateError('No signed-in user.');
   }
   try {
-    return await attempt();
+    final result = await attempt();
+    _requireBoundSession(resolvedAuth, sessionUid);
+    return result;
   } on FirebaseFunctionsException catch (error) {
     if (error.code != 'unauthenticated') rethrow;
     await Future<void>.delayed(authRecoveryRetryDelay);
-    return attempt();
+    _requireBoundSession(resolvedAuth, sessionUid);
+    final result = await attempt();
+    _requireBoundSession(resolvedAuth, sessionUid);
+    return result;
   }
 }
 
-Future<User?> _awaitSignedInUser(FirebaseAuth auth) async {
+/// The uid of the session a load binds to: the currently signed-in
+/// user, or — when nobody is signed in yet — the first user who
+/// arrives within [authRecoveryWait]. Returns null when no user
+/// arrives in time (the caller is genuinely signed out).
+///
+/// The auth-state subscription is managed explicitly and cancelled
+/// on every exit path. Timing out a `firstWhere` future instead
+/// would leave the subscription listening behind the timed-out
+/// load, and repeated signed-out loads would accumulate listeners
+/// on the auth stream (Fix M).
+Future<String?> _boundSessionUid(FirebaseAuth auth) async {
+  final current = auth.currentUser;
+  if (current != null) return current.uid;
+  final completer = Completer<User?>();
+  final timer = Timer(authRecoveryWait, () {
+    if (!completer.isCompleted) completer.complete(null);
+  });
+  final subscription = auth.authStateChanges().listen(
+    (user) {
+      if (user != null && !completer.isCompleted) {
+        completer.complete(user);
+      }
+    },
+    onError: (Object error, StackTrace stackTrace) {
+      if (!completer.isCompleted) {
+        completer.completeError(error, stackTrace);
+      }
+    },
+  );
   try {
-    return await auth
-        .authStateChanges()
-        .firstWhere((user) => user != null)
-        .timeout(authRecoveryWait);
-  } on TimeoutException {
-    return null;
+    final user = await completer.future;
+    return user?.uid;
+  } finally {
+    timer.cancel();
+    await subscription.cancel();
+  }
+}
+
+/// Throws a [StateError] when the session a load is bound to has
+/// ended or changed since the load began.
+void _requireBoundSession(FirebaseAuth auth, String sessionUid) {
+  if (auth.currentUser?.uid != sessionUid) {
+    throw StateError('The signed-in session changed during the load.');
   }
 }
