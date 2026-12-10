@@ -544,10 +544,18 @@ void main() {
             of: find.byType(BottomSheet),
             matching: find.text(text),
           );
-      final sheetScrollable = find.descendant(
+      // The roster list is a lazily built SliverList: rows
+      // below the fold are not mounted, so "every name at
+      // once" is not a valid expectation. The sheet's own
+      // search field is the designed way to reach each
+      // person — use it, and match the row's display Text
+      // (the search input itself is an EditableText, never
+      // a Text, so an in-sheet text match is the row).
+      final searchField = find.descendant(
         of: find.byType(BottomSheet),
-        matching: find.byType(Scrollable),
+        matching: find.byType(TextField),
       );
+      expect(searchField, findsOneWidget);
       for (final name in [
         'Mia',
         'Jordan',
@@ -556,22 +564,29 @@ void main() {
         'Theo Bennett-James',
         'Avery',
       ]) {
-        // The roster list builds lazily: scroll it until the
-        // row exists, then assert it is really in the sheet.
-        // (The in-sheet finder is the scroll target: the
-        // unscoped name can also match the focused person's
-        // planet pill behind the sheet.)
-        await tester.scrollUntilVisible(
-          inSheet(name),
-          100,
-          scrollable: sheetScrollable.first,
-        );
+        await tester.enterText(searchField, name);
+        await tester.pumpAndSettle();
         expect(
           inSheet(name),
           findsOneWidget,
-          reason: 'the roster must list $name',
+          reason: 'searching the roster must find $name',
         );
+        await tester.enterText(searchField, '');
+        await tester.pumpAndSettle();
       }
+      // Bring Theo's row into the viewport and tap it:
+      // in this view the tap focuses him.
+      await tester.enterText(searchField, 'Theo Bennett-James');
+      await tester.pumpAndSettle();
+      final sheetScrollable = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        inSheet('Theo Bennett-James'),
+        100,
+        scrollable: sheetScrollable.first,
+      );
       await tester.tap(inSheet('Theo Bennett-James'));
       await tester.pumpAndSettle();
       expect(
