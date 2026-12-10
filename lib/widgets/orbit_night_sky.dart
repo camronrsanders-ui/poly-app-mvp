@@ -142,15 +142,7 @@ class OrbitNightSky extends StatefulWidget {
   /// the near layer runs at twice the frequency and a wider swing,
   /// which is the parallax the eye catches.
   static Offset layerOffset(NightSkyLayer layer, double phase) {
-    final (frequency, ampX, ampY) = switch (layer) {
-      NightSkyLayer.far => (1.0, 8.0, 5.0),
-      NightSkyLayer.near => (2.0, 18.0, 10.0),
-    };
-    final theta = 2 * math.pi * frequency * phase;
-    return Offset(
-      ampX * math.sin(theta),
-      ampY * 0.65 * math.sin(2 * theta),
-    );
+    return Offset.zero;
   }
 
   /// A star's alpha at [phase]: steady stars hold their base alpha;
