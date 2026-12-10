@@ -38,7 +38,7 @@ class _FakeFirebasePlatform extends FirebasePlatform {
   final FirebaseAppPlatform _app = FirebaseAppPlatform(
     '[DEFAULT]',
     const FirebaseOptions(
-      apiKey: <redacted>
+      apiKey: 'fake-api-key',
       appId: '1:0:ios:fakeappid',
       messagingSenderId: '0',
       projectId: 'fake-project',
