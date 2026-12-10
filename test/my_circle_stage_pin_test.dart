@@ -93,8 +93,7 @@ void main() {
             body: MyCircleScreen(
               uidProvider: () => 'owner-1',
               enableIdleOrbit: false,
-              loadConnections: () async =>
-                  sixConnections(theoTall: theoTall),
+              loadConnections: () async => sixConnections(theoTall: theoTall),
               loadProfile: (uid) async => <String, dynamic>{
                 'displayName': 'Cam',
               },
