@@ -195,6 +195,38 @@ class _MyCircleScreenState extends State<MyCircleScreen>
   /// used then, as before.
   double? _shortStageOrbitHeight;
 
+  /// Fix J — the pinned plain-layout stage height for the
+  /// active world. In the plain layout the stage is the Column
+  /// remainder after the focused-person glass takes its
+  /// natural height, and the orbit composition is steeply
+  /// height-sensitive in the 180-330px band, so focusing a
+  /// person whose panel is taller (one more wrapped line)
+  /// shrank the stage and collapsed every portrait with it,
+  /// persistently, until the screen was recreated — the
+  /// founder's "planets got smaller after I peeked and never
+  /// changed back" (the peek itself moves nothing; focusing
+  /// the peeked person is what moved). The pin is the stage
+  /// height computed with the TALLEST panel in the world, so
+  /// the stage — and with it every portrait's size and
+  /// position — is identical for every focus in the world, by
+  /// construction. [_stagePinKey] binds the verdict (a height,
+  /// or null for "measured, no pin") to the world, its
+  /// roster, each person's panel content (the fields the
+  /// panel renders, plus confirmed-connection status, which
+  /// decides its actions), the viewport size, and the text
+  /// scale; any of those changing remeasures — so a data
+  /// refresh that changes a panel's height under the same
+  /// roster remeasures instead of pinning against a stale
+  /// tallest panel. A computed stage below the
+  /// composition's viability height records the no-pin
+  /// verdict: the natural layout and the short-stage scroll
+  /// path above keep governing there, exactly as before.
+  String? _stagePinKey;
+  double? _pinnedStageHeight;
+  String? _stagePinMeasureScheduledFor;
+  String? _currentStagePinKey;
+  final Map<String, GlobalKey> _glassMeasureKeys = {};
+
   /// Measure the focus-controls row and the focused-person
   /// glass in the frame the short-stage latch engages, while
   /// the plain layout is still on screen.
@@ -542,6 +574,88 @@ class _MyCircleScreenState extends State<MyCircleScreen>
         _shortStage = true;
         _shortStageViewportHeight = MediaQuery.sizeOf(context).height;
         _shortStageOrbitHeight = orbitHeight;
+      });
+    });
+  }
+
+  GlobalKey _glassMeasureKeyFor(String uid) =>
+      _glassMeasureKeys.putIfAbsent(uid, () => GlobalKey());
+
+  /// Fix J: measure the active world's panels (rendered
+  /// offstage for one frame by _buildUniverse) and pin the
+  /// plain-layout stage to the height that fits the TALLEST
+  /// panel: content height minus everything above the stage,
+  /// the controls row, the tallest panel, and a small margin
+  /// — the same accounting the short-stage formula above
+  /// uses, with the full panel height in place of the View
+  /// clearance, because here the panel must fit whole beneath
+  /// a stage that never moves. Focus changes then swap
+  /// panels inside a fixed leftover and the stage is
+  /// identical for every focus in the world. When the
+  /// computed stage falls below the composition's viability
+  /// height the verdict for [key] is no-pin (null), and the
+  /// natural layout keeps governing, exactly as before.
+  void _scheduleStagePinMeasurement(
+    BuildContext stageContext,
+    String key,
+    _CircleWorld world,
+  ) {
+    if (_stagePinKey == key || _stagePinMeasureScheduledFor == key) {
+      return;
+    }
+    _stagePinMeasureScheduledFor = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (_stagePinMeasureScheduledFor == key) {
+        _stagePinMeasureScheduledFor = null;
+      }
+      // The build has moved on (a world switch, a resize):
+      // this measurement belongs to a layout that no longer
+      // exists. A later build schedules its own.
+      if (_stagePinKey == key || _currentStagePinKey != key) {
+        return;
+      }
+      final rootObject = context.findRenderObject();
+      final stageObject = stageContext.findRenderObject();
+      final controlsObject =
+          _focusControlsKey.currentContext?.findRenderObject();
+      if (rootObject is! RenderBox ||
+          !rootObject.hasSize ||
+          stageObject is! RenderBox ||
+          !stageObject.hasSize ||
+          controlsObject is! RenderBox ||
+          !controlsObject.hasSize) {
+        return;
+      }
+      var tallestPanel = 0.0;
+      for (final person in world.people) {
+        final panelObject = _glassMeasureKeyFor(_uidOf(person))
+            .currentContext
+            ?.findRenderObject();
+        if (panelObject is! RenderBox || !panelObject.hasSize) {
+          // A panel is not measurable this frame; stay
+          // unpinned and let a later build schedule again.
+          return;
+        }
+        if (panelObject.size.height > tallestPanel) {
+          tallestPanel = panelObject.size.height;
+        }
+      }
+      final safeTop = MediaQuery.paddingOf(context).top;
+      final contentHeight = rootObject.size.height - safeTop;
+      final contentTop = rootObject.localToGlobal(Offset.zero).dy + safeTop;
+      final headerDock = stageObject.localToGlobal(Offset.zero).dy - contentTop;
+      final pinned = contentHeight -
+          headerDock -
+          controlsObject.size.height -
+          tallestPanel -
+          12.0;
+      setState(() {
+        _stagePinKey = key;
+        _pinnedStageHeight =
+            pinned >= OrbitComposition.minViableHeight ? pinned : null;
       });
     });
   }
@@ -1971,16 +2085,65 @@ class _MyCircleScreenState extends State<MyCircleScreen>
       }
     }
 
-    Widget stage(Widget child) => scrollForLargeText
-        ? SizedBox(height: orbitHeight, child: child)
-        : Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                _reportStageHeight(context, constraints.maxHeight);
-                return child;
-              },
-            ),
-          );
+    // Fix J: the pin key for the stage measurement below. It
+    // binds the pin to the active world, its roster AND each
+    // person's panel content, the viewport size, and the text
+    // scale — a refresh that changes a panel under the same
+    // roster remeasures (see _stagePinKey).
+    final stagePinKey = '${active.id}|${MediaQuery.sizeOf(context)}|'
+        '${MediaQuery.textScalerOf(context).scale(16).toStringAsFixed(2)}|'
+        '${active.people.map((person) {
+      final uid = _uidOf(person);
+      return '$uid:${person['displayName']}:${person['age']}:'
+          '${person['city']}:${person['region']}:'
+          '${person['relationshipStructure']}:'
+          '${person['relationshipStatus']}:${person['headline']}:'
+          '${connectedUids.contains(uid)}';
+    }).join(',')}';
+    _currentStagePinKey = stagePinKey;
+    final stagePinned = !scrollForLargeText &&
+        _stagePinKey == stagePinKey &&
+        _pinnedStageHeight != null;
+
+    Widget stage(Widget child) {
+      if (scrollForLargeText) {
+        return SizedBox(height: orbitHeight, child: child);
+      }
+      if (stagePinned) {
+        // The pinned stage, top-aligned in the space the
+        // Column leaves: normally exactly the pin, so the
+        // orbit's geometry is focus-invariant. If the chrome
+        // above the stage grows past what the pin was
+        // measured against (the invitation notice expanding
+        // in place), the Expanded remainder shrinks below the
+        // pin and the stage yields by that much instead of
+        // overflowing the Column — the same yielding the
+        // unpinned layout always did.
+        return Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              _reportStageHeight(context, constraints.maxHeight);
+              final height = constraints.maxHeight < _pinnedStageHeight!
+                  ? constraints.maxHeight
+                  : _pinnedStageHeight!;
+              return Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(height: height, child: child),
+              );
+            },
+          ),
+        );
+      }
+      return Expanded(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            _reportStageHeight(context, constraints.maxHeight);
+            _scheduleStagePinMeasurement(context, stagePinKey, active);
+            return child;
+          },
+        ),
+      );
+    }
 
     Widget layout(Widget child) =>
         scrollForLargeText ? SingleChildScrollView(child: child) : child;
@@ -2145,6 +2308,39 @@ class _MyCircleScreenState extends State<MyCircleScreen>
             ],
           )),
         ),
+        // Fix J: while the stage pin for this world is
+        // unmeasured, render every person's panel offstage
+        // for one frame so _scheduleStagePinMeasurement can
+        // measure the tallest one (see _pinnedStageHeight).
+        // Offstage, and pointer- and semantics-excluded:
+        // nothing here paints, taps, or announces.
+        if (!scrollForLargeText && _stagePinKey != stagePinKey)
+          for (final person in active.people)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Offstage(
+                offstage: true,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: _FocusedPersonGlass(
+                      key: _glassMeasureKeyFor(_uidOf(person)),
+                      person: person,
+                      name: _displayName(person, connectedUids),
+                      basis: _basisLine(person, active, connectedUids),
+                      relationship: _relationshipStyle(person),
+                      location: _location(person),
+                      isConfirmedConnection:
+                          connectedUids.contains(_uidOf(person)),
+                      onOpen: () {},
+                      onMessage:
+                          connectedUids.contains(_uidOf(person)) ? () {} : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
       ],
     );
   }
