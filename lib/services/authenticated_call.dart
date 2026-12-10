@@ -107,7 +107,7 @@ Future<String?> _boundSessionUid(FirebaseAuth auth) async {
     return user?.uid;
   } finally {
     timer.cancel();
-    await subscription.cancel();
+    // QA MUTANT B: subscription cancellation removed.
   }
 }
 
