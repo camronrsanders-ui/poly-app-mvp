@@ -203,8 +203,7 @@ void main() {
   setUpAll(() {
     FirebasePlatform.instance = _FakeFirebasePlatform();
     FirebaseAuthPlatform.instance = authPlatform;
-    functions_platform.FirebaseFunctionsPlatform.instance =
-        functionsPlatform;
+    functions_platform.FirebaseFunctionsPlatform.instance = functionsPlatform;
   });
 
   setUp(() {
@@ -290,8 +289,7 @@ void main() {
   });
 
   group('the recovery never fakes or repeats a load', () {
-    test('a signed-out load still fails honestly and makes no call',
-        () async {
+    test('a signed-out load still fails honestly and makes no call', () async {
       authPlatform.signOut();
       var calls = 0;
       functionsPlatform.responder = (name) {
