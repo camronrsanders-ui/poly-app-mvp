@@ -101,7 +101,7 @@ class _FakeAuthPlatform extends FirebaseAuthPlatform {
     _changes.add(currentUser);
   }
 
-  void signOut() {
+  void dropUser() {
     currentUser = null;
   }
 
@@ -207,7 +207,7 @@ void main() {
   });
 
   setUp(() {
-    authPlatform.signOut();
+    authPlatform.dropUser();
     authPlatform.signIn();
     functionsPlatform.responder = null;
   });
@@ -242,7 +242,7 @@ void main() {
     test(
         'a load fired before sign-in completes recovers when the user '
         'arrives', () async {
-      authPlatform.signOut();
+      authPlatform.dropUser();
       var calls = 0;
       functionsPlatform.responder = (name) {
         calls++;
@@ -290,7 +290,7 @@ void main() {
 
   group('the recovery never fakes or repeats a load', () {
     test('a signed-out load still fails honestly and makes no call', () async {
-      authPlatform.signOut();
+      authPlatform.dropUser();
       var calls = 0;
       functionsPlatform.responder = (name) {
         calls++;
