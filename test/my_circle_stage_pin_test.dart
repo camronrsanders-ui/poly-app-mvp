@@ -542,7 +542,9 @@ void main() {
       );
       Finder inSheet(String text) => find.descendant(
             of: find.byType(BottomSheet),
-            matching: find.text(text),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Text && widget.data == text,
+            ),
           );
       // The roster list is a lazily built SliverList: rows
       // below the fold are not mounted, so "every name at
