@@ -356,6 +356,10 @@ void main() {
   // not leave its auth listener behind. A load that outlives its
   // session can deliver one account's inbox into another's, and a
   // leaked listener accumulates on every signed-out attempt.
+  // Addendum 32 adds the same-account case: signing out and back in
+  // as the SAME account during the retry pause starts a new
+  // session, so the load is bound to a session generation that any
+  // sign-out or account switch advances — not to the uid alone.
   group('the recovery stays bound to its session', () {
     test(
         'a sign-out during the retry pause stops the retry and '
@@ -387,6 +391,28 @@ void main() {
       final load = ShootingStarService().loadInbox();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       authPlatform.signInAs('other-test-uid');
+      await expectLater(load, throwsA(isA<StateError>()));
+      expect(calls, 1);
+    });
+
+    test(
+        'a same-account re-sign-in during the retry pause still '
+        'stops the retry', () async {
+      var calls = 0;
+      functionsPlatform.responder = (name) {
+        calls++;
+        if (calls == 1) throw _unauthenticated(name);
+        return _starInboxReply(name);
+      };
+      final load = ShootingStarService().loadInbox();
+      // Inside the 300 ms retry pause: sign out, then sign back in
+      // as the same account (the fake's default uid). The uid is
+      // unchanged, but the session that was refused has ended — a
+      // new session must not inherit its pending retry.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      authPlatform.endSession();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      authPlatform.signIn();
       await expectLater(load, throwsA(isA<StateError>()));
       expect(calls, 1);
     });
