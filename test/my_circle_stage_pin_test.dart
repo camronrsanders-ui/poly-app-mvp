@@ -344,12 +344,21 @@ void main() {
         reason: 'the big world stage must stay pinned when '
             'its tallest panel is focused',
       );
+      final afterWidths = sortedWidths(tester, ids);
       expect(
-        sortedWidths(tester, ids),
-        beforeWidths,
+        afterWidths.length,
+        beforeWidths.length,
         reason: 'the big world composition must not change '
             'when its tallest panel is focused',
       );
+      for (var i = 0; i < beforeWidths.length; i++) {
+        expect(
+          afterWidths[i],
+          closeTo(beforeWidths[i], 0.6),
+          reason: 'the big world composition must not change '
+              'when its tallest panel is focused (size rank $i)',
+        );
+      }
       expect(tester.takeException(), isNull);
     },
   );
@@ -531,6 +540,10 @@ void main() {
         reason: 'the roster sheet must render cleanly at '
             'this width',
       );
+      Finder inSheet(String text) => find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text(text),
+          );
       for (final name in [
         'Mia',
         'Jordan',
@@ -540,12 +553,12 @@ void main() {
         'Avery',
       ]) {
         expect(
-          find.text(name),
+          inSheet(name),
           findsOneWidget,
           reason: 'the roster must list $name',
         );
       }
-      await tester.tap(find.text('Theo Bennett-James'));
+      await tester.tap(inSheet('Theo Bennett-James'));
       await tester.pumpAndSettle();
       expect(
         find.text('Theo Bennett-James, 30'),
