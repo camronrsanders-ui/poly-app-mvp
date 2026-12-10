@@ -119,7 +119,8 @@ class _FakeAuthPlatform extends FirebaseAuthPlatform {
 
   /// Signs out and announces it on the auth stream, the way a real
   /// sign-out reaches listeners while a load is still in flight.
-  void signOut() {
+  /// (Named to not collide with the platform's own `signOut`.)
+  void endSession() {
     currentUser = null;
     _changes.add(null);
   }
@@ -369,7 +370,7 @@ void main() {
       // The first attempt is refused at once; the retry pause is
       // 300 ms, so signing out at 100 ms lands inside it.
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      authPlatform.signOut();
+      authPlatform.endSession();
       await expectLater(load, throwsA(isA<StateError>()));
       expect(calls, 1);
     });
@@ -407,7 +408,7 @@ void main() {
       // retry pause runs to about 400 ms, so the sign-out at
       // 250 ms lands inside it.
       await Future<void>.delayed(const Duration(milliseconds: 150));
-      authPlatform.signOut();
+      authPlatform.endSession();
       await expectLater(load, throwsA(isA<StateError>()));
       expect(calls, 1);
     });
