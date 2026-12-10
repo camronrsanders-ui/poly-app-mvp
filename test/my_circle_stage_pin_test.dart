@@ -589,6 +589,11 @@ void main() {
         100,
         scrollable: sheetScrollable.first,
       );
+      // scrollUntilVisible stops once the row is built; it
+      // can sit half below the sheet's fold. Reveal it fully
+      // before tapping.
+      await tester.ensureVisible(inSheet('Theo Bennett-James'));
+      await tester.pumpAndSettle();
       await tester.tap(inSheet('Theo Bennett-James'));
       await tester.pumpAndSettle();
       expect(
