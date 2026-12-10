@@ -114,8 +114,7 @@ void main() {
               ],
               archivedCircles: [],
             ),
-            loadVisiblePhotos: (uid) async =>
-                const <VisibleProfilePhoto>[],
+            loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
             respondToInviteAction: ({
               required String inviteId,
               required bool accept,
@@ -128,7 +127,14 @@ void main() {
     await tester.pumpAndSettle();
     final out = StringBuffer();
     out.writeln(
-      'entry: ${portraitInventory(tester, ['mia', 'jordan', 'noah', 'lena', 'theo', 'avery'])}',
+      'entry: ${portraitInventory(tester, [
+            'mia',
+            'jordan',
+            'noah',
+            'lena',
+            'theo',
+            'avery'
+          ])}',
     );
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
@@ -140,7 +146,13 @@ void main() {
       'size=${orbit.evaluate().isEmpty ? 'none' : tester.getSize(orbit.first)}',
     );
     out.writeln(
-      'portraits: ${portraitInventory(tester, ['jordan', 'mia', 'noah', 'lena', 'theo'])}',
+      'portraits: ${portraitInventory(tester, [
+            'jordan',
+            'mia',
+            'noah',
+            'lena',
+            'theo'
+          ])}',
     );
     out.writeln('texts: ${allTexts(tester)}');
     out.writeln('exception: ${tester.takeException()}');
@@ -168,8 +180,7 @@ void main() {
               invites: [],
               archivedCircles: [],
             ),
-            loadVisiblePhotos: (uid) async =>
-                const <VisibleProfilePhoto>[],
+            loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
             openSafetyAction: () async {},
             openProfileAction: (person) async => null,
           ),
