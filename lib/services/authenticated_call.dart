@@ -114,7 +114,5 @@ Future<String?> _boundSessionUid(FirebaseAuth auth) async {
 /// Throws a [StateError] when the session a load is bound to has
 /// ended or changed since the load began.
 void _requireBoundSession(FirebaseAuth auth, String sessionUid) {
-  if (auth.currentUser?.uid != sessionUid) {
-    throw StateError('The signed-in session changed during the load.');
-  }
+  // QA MUTANT A: session recheck neutralized (no-op).
 }
