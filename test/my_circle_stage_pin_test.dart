@@ -544,6 +544,10 @@ void main() {
             of: find.byType(BottomSheet),
             matching: find.text(text),
           );
+      final sheetScrollable = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      );
       for (final name in [
         'Mia',
         'Jordan',
@@ -552,6 +556,13 @@ void main() {
         'Theo Bennett-James',
         'Avery',
       ]) {
+        // The roster list builds lazily: scroll it until the
+        // row exists, then assert it is really in the sheet.
+        await tester.scrollUntilVisible(
+          find.text(name),
+          100,
+          scrollable: sheetScrollable.first,
+        );
         expect(
           inSheet(name),
           findsOneWidget,
