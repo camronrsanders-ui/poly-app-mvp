@@ -137,10 +137,10 @@ test('service threads carry the cursor and forward it on request', () => {
   assert.match(service, /final String\? nextBeforeId;/);
   assert.match(service, /if \(beforeId != null\) 'beforeId': beforeId,/);
   assert.match(service, /if \(beforeSec != null\) 'beforeSec': beforeSec,/);
-  assert.match(service, /result\.data\['nextBeforeId'\]/);
-  assert.match(service, /result\.data\['nextBeforeMs'\]/);
-  assert.match(service, /result\.data\['nextBeforeSec'\]/);
-  assert.match(service, /result\.data\['nextBeforeNanos'\]/);
+  assert.match(service, /resultData\['nextBeforeId'\]/);
+  assert.match(service, /resultData\['nextBeforeMs'\]/);
+  assert.match(service, /resultData\['nextBeforeSec'\]/);
+  assert.match(service, /resultData\['nextBeforeNanos'\]/);
 });
 
 test('both screens seed and forward the full-precision cursor', () => {
@@ -201,7 +201,7 @@ test('server revalidation judges retained history on both list paths', () => {
   assert.match(fields, /export function visibleKnownSenderUids\(/);
   assert.match(service, /final List<String>\? visibleSenderUids;/);
   assert.match(service, /'knownSenderUids': knownSenderUids,/);
-  assert.match(service, /result\.data\['visibleSenderUids'\]/);
+  assert.match(service, /resultData\['visibleSenderUids'\]/);
 });
 
 test('both screens apply the server revalidation to retained history', () => {

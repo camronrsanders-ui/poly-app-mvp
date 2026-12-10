@@ -140,10 +140,10 @@ test('client status words come only from the server projection', () => {
   assert.match(chat, /'delivered' => 'Delivered'/);
   assert.match(chat, /'read' => 'Read'/);
   assert.match(chat, /_ => 'Sent'/);
-  assert.match(messageStateService, /httpsCallable\('getConversationPeerState'\)/);
-  assert.match(messageStateService, /httpsCallable\('ackConversationReceipt'\)/);
-  assert.match(messageStateService, /httpsCallable\('getActiveNowPeers'\)/);
-  assert.match(messageStateService, /httpsCallable\('touchPresence'\)/);
+  assert.match(messageStateService, /callFunction\('getConversationPeerState'[,\)]/);
+  assert.match(messageStateService, /callFunction\('ackConversationReceipt'[,\)]/);
+  assert.match(messageStateService, /callFunction\('getActiveNowPeers'[,\)]/);
+  assert.match(messageStateService, /callFunction\('touchPresence'[,\)]/);
 });
 
 test('presence renders ONLY in the conversation list and the conversation header', () => {

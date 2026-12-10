@@ -37,11 +37,11 @@ test('ending a connection requires explicit confirmation', () => {
 test('client uses the trusted endConnection callable', () => {
   assert.match(
     connectionService,
-    /httpsCallable\('endConnection'\)/,
+    /callFunction\('endConnection'[,\)]/,
   );
   assert.match(
     connectionService,
-    /result\.data\['ended'\] != true/,
+    /resultData\['ended'\] != true/,
   );
 });
 

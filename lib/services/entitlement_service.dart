@@ -2,13 +2,9 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 import '../config/monetization_config.dart';
 import '../models/subscription_entitlement.dart';
+import 'callable_http.dart';
 
 class EntitlementService {
-  EntitlementService({FirebaseFunctions? functions})
-      : _functions = functions ?? FirebaseFunctions.instance;
-
-  final FirebaseFunctions _functions;
-
   Future<SubscriptionEntitlement> loadCurrent() async {
     final debugTier = debugSubscriptionTierOverride;
     if (debugTier != null) {
@@ -16,10 +12,10 @@ class EntitlementService {
     }
 
     try {
-      final result = await _functions
-          .httpsCallable('getMyEntitlements')
-          .call<Map<Object?, Object?>>();
-      return SubscriptionEntitlement.fromCallableData(result.data);
+      final data = await callFunction('getMyEntitlements');
+      return SubscriptionEntitlement.fromCallableData(
+        Map<Object?, Object?>.from(data),
+      );
     } on FirebaseFunctionsException {
       // Entitlement lookup fails closed. A network/backend problem must never
       // turn into paid access. The UI may show a retry state later, but the safe

@@ -1,6 +1,8 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'callable_http.dart';
+
 class CircleSummary {
   const CircleSummary({
     required this.circleId,
@@ -148,14 +150,10 @@ class CircleCreationLimitException implements Exception {
 }
 
 class CircleMembershipService {
-  CircleMembershipService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  CircleMembershipService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) {
@@ -174,14 +172,13 @@ class CircleMembershipService {
       throw ArgumentError('Circle name is required.');
     }
 
-    final callable = _functions.httpsCallable('createCircle');
-
-    final HttpsCallableResult<Map<String, dynamic>> result;
+    final Map<String, dynamic> resultData;
 
     try {
-      result = await callable.call<Map<String, dynamic>>({
+      final data = await callFunction('createCircle', {
         'name': cleanName,
       });
+      resultData = Map<String, dynamic>.from(data);
     } on FirebaseFunctionsException catch (error) {
       final details = error.details;
       final reason = details is Map ? details['reason'] : null;
@@ -198,7 +195,7 @@ class CircleMembershipService {
       rethrow;
     }
 
-    final circleId = result.data['circleId']?.toString() ?? '';
+    final circleId = resultData['circleId']?.toString() ?? '';
 
     if (circleId.isEmpty) {
       throw StateError(
@@ -208,11 +205,11 @@ class CircleMembershipService {
 
     return CircleSummary(
       circleId: circleId,
-      name: result.data['name']?.toString() ?? cleanName,
+      name: resultData['name']?.toString() ?? cleanName,
       ownerUid: _auth.currentUser?.uid ?? '',
-      role: result.data['role']?.toString() ?? 'owner',
+      role: resultData['role']?.toString() ?? 'owner',
       memberCount: int.tryParse(
-            result.data['memberCount']?.toString() ?? '',
+            resultData['memberCount']?.toString() ?? '',
           ) ??
           1,
     );
@@ -221,13 +218,13 @@ class CircleMembershipService {
   Future<CircleMembershipSnapshot> listMyCircles() async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable('listMyCircles');
+    final data = await callFunction('listMyCircles');
 
-    final result = await callable.call<Map<String, dynamic>>();
+    final resultData = Map<String, dynamic>.from(data);
 
-    final rawCircles = result.data['circles'];
-    final rawInvites = result.data['invites'];
-    final rawArchived = result.data['archivedCircles'];
+    final rawCircles = resultData['circles'];
+    final rawInvites = resultData['invites'];
+    final rawArchived = resultData['archivedCircles'];
 
     final circles = rawCircles is List
         ? rawCircles
@@ -284,22 +281,20 @@ class CircleMembershipService {
   }) async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable(
-      'inviteCircleMember',
-    );
-
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('inviteCircleMember', {
       'circleId': circleId,
       'inviteeUid': inviteeUid,
     });
 
-    if (result.data['invited'] != true) {
+    final resultData = Map<String, dynamic>.from(data);
+
+    if (resultData['invited'] != true) {
       throw StateError(
         'Circle invitation was not created.',
       );
     }
 
-    return result.data['inviteId']?.toString() ?? '';
+    return resultData['inviteId']?.toString() ?? '';
   }
 
   Future<bool> respondToInvite({
@@ -308,16 +303,14 @@ class CircleMembershipService {
   }) async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable(
-      'respondToCircleInvite',
-    );
-
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('respondToCircleInvite', {
       'inviteId': inviteId,
       'accept': accept,
     });
 
-    return result.data['accepted'] == true;
+    final resultData = Map<String, dynamic>.from(data);
+
+    return resultData['accepted'] == true;
   }
 
   Future<void> leaveCircle(
@@ -325,13 +318,13 @@ class CircleMembershipService {
   ) async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable('leaveCircle');
-
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('leaveCircle', {
       'circleId': circleId,
     });
 
-    if (result.data['left'] != true) {
+    final resultData = Map<String, dynamic>.from(data);
+
+    if (resultData['left'] != true) {
       throw StateError(
         'Circle was not left.',
       );
@@ -343,13 +336,13 @@ class CircleMembershipService {
   ) async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable('archiveCircle');
-
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('archiveCircle', {
       'circleId': circleId,
     });
 
-    if (result.data['archived'] != true) {
+    final resultData = Map<String, dynamic>.from(data);
+
+    if (resultData['archived'] != true) {
       throw StateError(
         'Circle was not archived.',
       );
@@ -361,13 +354,13 @@ class CircleMembershipService {
   ) async {
     _requireSignedIn();
 
-    final callable = _functions.httpsCallable('unarchiveCircle');
-
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('unarchiveCircle', {
       'circleId': circleId,
     });
 
-    if (result.data['unarchived'] != true) {
+    final resultData = Map<String, dynamic>.from(data);
+
+    if (resultData['unarchived'] != true) {
       throw StateError(
         'Circle was not restored.',
       );

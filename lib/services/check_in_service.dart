@@ -1,5 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 /// One selectable check-in state. The ids and labels mirror the backend
 /// vocabulary in functions/src/connection_check_in_fields.ts; the two
@@ -179,26 +180,18 @@ class CheckInActions {
 }
 
 class CheckInService {
-  CheckInService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _injectedAuth = auth,
-        _injectedFunctions = functions;
+  CheckInService({FirebaseAuth? auth}) : _injectedAuth = auth;
 
   static const int noteMaxLength = 280;
 
-  // Firebase singletons resolve lazily, on first actual use, so merely
-  // constructing the service (e.g. while a screen builds) never touches
-  // Firebase.
+  // The Firebase singleton resolves lazily, on first actual use, so
+  // merely constructing the service (e.g. while a screen builds) never
+  // touches Firebase.
   final FirebaseAuth? _injectedAuth;
-  final FirebaseFunctions? _injectedFunctions;
   FirebaseAuth? _authInstance;
-  FirebaseFunctions? _functionsInstance;
 
   FirebaseAuth get _auth =>
       _authInstance ??= _injectedAuth ?? FirebaseAuth.instance;
-  FirebaseFunctions get _functions =>
-      _functionsInstance ??= _injectedFunctions ?? FirebaseFunctions.instance;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) throw StateError('No signed-in user.');
@@ -220,11 +213,11 @@ class CheckInService {
 
   Future<CheckInSnapshot> get({required String conversationId}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('getCheckIn');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('getCheckIn', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    return CheckInSnapshot.fromMap(result.data);
+    final resultData = Map<String, dynamic>.from(data);
+    return CheckInSnapshot.fromMap(resultData);
   }
 
   Future<void> setMyState({
@@ -236,8 +229,7 @@ class CheckInService {
     if (!checkInStateOptions.any((option) => option.id == state)) {
       throw ArgumentError('Invalid check-in state.');
     }
-    final callable = _functions.httpsCallable('setMyCheckInState');
-    await callable.call({
+    await callFunction('setMyCheckInState', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'state': state,
       'note': _optionalText(note, 'check-in note', noteMaxLength),
@@ -246,8 +238,7 @@ class CheckInService {
 
   Future<void> clearMyState({required String conversationId}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('clearMyCheckInState');
-    await callable.call({
+    await callFunction('clearMyCheckInState', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
   }
@@ -257,8 +248,7 @@ class CheckInService {
     required String text,
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('setSharedCheckInNote');
-    await callable.call({
+    await callFunction('setSharedCheckInNote', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'text': _requiredText(text, 'shared note', noteMaxLength),
     });
@@ -266,8 +256,7 @@ class CheckInService {
 
   Future<void> clearSharedNote({required String conversationId}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('clearSharedCheckInNote');
-    await callable.call({
+    await callFunction('clearSharedCheckInNote', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
   }

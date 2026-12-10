@@ -51,7 +51,7 @@ for (const contract of callableContracts) {
   test(`Flutter callable ${contract.name} has a backend export`, () => {
     assert.match(
       contract.client,
-      new RegExp(`httpsCallable\\(['\"]${contract.name}['\"]\\)`),
+      new RegExp(`callFunction\\(['\"]${contract.name}['\"][,\\)]`),
       `Flutter no longer calls ${contract.name}`,
     );
     assert.match(
@@ -252,7 +252,7 @@ test('Private Vault owner revocation is active-account gated, transaction-safe, 
 test('Profile media moderation stays backend-only', () => {
   assert.match(profileMedia, /export const reviewProfilePhoto\b/);
   assert.match(index, /export \{[^}]*\breviewProfilePhoto\b[^}]*\} from '.\/profile_media'/);
-  assert.doesNotMatch(profileMediaService, /httpsCallable\(['"]reviewProfilePhoto['"]\)/);
+  assert.doesNotMatch(profileMediaService, /(?:httpsCallable|callFunction)\(['"]reviewProfilePhoto['"][,\)]/);
 });
 
 test('Public profile model never stores permanent media URLs', () => {

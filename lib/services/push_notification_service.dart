@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+
+import 'callable_http.dart';
 
 /// The member's own push notification preferences (X7), exactly as
 /// the backend projects them. The defaults are the founder-pinned
@@ -73,19 +74,14 @@ class MemberNotificationSettings {
 class PushNotificationService {
   PushNotificationService({
     FirebaseAuth? auth,
-    FirebaseFunctions? functions,
     FirebaseMessaging? messaging,
   })  : _auth = auth,
-        _functions = functions,
         _messaging = messaging;
 
   FirebaseAuth? _auth;
-  FirebaseFunctions? _functions;
   FirebaseMessaging? _messaging;
 
   FirebaseAuth get _authOrDefault => _auth ??= FirebaseAuth.instance;
-  FirebaseFunctions get _functionsOrDefault =>
-      _functions ??= FirebaseFunctions.instance;
   FirebaseMessaging get _messagingOrDefault =>
       _messaging ??= FirebaseMessaging.instance;
 
@@ -106,21 +102,17 @@ class PushNotificationService {
   // ---------------------------------------------------------------------
 
   Future<MemberNotificationSettings> loadMySettings() async {
-    final callable = _functionsOrDefault.httpsCallable(
-      'getMyNotificationSettings',
-    );
-    final result = await callable.call<Map<String, dynamic>>();
-    return MemberNotificationSettings.fromMap(result.data);
+    final data = await callFunction('getMyNotificationSettings');
+    final resultData = Map<String, dynamic>.from(data);
+    return MemberNotificationSettings.fromMap(resultData);
   }
 
   Future<MemberNotificationSettings> updateMySettings(
     Map<String, bool> patch,
   ) async {
-    final callable = _functionsOrDefault.httpsCallable(
-      'updateMyNotificationSettings',
-    );
-    final result = await callable.call<Map<String, dynamic>>(patch);
-    return MemberNotificationSettings.fromMap(result.data);
+    final data = await callFunction('updateMyNotificationSettings', patch);
+    final resultData = Map<String, dynamic>.from(data);
+    return MemberNotificationSettings.fromMap(resultData);
   }
 
   // ---------------------------------------------------------------------
@@ -195,8 +187,7 @@ class PushNotificationService {
   Future<void> _registerToken(String token) async {
     try {
       if (!_signedIn) return;
-      final callable = _functionsOrDefault.httpsCallable('registerPushToken');
-      await callable.call<Map<String, dynamic>>({
+      await callFunction('registerPushToken', {
         'token': token,
         'platform': _platform,
       });
@@ -221,10 +212,7 @@ class PushNotificationService {
       }
       if (token != null && token.isNotEmpty && _signedIn) {
         try {
-          final callable = _functionsOrDefault.httpsCallable(
-            'unregisterPushToken',
-          );
-          await callable.call<Map<String, dynamic>>({'token': token});
+          await callFunction('unregisterPushToken', {'token': token});
         } catch (_) {
           // The server-side record also dies with sign-out's session;
           // deletion below still protects this device.

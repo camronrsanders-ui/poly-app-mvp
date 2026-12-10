@@ -24,7 +24,7 @@ test('emulator photo bytes are accepted only by the trusted confirm callable', (
 test('Flutter accepts the emulator transport only in explicit emulator builds', () => {
   assert.match(client, /uploadTransport == 'emulator_confirm_callable'/);
   assert.match(client, /!useFirebaseEmulators/);
-  assert.match(client, /httpsCallable\('confirmProfilePhotoUpload'\)/);
+  assert.match(client, /callFunction\('confirmProfilePhotoUpload'[,\)]/);
   assert.match(client, /emulatorBytesBase64/);
   assert.match(client, /base64Encode\(bytes\)/);
 });

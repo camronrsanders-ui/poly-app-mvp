@@ -1,12 +1,12 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-class CircleViewService {
-  CircleViewService({FirebaseFunctions? functions, FirebaseAuth? auth})
-      : _functions = functions ?? FirebaseFunctions.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+import 'callable_http.dart';
 
-  final FirebaseFunctions _functions;
+class CircleViewService {
+  CircleViewService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
+
   final FirebaseAuth _auth;
 
   Future<List<Map<String, dynamic>>> loadForProfile(String ownerUid) async {
@@ -14,11 +14,11 @@ class CircleViewService {
     if (viewerUid == null) throw StateError('No signed-in user.');
     if (ownerUid.trim().isEmpty) throw ArgumentError('Invalid profile owner.');
 
-    final callable = _functions.httpsCallable('getCircleForProfile');
-    late final HttpsCallableResult<Map<String, dynamic>> result;
+    late final Map<String, dynamic> resultData;
     try {
-      result =
-          await callable.call<Map<String, dynamic>>({'ownerUid': ownerUid});
+      final data =
+          await callFunction('getCircleForProfile', {'ownerUid': ownerUid});
+      resultData = Map<String, dynamic>.from(data);
     } on FirebaseFunctionsException catch (error) {
       // A private, blocked, or otherwise restricted Circle is an expected
       // visibility boundary, not a reason to fail the member-profile screen.
@@ -28,7 +28,7 @@ class CircleViewService {
       }
       rethrow;
     }
-    final raw = result.data['cards'];
+    final raw = resultData['cards'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()

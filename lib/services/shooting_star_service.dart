@@ -1,6 +1,8 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'callable_http.dart';
+
 /// Client for the Shooting Stars callables (checklist D8/D9).
 ///
 /// A shooting star is Poly Circle's like / super-like. The backend
@@ -167,14 +169,10 @@ abstract interface class ShootingStarRepository {
 }
 
 class ShootingStarService implements ShootingStarRepository {
-  ShootingStarService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  ShootingStarService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) throw StateError('No signed-in user.');
@@ -194,25 +192,26 @@ class ShootingStarService implements ShootingStarRepository {
   @override
   Future<ShootingStarInbox> loadInbox() async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('listMyShootingStars');
-    final result = await callable.call<Map<String, dynamic>>();
-    return _parseInbox(result.data);
+    final data = await callFunction('listMyShootingStars');
+    final resultData = Map<String, dynamic>.from(data);
+    return _parseInbox(resultData);
   }
 
   @override
   Future<ShootingStarSendOutcome> sendStar(String toUid) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('sendShootingStar');
     try {
-      final result = await callable.call<Map<String, dynamic>>(
+      final data = await callFunction(
+        'sendShootingStar',
         {'toUid': _requiredOtherUid(toUid)},
       );
-      if (result.data['sent'] != true) {
+      final resultData = Map<String, dynamic>.from(data);
+      if (resultData['sent'] != true) {
         throw StateError('Shooting star was not sent.');
       }
       return ShootingStarSendOutcome(
-        expiresAtMs: _asInt(result.data['expiresAtMs']),
-        nextFreeStarAtMs: _asNullableInt(result.data['nextFreeStarAtMs']),
+        expiresAtMs: _asInt(resultData['expiresAtMs']),
+        nextFreeStarAtMs: _asNullableInt(resultData['nextFreeStarAtMs']),
       );
     } on FirebaseFunctionsException catch (error) {
       if (error.code == 'resource-exhausted') {
@@ -228,11 +227,12 @@ class ShootingStarService implements ShootingStarRepository {
   @override
   Future<void> respondToStar(String otherUid, {required bool accept}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('respondToShootingStar');
-    final result = await callable.call<Map<String, dynamic>>(
+    final data = await callFunction(
+      'respondToShootingStar',
       {'otherUid': _requiredOtherUid(otherUid), 'accept': accept},
     );
-    if (result.data['responded'] != true) {
+    final resultData = Map<String, dynamic>.from(data);
+    if (resultData['responded'] != true) {
       throw StateError('Response was not recorded.');
     }
   }

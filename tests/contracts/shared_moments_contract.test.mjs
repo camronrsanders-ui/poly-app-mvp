@@ -72,9 +72,9 @@ test('saved-message moments keep only a source reference and ordinary chat filte
 test('direct clients still cannot manufacture Shared Moments', () => {
   assert.match(rules, /request\.resource\.data\.messageType == 'text'/);
   assert.match(rules, /request\.resource\.data\.keys\(\)\.hasOnly\(\[[\s\S]*?'messageType', 'readBy'/);
-  assert.match(service, /httpsCallable\('createSharedMoment'\)/);
-  assert.match(service, /httpsCallable\('listSharedMoments'\)/);
-  assert.match(service, /httpsCallable\('deleteSharedMoment'\)/);
+  assert.match(service, /callFunction\('createSharedMoment'[,\)]/);
+  assert.match(service, /callFunction\('listSharedMoments'[,\)]/);
+  assert.match(service, /callFunction\('deleteSharedMoment'[,\)]/);
 });
 
 test('moment foundation supports notes and places without precise location or raw photo paths', () => {
