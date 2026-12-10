@@ -39,7 +39,7 @@ test('unblock re-revokes private access before removing the block', () => {
 });
 
 test('Safety Center can list and unblock without restoring old connections', () => {
-  assert.match(safetyService, /httpsCallable\('listMyBlocks'\)/);
+  assert.match(safetyService, /callFunction\('listMyBlocks'[,\)]/);
   assert.match(safetyCenter, /Manage blocked members/);
   assert.match(safetyCenter, /final safety = SafetyService\(\);/);
   assert.match(

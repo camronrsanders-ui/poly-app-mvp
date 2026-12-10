@@ -26,7 +26,7 @@ test('debug subscription override cannot apply to release/profile builds', () =>
 });
 
 test('client reads entitlement through trusted callable and never writes billing state', () => {
-  assert.match(entitlementService, /httpsCallable\('getMyEntitlements'\)/);
+  assert.match(entitlementService, /callFunction\('getMyEntitlements'[,\)]/);
   assert.doesNotMatch(entitlementService, /FirebaseFirestore/);
   assert.doesNotMatch(entitlementService, /_billing_entitlements/);
 });

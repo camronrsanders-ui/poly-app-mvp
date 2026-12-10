@@ -21,7 +21,7 @@ test('profile photo management uses the trusted media service instead of direct 
 
 test('profile photo UI cannot call moderator review operations', () => {
   assert.doesNotMatch(screen, /reviewProfilePhoto|reviewProfileMedia|moderator|admin claim/i);
-  assert.doesNotMatch(service, /httpsCallable\(['"]reviewProfilePhoto['"]\)/);
+  assert.doesNotMatch(service, /(?:httpsCallable|callFunction)\(['"]reviewProfilePhoto['"][,\)]/);
 });
 
 test('owner profile exposes protected photo management without storing media URLs in profile fields', () => {

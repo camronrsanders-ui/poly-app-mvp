@@ -10,12 +10,12 @@ const service = fs.readFileSync(
 test('Circle client uses callable backend only', () => {
   assert.match(
     service,
-    /httpsCallable\('createCircle'\)/,
+    /callFunction\('createCircle'[,\)]/,
   );
 
   assert.match(
     service,
-    /httpsCallable\('listMyCircles'\)/,
+    /callFunction\('listMyCircles'[,\)]/,
   );
 
   assert.match(
@@ -30,7 +30,7 @@ test('Circle client uses callable backend only', () => {
 
   assert.match(
     service,
-    /httpsCallable\('leaveCircle'\)/,
+    /callFunction\('leaveCircle'[,\)]/,
   );
 });
 
@@ -66,12 +66,12 @@ test('Circle membership and invitations remain separate models', () => {
 test('Circle client wraps the archive lifecycle callables', () => {
   assert.match(
     service,
-    /httpsCallable\('archiveCircle'\)/,
+    /callFunction\('archiveCircle'[,\)]/,
   );
 
   assert.match(
     service,
-    /httpsCallable\('unarchiveCircle'\)/,
+    /callFunction\('unarchiveCircle'[,\)]/,
   );
 
   assert.match(

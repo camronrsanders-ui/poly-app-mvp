@@ -51,7 +51,7 @@ test('the four profile-views callables are exported from the entry point', () =>
     );
     assert.match(
       viewsService,
-      new RegExp(`httpsCallable\\('${name}'\\)`),
+      new RegExp(`callFunction\\('${name}'[,\\)]`),
       `client calls ${name}`,
     );
   }

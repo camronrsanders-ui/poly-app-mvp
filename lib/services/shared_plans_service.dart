@@ -1,5 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 class SharedPlan {
   const SharedPlan({
@@ -46,16 +47,12 @@ class SharedPlan {
 }
 
 class SharedPlansService {
-  SharedPlansService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  SharedPlansService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   static const Set<String> _displayableStatuses = {'active', 'cancelled'};
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   void _requireSignedIn() {
     if (_auth.currentUser == null) throw StateError('No signed-in user.');
@@ -99,8 +96,8 @@ class SharedPlansService {
     String note = '',
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('createSharedPlan');
-    final result = await callable.call<Map<String, dynamic>>(
+    final data = await callFunction(
+      'createSharedPlan',
       _planPayload(
         conversationId: conversationId,
         title: title,
@@ -109,16 +106,17 @@ class SharedPlansService {
         note: note,
       ),
     );
-    return result.data['planId']?.toString() ?? '';
+    final resultData = Map<String, dynamic>.from(data);
+    return resultData['planId']?.toString() ?? '';
   }
 
   Future<List<SharedPlan>> list({required String conversationId}) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('listSharedPlans');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('listSharedPlans', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
     });
-    final raw = result.data['plans'];
+    final resultData = Map<String, dynamic>.from(data);
+    final raw = resultData['plans'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -144,8 +142,7 @@ class SharedPlansService {
     String note = '',
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('updateSharedPlan');
-    await callable.call({
+    await callFunction('updateSharedPlan', {
       ..._planPayload(
         conversationId: conversationId,
         title: title,
@@ -162,8 +159,7 @@ class SharedPlansService {
     required String planId,
   }) async {
     _requireSignedIn();
-    final callable = _functions.httpsCallable('cancelSharedPlan');
-    await callable.call({
+    await callFunction('cancelSharedPlan', {
       'conversationId': _requiredText(conversationId, 'conversation', 128),
       'planId': _requiredText(planId, 'plan', 128),
     });

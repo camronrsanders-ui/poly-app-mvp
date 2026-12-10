@@ -2,9 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cloud_functions/cloud_functions.dart';
-
 import '../config/firebase_runtime.dart';
+import 'callable_http.dart';
 
 const int _maxSupportedEpochMillis = 253402300799999;
 
@@ -99,17 +98,11 @@ class VisibleProfilePhoto {
 }
 
 class ProfileMediaService {
-  ProfileMediaService({FirebaseFunctions? functions})
-      : _functions = functions ?? FirebaseFunctions.instance;
-
-  final FirebaseFunctions _functions;
-
   Future<ProfileMediaUpload> beginUpload(String contentType) async {
-    final callable = _functions.httpsCallable('beginProfilePhotoUpload');
-    final result = await callable.call<Map<String, dynamic>>({
+    final rawData = await callFunction('beginProfilePhotoUpload', {
       'contentType': contentType,
     });
-    final data = result.data;
+    final data = Map<String, dynamic>.from(rawData);
     final photoId = data['photoId'] as String?;
     final rawUploadUrl = data['uploadUrl'] as String?;
     final requiredContentType = data['requiredContentType'] as String?;
@@ -152,8 +145,7 @@ class ProfileMediaService {
         throw StateError(
             'Local profile photo upload is disabled in this build.');
       }
-      final callable = _functions.httpsCallable('confirmProfilePhotoUpload');
-      await callable.call<Map<String, dynamic>>({
+      await callFunction('confirmProfilePhotoUpload', {
         'photoId': authorization.photoId,
         'contentType': authorization.requiredContentType,
         'emulatorBytesBase64': base64Encode(bytes),
@@ -184,16 +176,16 @@ class ProfileMediaService {
   }
 
   Future<String> confirmUpload(String photoId) async {
-    final callable = _functions.httpsCallable('confirmProfilePhotoUpload');
-    final result =
-        await callable.call<Map<String, dynamic>>({'photoId': photoId});
-    return result.data['status'] as String? ?? 'pending_processing';
+    final data =
+        await callFunction('confirmProfilePhotoUpload', {'photoId': photoId});
+    final resultData = Map<String, dynamic>.from(data);
+    return resultData['status'] as String? ?? 'pending_processing';
   }
 
   Future<List<ProfileMediaStatus>> listMyPhotos() async {
-    final callable = _functions.httpsCallable('listMyProfilePhotos');
-    final result = await callable.call<Map<String, dynamic>>();
-    final raw = result.data['photos'];
+    final data = await callFunction('listMyProfilePhotos');
+    final resultData = Map<String, dynamic>.from(data);
+    final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -203,13 +195,13 @@ class ProfileMediaService {
   }
 
   Future<List<VisibleProfilePhoto>> listVisiblePhotos(String ownerUid) async {
-    final callable = _functions.httpsCallable('listMyProfilePhotos');
     final payload = <String, dynamic>{'ownerUid': ownerUid};
     if (useFirebaseEmulators) {
       payload['emulatorHost'] = firebaseEmulatorHost;
     }
-    final result = await callable.call<Map<String, dynamic>>(payload);
-    final raw = result.data['photos'];
+    final data = await callFunction('listMyProfilePhotos', payload);
+    final resultData = Map<String, dynamic>.from(data);
+    final raw = resultData['photos'];
     if (raw is! List) return const [];
     return raw
         .whereType<Map>()
@@ -219,13 +211,13 @@ class ProfileMediaService {
   }
 
   Future<Uri> getAccessUrl(String photoId) async {
-    final callable = _functions.httpsCallable('getProfilePhotoAccess');
     final payload = <String, dynamic>{'photoId': photoId};
     if (useFirebaseEmulators) {
       payload['emulatorHost'] = firebaseEmulatorHost;
     }
-    final result = await callable.call<Map<String, dynamic>>(payload);
-    final url = result.data['url'] as String?;
+    final data = await callFunction('getProfilePhotoAccess', payload);
+    final resultData = Map<String, dynamic>.from(data);
+    final url = resultData['url'] as String?;
     if (url == null || url.isEmpty) {
       throw StateError('Profile photo access response was incomplete.');
     }
@@ -233,10 +225,9 @@ class ProfileMediaService {
   }
 
   Future<void> deletePhoto(String photoId) async {
-    final callable = _functions.httpsCallable('deleteProfilePhoto');
-    final result =
-        await callable.call<Map<String, dynamic>>({'photoId': photoId});
-    if (result.data['deleted'] != true) {
+    final data = await callFunction('deleteProfilePhoto', {'photoId': photoId});
+    final resultData = Map<String, dynamic>.from(data);
+    if (resultData['deleted'] != true) {
       throw StateError('Profile photo was not deleted.');
     }
   }

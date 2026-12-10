@@ -94,7 +94,7 @@ test('the group messaging service uses callables only, never Firestore', () => {
     'listCircleConversationMessages',
     'sendCircleConversationMessage',
   ]) {
-    assert.match(service, new RegExp(`httpsCallable\\('${name}'\\)`));
+    assert.match(service, new RegExp(`callFunction\\('${name}'[,\\)]`));
   }
 });
 
@@ -247,7 +247,7 @@ test('entry exports the seven C4-11 group chat callables', () => {
     );
     assert.match(
       service,
-      new RegExp(`httpsCallable\\('${name}'\\)`),
+      new RegExp(`callFunction\\('${name}'[,\\)]`),
       `${name} has a Dart callable literal`,
     );
   }

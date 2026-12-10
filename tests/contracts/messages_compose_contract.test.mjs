@@ -50,7 +50,7 @@ test('selecting a person reuses an existing conversation before creating one', (
   assert.notEqual(ensure, -1);
   assert.ok(existing < ensure);
   assert.match(messages, /MessagingService\(\)\.ensureConversation\(otherUid\)/);
-  assert.match(messagingService, /httpsCallable\('createConversation'\)/);
+  assert.match(messagingService, /callFunction\('createConversation'[,\)]/);
 });
 
 test('picker states are honest about no connections and none available', () => {

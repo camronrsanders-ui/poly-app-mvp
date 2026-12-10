@@ -1,5 +1,6 @@
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
+import 'callable_http.dart';
 
 /// The member's own Cycle 4 §4 messaging settings, exactly as the backend
 /// projects them. Defaults are the privacy defaults: presence sharing is
@@ -63,34 +64,30 @@ class ConversationPeerState {
 /// heartbeats and receipt markers are in functions-only collections that
 /// no client can read directly.
 class MessageStateService {
-  MessageStateService({
-    FirebaseAuth? auth,
-    FirebaseFunctions? functions,
-  })  : _auth = auth ?? FirebaseAuth.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+  MessageStateService({FirebaseAuth? auth})
+      : _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseAuth _auth;
-  final FirebaseFunctions _functions;
 
   bool get _signedIn => _auth.currentUser != null;
 
   Future<MessagingSettings> loadMySettings() async {
-    final callable = _functions.httpsCallable('getMyMessagingSettings');
-    final result = await callable.call<Map<String, dynamic>>();
-    return MessagingSettings.fromMap(result.data);
+    final data = await callFunction('getMyMessagingSettings');
+    final resultData = Map<String, dynamic>.from(data);
+    return MessagingSettings.fromMap(resultData);
   }
 
   Future<MessagingSettings> updateMySettings({
     String? presenceSharing,
     bool? readReceiptsEnabled,
   }) async {
-    final callable = _functions.httpsCallable('updateMyMessagingSettings');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('updateMyMessagingSettings', {
       if (presenceSharing != null) 'presenceSharing': presenceSharing,
       if (readReceiptsEnabled != null)
         'readReceiptsEnabled': readReceiptsEnabled,
     });
-    return MessagingSettings.fromMap(result.data);
+    final resultData = Map<String, dynamic>.from(data);
+    return MessagingSettings.fromMap(resultData);
   }
 
   /// Foreground heartbeat. Best-effort by design: a failed touch simply
@@ -99,8 +96,7 @@ class MessageStateService {
   Future<void> touchPresence() async {
     if (!_signedIn) return;
     try {
-      final callable = _functions.httpsCallable('touchPresence');
-      await callable.call<Map<String, dynamic>>();
+      await callFunction('touchPresence');
     } catch (_) {
       // Presence is opt-in decoration on messaging; never block on it.
     }
@@ -111,11 +107,11 @@ class MessageStateService {
   /// result — the response carries no field for them at all.
   Future<Set<String>> loadActiveNowPeers(List<String> uids) async {
     if (!_signedIn || uids.isEmpty) return const {};
-    final callable = _functions.httpsCallable('getActiveNowPeers');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('getActiveNowPeers', {
       'uids': uids,
     });
-    final raw = result.data['activeNowUids'];
+    final resultData = Map<String, dynamic>.from(data);
+    final raw = resultData['activeNowUids'];
     if (raw is! List) return const {};
     return raw.map((value) => value.toString()).toSet();
   }
@@ -123,11 +119,11 @@ class MessageStateService {
   Future<ConversationPeerState> loadConversationPeerState(
     String conversationId,
   ) async {
-    final callable = _functions.httpsCallable('getConversationPeerState');
-    final result = await callable.call<Map<String, dynamic>>({
+    final data = await callFunction('getConversationPeerState', {
       'conversationId': conversationId,
     });
-    return ConversationPeerState.fromMap(result.data);
+    final resultData = Map<String, dynamic>.from(data);
+    return ConversationPeerState.fromMap(resultData);
   }
 
   /// Confirms, from this (the recipient's) client, that a message from
@@ -139,8 +135,7 @@ class MessageStateService {
     required String messageId,
     required String kind,
   }) async {
-    final callable = _functions.httpsCallable('ackConversationReceipt');
-    await callable.call<Map<String, dynamic>>({
+    await callFunction('ackConversationReceipt', {
       'conversationId': conversationId,
       'messageId': messageId,
       'kind': kind,
