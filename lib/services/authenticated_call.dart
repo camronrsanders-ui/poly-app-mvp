@@ -84,8 +84,8 @@ Future<T> callWithAuthRecovery<T>(
 /// The binding between one recovering load and the auth session
 /// that started it.
 ///
-/// [bind] subscribes to the auth state for the load's whole life.
-/// The first signed-in user — the current one, or the first who
+/// [bind] watches the auth state for the load's whole life. The
+/// first signed-in user — the current one, or the first who
 /// arrives within [authRecoveryWait] when the load starts
 /// signed-out — becomes the bound session. Every later auth-state
 /// emission that is not that session (a sign-out, an account
@@ -100,12 +100,21 @@ Future<T> callWithAuthRecovery<T>(
 /// loads would accumulate listeners on the auth stream. Here the
 /// one subscription is cancelled by [close] on every exit path of
 /// [callWithAuthRecovery] — success, error, and timeout alike.
+///
+/// When a user is already signed in, the generation watch starts
+/// best-effort: an auth platform that cannot provide the state
+/// stream at all (a stub implementing only `currentUser`) must not
+/// fail a load that previously worked — the load then keeps its
+/// uid binding and skips generation tracking. The signed-out wait
+/// has no such fallback: the stream is how it waits, exactly as
+/// before.
 class _SessionBinding {
   _SessionBinding(this._auth);
 
   final FirebaseAuth _auth;
   StreamSubscription<User?>? _subscription;
   Timer? _bindTimer;
+  Completer<User?>? _bindCompleter;
   String? _boundUid;
   bool _generationEnded = false;
 
@@ -113,30 +122,15 @@ class _SessionBinding {
   /// no user arrives within [authRecoveryWait] (the caller is
   /// genuinely signed out).
   Future<String?> bind() async {
-    final completer = Completer<User?>();
-    _subscription = _auth.authStateChanges().listen(
-      (user) {
-        final boundUid = _boundUid;
-        if (boundUid == null) {
-          if (user != null && !completer.isCompleted) {
-            _boundUid = user.uid;
-            completer.complete(user);
-          }
-        } else if (user?.uid != boundUid) {
-          _generationEnded = true;
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completer.isCompleted) {
-          completer.completeError(error, stackTrace);
-        }
-      },
-    );
     final current = _auth.currentUser;
     if (current != null) {
       _boundUid = current.uid;
+      _watchTransitions(bestEffort: true);
       return current.uid;
     }
+    final completer = Completer<User?>();
+    _bindCompleter = completer;
+    _watchTransitions(bestEffort: false);
     _bindTimer = Timer(authRecoveryWait, () {
       if (!completer.isCompleted) completer.complete(null);
     });
@@ -146,6 +140,41 @@ class _SessionBinding {
     } finally {
       _bindTimer?.cancel();
       _bindTimer = null;
+    }
+  }
+
+  /// Subscribes to the auth state: while the load is unbound, the
+  /// first signed-in user binds it; once bound, any emission that
+  /// is not the bound session ends the generation. With
+  /// [bestEffort], a stream that cannot even be obtained is
+  /// skipped instead of failing the load (see the class doc).
+  void _watchTransitions({required bool bestEffort}) {
+    try {
+      _subscription = _auth.authStateChanges().listen(
+        (user) {
+          final boundUid = _boundUid;
+          if (boundUid == null) {
+            final completer = _bindCompleter;
+            if (user != null &&
+                completer != null &&
+                !completer.isCompleted) {
+              _boundUid = user.uid;
+              completer.complete(user);
+            }
+          } else if (user?.uid != boundUid) {
+            _generationEnded = true;
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          final completer = _bindCompleter;
+          if (completer != null && !completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      );
+    } catch (_) {
+      if (!bestEffort) rethrow;
+      _subscription = null;
     }
   }
 
