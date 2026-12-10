@@ -430,8 +430,7 @@ void main() {
       expect(authPlatform.hasAuthStateListener, isFalse);
     });
 
-    test('repeated signed-out loads leave no auth listeners behind',
-        () async {
+    test('repeated signed-out loads leave no auth listeners behind', () async {
       authPlatform.dropUser();
       var calls = 0;
       functionsPlatform.responder = (name) {
