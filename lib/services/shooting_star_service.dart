@@ -1,7 +1,6 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-import 'authenticated_call.dart';
 import 'callable_http.dart';
 
 /// Client for the Shooting Stars callables (checklist D8/D9).
@@ -192,16 +191,8 @@ class ShootingStarService implements ShootingStarRepository {
 
   @override
   Future<ShootingStarInbox> loadInbox() async {
-    // The inbox is the app's earliest callable load on two surfaces
-    // (Discover fires it from initState; the profile surface reaches
-    // it through loadAvailabilityFor), so it goes through the auth
-    // recovery: a first attempt fired before the caller's
-    // credentials are ready recovers in-session instead of wedging
-    // the surface's error state until a manual retry.
-    final data = await callWithAuthRecovery(
-      () => callFunction('listMyShootingStars'),
-      auth: _auth,
-    );
+    _requireSignedIn();
+    final data = await callFunction('listMyShootingStars');
     final resultData = Map<String, dynamic>.from(data);
     return _parseInbox(resultData);
   }
