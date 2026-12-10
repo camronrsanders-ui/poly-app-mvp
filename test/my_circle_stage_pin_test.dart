@@ -558,8 +558,11 @@ void main() {
       ]) {
         // The roster list builds lazily: scroll it until the
         // row exists, then assert it is really in the sheet.
+        // (The in-sheet finder is the scroll target: the
+        // unscoped name can also match the focused person's
+        // planet pill behind the sheet.)
         await tester.scrollUntilVisible(
-          find.text(name),
+          inSheet(name),
           100,
           scrollable: sheetScrollable.first,
         );
