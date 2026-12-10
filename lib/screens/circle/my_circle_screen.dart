@@ -2092,14 +2092,7 @@ class _MyCircleScreenState extends State<MyCircleScreen>
     // roster remeasures (see _stagePinKey).
     final stagePinKey = '${active.id}|${MediaQuery.sizeOf(context)}|'
         '${MediaQuery.textScalerOf(context).scale(16).toStringAsFixed(2)}|'
-        '${active.people.map((person) {
-      final uid = _uidOf(person);
-      return '$uid:${person['displayName']}:${person['age']}:'
-          '${person['city']}:${person['region']}:'
-          '${person['relationshipStructure']}:'
-          '${person['relationshipStatus']}:${person['headline']}:'
-          '${connectedUids.contains(uid)}';
-    }).join(',')}';
+        '${active.people.map(_uidOf).join(',')}';
     _currentStagePinKey = stagePinKey;
     final stagePinned = !scrollForLargeText &&
         _stagePinKey == stagePinKey &&
