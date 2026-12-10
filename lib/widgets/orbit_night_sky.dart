@@ -156,11 +156,7 @@ class OrbitNightSky extends StatefulWidget {
   /// A star's alpha at [phase]: steady stars hold their base alpha;
   /// twinkling stars breathe between 70% and 100% of it.
   static double starAlpha(NightSkyStar star, double phase) {
-    final period = star.twinklePeriodSeconds;
-    if (period == null) return star.baseAlpha;
-    final elapsed = phase * _loopSeconds;
-    final wave = math.sin(2 * math.pi * elapsed / period + star.twinklePhase);
-    return star.baseAlpha * (0.85 + 0.15 * wave);
+    return star.baseAlpha;
   }
 
   /// A distant body's pixel offset at [phase]: it rides at half the
