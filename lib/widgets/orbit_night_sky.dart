@@ -256,8 +256,7 @@ class _OrbitNightSkyState extends State<OrbitNightSky>
 
   void _syncDrift() {
     OrbitSceneMotion.reduceMotion(MediaQuery.maybeOf(context));
-    final canDrift =
-        widget.driftEnabled && _foreground && _tickerEnabled;
+    final canDrift = widget.driftEnabled && _foreground && _tickerEnabled;
     if (canDrift) {
       // Repeat starts from the existing phase, so resume never jumps.
       if (!_drift.isAnimating) _drift.repeat();
