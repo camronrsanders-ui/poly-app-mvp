@@ -38,8 +38,7 @@ Finder orbitFinder() => find.byWidgetPredicate(
       (widget) => widget is PolycircleSpatialOrbit,
     );
 
-double orbitHeight(WidgetTester tester) =>
-    tester.getSize(orbitFinder()).height;
+double orbitHeight(WidgetTester tester) => tester.getSize(orbitFinder()).height;
 
 Finder portraitOf(String id) => find.descendant(
       of: find.byKey(ValueKey<String>(id)),
@@ -123,8 +122,7 @@ void main() {
                 ],
                 archivedCircles: [],
               ),
-              loadVisiblePhotos: (uid) async =>
-                  const <VisibleProfilePhoto>[],
+              loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
               respondToInviteAction: ({
                 required String inviteId,
                 required bool accept,
@@ -245,8 +243,7 @@ void main() {
                 invites: const [],
                 archivedCircles: const [],
               ),
-              loadVisiblePhotos: (uid) async =>
-                  const <VisibleProfilePhoto>[],
+              loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
             ),
           ),
         ),
@@ -275,10 +272,8 @@ void main() {
       while (frames < 200) {
         await tester.pump(const Duration(milliseconds: 16));
         frames++;
-        final copies = find
-            .text('Person 1, 30', skipOffstage: false)
-            .evaluate()
-            .length;
+        final copies =
+            find.text('Person 1, 30', skipOffstage: false).evaluate().length;
         // The new world's measurement stack is the proof the
         // switch actually happened (the two worlds share a
         // roster, so their geometry alone cannot say so).
@@ -290,9 +285,7 @@ void main() {
         // is gone again (the pin has landed and the stack is
         // removed), every portrait is rendered, and geometry
         // is stable.
-        if (sawMeasurement &&
-            !current.contains('absent') &&
-            copies == 1) {
+        if (sawMeasurement && !current.contains('absent') && copies == 1) {
           if (current == previous) {
             settled = true;
             break;
@@ -379,14 +372,12 @@ void main() {
             loadProfile: (uid) async => <String, dynamic>{
               'displayName': 'Cam',
             },
-            loadSnapshot: () async =>
-                const CircleMembershipSnapshot(
+            loadSnapshot: () async => const CircleMembershipSnapshot(
               circles: [],
               invites: [],
               archivedCircles: [],
             ),
-            loadVisiblePhotos: (uid) async =>
-                const <VisibleProfilePhoto>[],
+            loadVisiblePhotos: (uid) async => const <VisibleProfilePhoto>[],
             openSafetyAction: () async {
               safetyOpened = true;
             },
