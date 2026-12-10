@@ -23,8 +23,7 @@ void main() {
           .distance;
 
   group('layered drift', () {
-    test('the near layer out-drifts the sky the founder called frozen',
-        () {
+    test('the near layer out-drifts the sky the founder called frozen', () {
       // The old sky's only motion: the artwork transform, a
       // 66-second Lissajous capped at 22 by 13 logical pixels,
       // reproduced here as the baseline the new sky must beat.
@@ -44,8 +43,7 @@ void main() {
           reason: 'crisp stars must plainly move within five seconds');
     });
 
-    test('parallax: the near layer travels farther than the far layer',
-        () {
+    test('parallax: the near layer travels farther than the far layer', () {
       final farTravel = travelled(NightSkyLayer.far, 0, fiveSeconds);
       final nearTravel = travelled(NightSkyLayer.near, 0, fiveSeconds);
       expect(farTravel, greaterThan(0));
@@ -57,8 +55,7 @@ void main() {
         expect(travelled(layer, 0, 1), lessThan(1e-9),
             reason: '$layer must end the loop where it began');
       }
-      final twinkling =
-          OrbitNightSky.stars.firstWhere((star) => star.twinkles);
+      final twinkling = OrbitNightSky.stars.firstWhere((star) => star.twinkles);
       expect(
         OrbitNightSky.starAlpha(twinkling, 0),
         closeTo(OrbitNightSky.starAlpha(twinkling, 1), 1e-9),
@@ -68,8 +65,7 @@ void main() {
 
   group('twinkle', () {
     test('a twinkling star breathes; a steady star holds its alpha', () {
-      final twinkling =
-          OrbitNightSky.stars.firstWhere((star) => star.twinkles);
+      final twinkling = OrbitNightSky.stars.firstWhere((star) => star.twinkles);
       var lowest = double.infinity;
       var highest = 0.0;
       for (var i = 0; i <= 40; i++) {
@@ -81,8 +77,7 @@ void main() {
           reason: 'twinkle must be a real brightness change, not a '
               'shimmer only a test could see');
 
-      final steady =
-          OrbitNightSky.stars.firstWhere((star) => !star.twinkles);
+      final steady = OrbitNightSky.stars.firstWhere((star) => !star.twinkles);
       for (final phase in [0.0, 0.21, 0.5, 0.77, 1.0]) {
         expect(OrbitNightSky.starAlpha(steady, phase), steady.baseAlpha);
       }
@@ -139,8 +134,7 @@ void main() {
   });
 
   group('shooting stars stay special', () {
-    test('the ambient sky can only draw circles — no streak primitive',
-        () {
+    test('the ambient sky can only draw circles — no streak primitive', () {
       final source =
           File('lib/widgets/orbit_night_sky.dart').readAsStringSync();
       expect(source, contains('drawCircle'),
@@ -162,8 +156,7 @@ void main() {
 
     test('the painter repaints only when the phase advances', () {
       final parked = OrbitNightSkyPainter(phase: 0.25);
-      expect(parked.shouldRepaint(OrbitNightSkyPainter(phase: 0.25)),
-          isFalse);
+      expect(parked.shouldRepaint(OrbitNightSkyPainter(phase: 0.25)), isFalse);
       expect(parked.shouldRepaint(OrbitNightSkyPainter(phase: 0.5)), isTrue);
     });
   });
@@ -182,10 +175,9 @@ void main() {
       );
     }
 
-    OrbitNightSkyPainter painter(WidgetTester tester) =>
-        tester
-            .widget<CustomPaint>(find.byKey(OrbitNightSky.starfieldKey))
-            .painter! as OrbitNightSkyPainter;
+    OrbitNightSkyPainter painter(WidgetTester tester) => tester
+        .widget<CustomPaint>(find.byKey(OrbitNightSky.starfieldKey))
+        .painter! as OrbitNightSkyPainter;
 
     testWidgets('the sky animates when drift is enabled', (tester) async {
       await tester.pumpWidget(sky(reduceMotion: false));
@@ -197,8 +189,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Reduce Motion parks every animated property',
-        (tester) async {
+    testWidgets('Reduce Motion parks every animated property', (tester) async {
       await tester.pumpWidget(sky(reduceMotion: true));
       await tester.pump();
       final parkedPhase = painter(tester).phase;
