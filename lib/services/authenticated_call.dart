@@ -90,6 +90,7 @@ Future<String?> _boundSessionUid(FirebaseAuth auth) async {
   final timer = Timer(authRecoveryWait, () {
     if (!completer.isCompleted) completer.complete(null);
   });
+  // ignore: unused_local_variable
   final subscription = auth.authStateChanges().listen(
     (user) {
       if (user != null && !completer.isCompleted) {
