@@ -11,6 +11,7 @@ import '../../services/profile_views_service.dart';
 import '../../services/safety_service.dart';
 import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/shooting_star_celestial.dart';
 import '../../widgets/shooting_star_mark.dart';
 import '../../widgets/sky_app_bar.dart';
 import '../../widgets/why_our_worlds_cross.dart';
@@ -243,6 +244,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     }
   }
 
+  VoidCallback? _closeStarDeparture;
+
   Future<void> _shootStar() async {
     if (_uid.isEmpty || _starActing) return;
     setState(() => _starActing = true);
@@ -250,6 +253,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       final sender = widget.sendShootingStar ?? ShootingStarService().sendStar;
       final outcome = await sender(_uid);
       if (!mounted) return;
+      _closeStarDeparture?.call();
+      _closeStarDeparture = showShootingStarDeparture(context);
       setState(() {
         _starAvailability = ShootingStarAvailability(
           state: ShootingStarButtonState.pending,
@@ -712,6 +717,12 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         );
       },
     );
+  }
+
+  @override
+  void dispose() {
+    _closeStarDeparture?.call();
+    super.dispose();
   }
 
   @override
