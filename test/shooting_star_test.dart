@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/discover/discover_screen.dart';
@@ -6,6 +8,7 @@ import 'package:polycircle/screens/profile/profile_detail_screen.dart';
 import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/shooting_star_service.dart';
+import 'package:polycircle/widgets/shooting_star_celestial.dart';
 import 'package:polycircle/widgets/shooting_star_flight.dart';
 import 'package:polycircle/widgets/shooting_star_mark.dart';
 
@@ -199,10 +202,10 @@ class _RefusedThenFlakyShootingStarRepository
   Future<void> respondToStar(String otherUid, {required bool accept}) async {}
 }
 
-Widget _discoverApp(ShootingStarRepository stars) {
+Widget _discoverApp(ShootingStarRepository stars, {bool reduce = true}) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
       child: child!,
     ),
     home: Scaffold(
@@ -221,6 +224,26 @@ Widget _discoverApp(ShootingStarRepository stars) {
 }
 
 void main() {
+  testWidgets('motion policy skips the outbound flight under Reduce Motion',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: Scaffold(body: Builder(builder: (context) {
+        return TextButton(
+          onPressed: () => showShootingStarDeparture(context),
+          child: const Text('Finish confirmed send'),
+        );
+      })),
+    ));
+    await tester.tap(find.text('Finish confirmed send'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
+  });
+
+
   testWidgets('send action is available, sends, then shows sent state',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -229,8 +252,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final stars = _FakeShootingStarRepository(_inbox());
-    await tester.pumpWidget(_discoverApp(stars));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(_discoverApp(stars, reduce: false));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
 
     final button = find.byKey(const ValueKey('discovery-shoot-star'));
     expect(button, findsOneWidget);
@@ -243,9 +267,15 @@ void main() {
     // The Discover page scrolls; the star action sits below the fold
     // at this viewport height, so bring it into view before tapping.
     await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     await tester.tap(button);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
 
     expect(stars.sentTo, ['profile-0']);
     expect(find.text('Shooting star sent to Profile 0.'), findsOneWidget);
@@ -538,6 +568,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final sentTo = <String>[];
+    final send = Completer<ShootingStarSendOutcome>();
     await tester.pumpWidget(
       MaterialApp(
         home: ProfileDetailScreen.test(
@@ -560,10 +591,7 @@ void main() {
           ),
           sendShootingStar: (uid) async {
             sentTo.add(uid);
-            return const ShootingStarSendOutcome(
-              expiresAtMs: 999,
-              nextFreeStarAtMs: null,
-            );
+            return send.future;
           },
         ),
       ),
@@ -576,7 +604,17 @@ void main() {
     expect(find.text('Send a Shooting Star'), findsOneWidget);
 
     await tester.tap(button);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
+    send.complete(const ShootingStarSendOutcome(
+      expiresAtMs: 999,
+      nextFreeStarAtMs: null,
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsOneWidget);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
 
     expect(sentTo, ['target-1']);
     expect(find.text('Shooting star sent.'), findsOneWidget);
@@ -763,6 +801,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
     expect(stars.sendAttempts, ['profile-0']);
     expect(stars.inboxLoads, 2);
 
