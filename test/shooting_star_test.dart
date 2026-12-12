@@ -13,14 +13,14 @@ import 'package:polycircle/widgets/shooting_star_flight.dart';
 import 'package:polycircle/widgets/shooting_star_mark.dart';
 
 Map<String, dynamic> _profile(int index) => {
-  'uid': 'profile-$index',
-  'displayName': 'Profile $index',
-  'age': 25 + index,
-  'city': 'Fictional City',
-  'region': 'FC',
-  'headline': 'An emulator-safe nearby world',
-  'intentionTags': ['Friendship', 'Dating'],
-};
+      'uid': 'profile-$index',
+      'displayName': 'Profile $index',
+      'age': 25 + index,
+      'city': 'Fictional City',
+      'region': 'FC',
+      'headline': 'An emulator-safe nearby world',
+      'intentionTags': ['Friendship', 'Dating'],
+    };
 
 class _FakeDiscoverRepository implements DiscoverRepository {
   @override
@@ -476,21 +476,20 @@ void main() {
           star: _receivedStar(),
           repository: stars,
           loadVisiblePhotos: (_) async => const [],
-          reportAction:
-              ({
-                required reportedUid,
-                required reason,
-                required details,
-                required contentType,
-                contentId,
-              }) async {
-                report = {
-                  'reportedUid': reportedUid,
-                  'reason': reason,
-                  'contentType': contentType,
-                  'contentId': contentId,
-                };
-              },
+          reportAction: ({
+            required reportedUid,
+            required reason,
+            required details,
+            required contentType,
+            contentId,
+          }) async {
+            report = {
+              'reportedUid': reportedUid,
+              'reason': reason,
+              'contentType': contentType,
+              'contentId': contentId,
+            };
+          },
         ),
       ),
     );
@@ -591,9 +590,9 @@ void main() {
           loadVisiblePhotos: (_) async => const [],
           loadShootingStarAvailability: (_) async =>
               const ShootingStarAvailability(
-                state: ShootingStarButtonState.available,
-                nextFreeStarAtMs: null,
-              ),
+            state: ShootingStarButtonState.available,
+            nextFreeStarAtMs: null,
+          ),
           sendShootingStar: (uid) async {
             sentTo.add(uid);
             return send.future;
@@ -654,9 +653,9 @@ void main() {
           loadVisiblePhotos: (_) async => const [],
           loadShootingStarAvailability: (_) async =>
               const ShootingStarAvailability(
-                state: ShootingStarButtonState.spent,
-                nextFreeStarAtMs: nextFree,
-              ),
+            state: ShootingStarButtonState.spent,
+            nextFreeStarAtMs: nextFree,
+          ),
         ),
       ),
     );
@@ -672,7 +671,8 @@ void main() {
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });
 
-  testWidgets('focus panel puts the Shooting Star first, above the '
+  testWidgets(
+      'focus panel puts the Shooting Star first, above the '
       'profile world action', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -699,7 +699,8 @@ void main() {
     );
   });
 
-  testWidgets('a failed star inbox load shows a retry in the focus '
+  testWidgets(
+      'a failed star inbox load shows a retry in the focus '
       'panel and the retry restores the send action', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -728,7 +729,8 @@ void main() {
     expect(find.text('Send a Shooting Star'), findsOneWidget);
   });
 
-  testWidgets('profile screen shows a retry when the star load fails '
+  testWidgets(
+      'profile screen shows a retry when the star load fails '
       'and the retry restores the button', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -780,7 +782,8 @@ void main() {
     expect(find.text('Send a Shooting Star'), findsOneWidget);
   });
 
-  testWidgets('a refused send whose refresh fails swaps the stale send '
+  testWidgets(
+      'a refused send whose refresh fails swaps the stale send '
       'action for a retry, and the retry restores the verified '
       'spent state', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -1005,9 +1008,9 @@ void main() {
           loadVisiblePhotos: (_) async => const [],
           loadShootingStarAvailability: (_) async =>
               const ShootingStarAvailability(
-                state: ShootingStarButtonState.available,
-                nextFreeStarAtMs: null,
-              ),
+            state: ShootingStarButtonState.available,
+            nextFreeStarAtMs: null,
+          ),
         ),
       ),
     );
@@ -1048,9 +1051,9 @@ void main() {
           loadVisiblePhotos: (_) async => const [],
           loadShootingStarAvailability: (_) async =>
               const ShootingStarAvailability(
-                state: ShootingStarButtonState.spent,
-                nextFreeStarAtMs: 1797000000000,
-              ),
+            state: ShootingStarButtonState.spent,
+            nextFreeStarAtMs: 1797000000000,
+          ),
         ),
       ),
     );
@@ -1066,7 +1069,8 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNothing);
   });
 
-  testWidgets('both load-error stand-ins wear the muted Glint, not the '
+  testWidgets(
+      'both load-error stand-ins wear the muted Glint, not the '
       'outline glyph', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -1176,8 +1180,8 @@ void main() {
     Widget flightApp({required bool reduceMotion}) {
       return MaterialApp(
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(disableAnimations: reduceMotion),
+          data:
+              MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
           child: child!,
         ),
         home: const Scaffold(body: ShootingStarFlight()),
@@ -1223,7 +1227,8 @@ void main() {
       expect(painter().progress as double, 1);
     });
 
-    testWidgets('opened under reduce motion, motion enabled later: '
+    testWidgets(
+        'opened under reduce motion, motion enabled later: '
         'settled at once, no delayed flight', (tester) async {
       await tester.pumpWidget(flightApp(reduceMotion: true));
       await tester.pump();
