@@ -14,6 +14,7 @@ import '../../services/shooting_star_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/discovery_orbit.dart';
 import '../../widgets/learn_entry_button.dart';
+import '../../widgets/shooting_star_celestial.dart';
 import '../../widgets/shooting_star_mark.dart';
 import '../../widgets/safety_entry_button.dart';
 import '../../widgets/orbit_night_sky.dart';
@@ -177,6 +178,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     return nextFree == null ? null : shootingStarDateLabel(nextFree);
   }
 
+  VoidCallback? _closeStarDeparture;
+
   Future<void> _shootStar(Map<String, dynamic> profile) async {
     final uid = profile['uid'] as String?;
     if (uid == null || _actingOn.contains(uid)) return;
@@ -185,6 +188,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       final outcome = await _stars.sendStar(uid);
       if (!mounted) return;
+      _closeStarDeparture?.call();
+      _closeStarDeparture = showShootingStarDeparture(context);
       final inbox = _starInbox;
       if (inbox != null) {
         setState(() {
@@ -324,6 +329,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 
   @override
   void dispose() {
+    _closeStarDeparture?.call();
     _sessionGeneration++;
     super.dispose();
   }

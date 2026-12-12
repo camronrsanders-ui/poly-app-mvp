@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/screens/discover/discover_screen.dart';
@@ -6,6 +8,7 @@ import 'package:polycircle/screens/profile/profile_detail_screen.dart';
 import 'package:polycircle/services/discover_location_service.dart';
 import 'package:polycircle/services/discovery_service.dart';
 import 'package:polycircle/services/shooting_star_service.dart';
+import 'package:polycircle/widgets/shooting_star_celestial.dart';
 import 'package:polycircle/widgets/shooting_star_flight.dart';
 import 'package:polycircle/widgets/shooting_star_mark.dart';
 
@@ -199,10 +202,10 @@ class _RefusedThenFlakyShootingStarRepository
   Future<void> respondToStar(String otherUid, {required bool accept}) async {}
 }
 
-Widget _discoverApp(ShootingStarRepository stars) {
+Widget _discoverApp(ShootingStarRepository stars, {bool reduce = true}) {
   return MaterialApp(
     builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
       child: child!,
     ),
     home: Scaffold(
@@ -221,43 +224,75 @@ Widget _discoverApp(ShootingStarRepository stars) {
 }
 
 void main() {
-  testWidgets('send action is available, sends, then shows sent state',
-      (tester) async {
+  testWidgets('motion policy skips the outbound flight under Reduce Motion', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              return TextButton(
+                onPressed: () => showShootingStarDeparture(context),
+                child: const Text('Finish confirmed send'),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Finish confirmed send'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
+  });
+
+  testWidgets('send action is available, sends, then shows sent state', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final stars = _FakeShootingStarRepository(_inbox());
-    await tester.pumpWidget(_discoverApp(stars));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(_discoverApp(stars, reduce: false));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
 
     final button = find.byKey(const ValueKey('discovery-shoot-star'));
     expect(button, findsOneWidget);
     expect(find.text('Send a Shooting Star'), findsOneWidget);
-    expect(
-      tester.widget<OutlinedButton>(button).onPressed,
-      isNotNull,
-    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
 
     // The Discover page scrolls; the star action sits below the fold
     // at this viewport height, so bring it into view before tapping.
     await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     await tester.tap(button);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('shooting-star-departure')),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
 
     expect(stars.sentTo, ['profile-0']);
     expect(find.text('Shooting star sent to Profile 0.'), findsOneWidget);
     expect(find.text('Shooting star sent'), findsOneWidget);
-    expect(
-      tester.widget<OutlinedButton>(button).onPressed,
-      isNull,
-    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });
 
-  testWidgets('spent quota disables the action and names the return date',
-      (tester) async {
+  testWidgets('spent quota disables the action and names the return date', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -283,8 +318,9 @@ void main() {
     expect(stars.sentTo, isEmpty);
   });
 
-  testWidgets('a pending star to the focused person shows the sent state',
-      (tester) async {
+  testWidgets('a pending star to the focused person shows the sent state', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -313,8 +349,9 @@ void main() {
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });
 
-  testWidgets('the banner opens the review and Connect answers the star',
-      (tester) async {
+  testWidgets('the banner opens the review and Connect answers the star', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -377,8 +414,9 @@ void main() {
     expect(find.byType(ShootingStarReviewScreen), findsNothing);
   });
 
-  testWidgets('the review screen safety menu blocks the sender and pops',
-      (tester) async {
+  testWidgets('the review screen safety menu blocks the sender and pops', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -404,9 +442,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(
-      find.byKey(const ValueKey('shooting-star-safety-menu')),
-    );
+    await tester.tap(find.byKey(const ValueKey('shooting-star-safety-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Block'));
     await tester.pumpAndSettle();
@@ -418,8 +454,9 @@ void main() {
     expect(find.byType(ShootingStarReviewScreen), findsNothing);
   });
 
-  testWidgets('the review screen safety menu reports the sender profile',
-      (tester) async {
+  testWidgets('the review screen safety menu reports the sender profile', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -458,9 +495,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(
-      find.byKey(const ValueKey('shooting-star-safety-menu')),
-    );
+    await tester.tap(find.byKey(const ValueKey('shooting-star-safety-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Report'));
     await tester.pumpAndSettle();
@@ -476,8 +511,9 @@ void main() {
     });
   });
 
-  testWidgets('reduced motion swaps the flight for a static star badge',
-      (tester) async {
+  testWidgets('reduced motion swaps the flight for a static star badge', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
@@ -497,9 +533,7 @@ void main() {
 
   testWidgets('with motion allowed the star actually flies', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: ShootingStarFlight()),
-      ),
+      const MaterialApp(home: Scaffold(body: ShootingStarFlight())),
     );
     await tester.pump();
 
@@ -538,6 +572,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final sentTo = <String>[];
+    final send = Completer<ShootingStarSendOutcome>();
     await tester.pumpWidget(
       MaterialApp(
         home: ProfileDetailScreen.test(
@@ -560,10 +595,7 @@ void main() {
           ),
           sendShootingStar: (uid) async {
             sentTo.add(uid);
-            return const ShootingStarSendOutcome(
-              expiresAtMs: 999,
-              nextFreeStarAtMs: null,
-            );
+            return send.future;
           },
         ),
       ),
@@ -576,15 +608,28 @@ void main() {
     expect(find.text('Send a Shooting Star'), findsOneWidget);
 
     await tester.tap(button);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
+    send.complete(
+      const ShootingStarSendOutcome(expiresAtMs: 999, nextFreeStarAtMs: null),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('shooting-star-departure')),
+      findsOneWidget,
+    );
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
 
     expect(sentTo, ['target-1']);
     expect(find.text('Shooting star sent.'), findsOneWidget);
     expect(find.text('Shooting star sent'), findsOneWidget);
   });
 
-  testWidgets('profile screen shows the spent state with its return date',
-      (tester) async {
+  testWidgets('profile screen shows the spent state with its return date', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -642,8 +687,9 @@ void main() {
     // render the send action, and it is the FIRST action — above
     // "Enter their profile world", where a scanning thumb finds it.
     final starAction = find.byKey(const ValueKey('discovery-shoot-star'));
-    final worldAction =
-        find.byKey(const ValueKey('discovery-enter-profile-world'));
+    final worldAction = find.byKey(
+      const ValueKey('discovery-enter-profile-world'),
+    );
     expect(starAction, findsOneWidget);
     expect(worldAction, findsOneWidget);
     expect(find.text('Send a Shooting Star'), findsOneWidget);
@@ -763,6 +809,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('shooting-star-departure')), findsNothing);
     expect(stars.sendAttempts, ['profile-0']);
     expect(stars.inboxLoads, 2);
 
@@ -936,8 +983,9 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNothing);
   });
 
-  testWidgets('the profile star button wears the Glint when available',
-      (tester) async {
+  testWidgets('the profile star button wears the Glint when available', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -978,8 +1026,9 @@ void main() {
     expect(find.byIcon(Icons.star_rounded), findsNothing);
   });
 
-  testWidgets('the profile star button wears the Glint when spent',
-      (tester) async {
+  testWidgets('the profile star button wears the Glint when spent', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1032,8 +1081,9 @@ void main() {
     await tester.pumpWidget(_discoverApp(stars));
     await tester.pumpAndSettle();
 
-    final discoverError =
-        find.byKey(const ValueKey('discovery-shoot-star-load-error'));
+    final discoverError = find.byKey(
+      const ValueKey('discovery-shoot-star-load-error'),
+    );
     expect(discoverError, findsOneWidget);
     expect(
       find.descendant(
@@ -1066,8 +1116,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final profileError =
-        find.byKey(const ValueKey('profile-shoot-star-load-error'));
+    final profileError = find.byKey(
+      const ValueKey('profile-shoot-star-load-error'),
+    );
     expect(profileError, findsOneWidget);
     expect(
       find.descendant(
@@ -1079,12 +1130,11 @@ void main() {
     expect(find.byIcon(Icons.star_outline_rounded), findsNothing);
   });
 
-  testWidgets('the arrival runs approach, bloom, then settles on the Glint',
-      (tester) async {
+  testWidgets('the arrival runs approach, bloom, then settles on the Glint', (
+    tester,
+  ) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: ShootingStarFlight()),
-      ),
+      const MaterialApp(home: Scaffold(body: ShootingStarFlight())),
     );
     await tester.pump();
 
@@ -1145,8 +1195,9 @@ void main() {
           widget.painter.runtimeType.toString() == '_ShootingStarPainter',
     );
 
-    testWidgets('reduce motion on mid-bloom, then off: settled, never frozen',
-        (tester) async {
+    testWidgets('reduce motion on mid-bloom, then off: settled, never frozen', (
+      tester,
+    ) async {
       await tester.pumpWidget(flightApp(reduceMotion: false));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 820));
@@ -1197,8 +1248,9 @@ void main() {
       expect(painter().progress as double, 1);
     });
 
-    testWidgets('backgrounded mid-flight: settled on return, no replay',
-        (tester) async {
+    testWidgets('backgrounded mid-flight: settled on return, no replay', (
+      tester,
+    ) async {
       await tester.pumpWidget(flightApp(reduceMotion: false));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -1218,8 +1270,9 @@ void main() {
     });
   });
 
-  testWidgets('reduced motion badge holds the Glint, not the stock glyph',
-      (tester) async {
+  testWidgets('reduced motion badge holds the Glint, not the stock glyph', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(

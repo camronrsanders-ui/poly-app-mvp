@@ -354,7 +354,11 @@ class _ShootingStarReviewScreenState extends State<ShootingStarReviewScreen> {
       ),
       body: Column(
         children: [
-          const ShootingStarFlight(),
+          ShootingStarFlight(
+            height: (MediaQuery.sizeOf(context).height * .265)
+                .clamp(108.0, 212.0)
+                .toDouble(),
+          ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),

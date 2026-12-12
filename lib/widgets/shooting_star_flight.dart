@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'orbit_night_sky.dart';
+import 'shooting_star_celestial.dart';
 import 'orbit_scene_motion.dart';
 import 'shooting_star_mark.dart';
 
@@ -123,11 +123,12 @@ class _ShootingStarFlightState extends State<ShootingStarFlight>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const OrbitNightSky(),
+          const ColoredBox(color: Color(0xff090812)),
           if (_reduceMotion)
             const Center(
-              child:
-                  _StaticStarBadge(key: ValueKey('shooting-star-static-badge')),
+              child: _StaticStarBadge(
+                key: ValueKey('shooting-star-static-badge'),
+              ),
             )
           else
             AnimatedBuilder(
@@ -195,218 +196,14 @@ class _ShootingStarPainter extends CustomPainter {
     return raw * raw * (3 - 2 * raw);
   }
 
-  /// The comet's presence: full during the approach, gone shortly
-  /// after the bloom opens (its light becomes the supernova's).
-  double get _cometAlpha {
-    if (_millis <= approachMs) return 1;
-    return (1 - (_millis - approachMs) / 150).clamp(0.0, 1.0).toDouble();
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || size.isEmpty) return;
-    final unit = math.min(size.width / 380, size.height / 110);
-    if (unit <= 0) return;
-    final center = Offset(size.width * 0.5, size.height * 0.58);
-
-    final cometAlpha = _cometAlpha;
-    if (cometAlpha > 0) _paintComet(canvas, size, center, unit, cometAlpha);
-
-    final envelope = bloomEnvelope;
-    if (envelope > 0.02) {
-      final bloomQ = ((_millis - approachMs) / (bloomEndMs - approachMs))
-          .clamp(0.0, 1.0)
-          .toDouble();
-      final growth = _easeOutCubic(bloomQ);
-      final settleShrink = 1 - 0.08 * settleGlintOpacity;
-      SupernovaArtwork.paint(
-        canvas,
-        center: center,
-        radius: 44 * unit * (0.38 + 0.62 * growth) * settleShrink,
-        opacity: envelope,
-        ringScale: 1 + 0.5 * growth,
-      );
-      if (phase == ShootingStarFlightPhase.bloom) {
-        _paintSparks(canvas, center, unit, bloomQ);
-      }
-    }
-
-    final glintOpacity = settleGlintOpacity;
-    if (glintOpacity > 0) {
-      GlintArtwork.paint(
-        canvas,
-        center: center,
-        size: 62 * unit * (0.85 + 0.15 * glintOpacity),
-        opacity: glintOpacity,
-      );
-    }
-  }
-
-  void _paintComet(
-    Canvas canvas,
-    Size size,
-    Offset end,
-    double unit,
-    double alpha,
-  ) {
-    final start = Offset(size.width * 1.04, -size.height * 0.16);
-    final control = Offset(size.width * 0.80, size.height * 0.06);
-    final a = (_millis / approachMs).clamp(0.0, 1.0).toDouble();
-    // Accelerating dive, adapted from the Supernova Landing study:
-    // a slow leave, then a fast fall into the bloom point.
-    final headT = 0.35 * a + 0.65 * math.pow(a, 1.75).toDouble();
-    final depth = 0.55 + 0.45 * headT;
-    final head = _pointOnCurve(start, control, end, headT);
-    final tailT = math.max(0.0, headT - 0.34);
-
-    // The truly tapered tail: three layered ribbons that narrow to
-    // a point at the tip and widen toward the nucleus.
-    const layers = [
-      (halfWidth: 11.0, opacity: 0.20),
-      (halfWidth: 6.5, opacity: 0.38),
-      (halfWidth: 3.2, opacity: 0.85),
-    ];
-    for (final layer in layers) {
-      _paintTailRibbon(
-        canvas,
-        start,
-        control,
-        end,
-        tailT,
-        headT,
-        layer.halfWidth * unit * depth,
-        layer.opacity * alpha,
-      );
-    }
-
-    // The nucleus: glow, gradient core, white highlight.
-    final glowRadius = 23 * unit * depth;
-    canvas.drawCircle(
-      head,
-      glowRadius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFFFFE9A8).withValues(alpha: 0.6 * alpha),
-            const Color(0xFFFFD97A).withValues(alpha: 0.22 * alpha),
-            const Color(0xFFFFD97A).withValues(alpha: 0),
-          ],
-          stops: const [0, 0.55, 1],
-        ).createShader(Rect.fromCircle(center: head, radius: glowRadius)),
-    );
-    final coreRadius = 10 * unit * depth;
-    canvas.drawCircle(
-      head,
-      coreRadius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFFFFFDF4).withValues(alpha: alpha),
-            const Color(0xFFFFE9A8).withValues(alpha: alpha),
-            const Color(0xFFFFD97A).withValues(alpha: alpha),
-          ],
-          stops: const [0, 0.6, 1],
-        ).createShader(Rect.fromCircle(center: head, radius: coreRadius)),
-    );
-    canvas.drawCircle(
-      head + const Offset(-2.5, -2.5) * unit * depth,
-      4 * unit * depth,
-      Paint()..color = const Color(0xFFFFFDF4).withValues(alpha: alpha),
-    );
-  }
-
-  void _paintTailRibbon(
-    Canvas canvas,
-    Offset start,
-    Offset control,
-    Offset end,
-    double tailT,
-    double headT,
-    double halfWidth,
-    double opacity,
-  ) {
-    if (headT <= tailT || opacity <= 0) return;
-    const samples = 22;
-    final left = <Offset>[];
-    final right = <Offset>[];
-    for (var i = 0; i <= samples; i++) {
-      final u = i / samples;
-      final t = tailT + (headT - tailT) * u;
-      final point = _pointOnCurve(start, control, end, t);
-      final tangent = _tangentOnCurve(start, control, end, t);
-      final length = tangent.distance;
-      if (length == 0) continue;
-      final normal = Offset(-tangent.dy / length, tangent.dx / length);
-      // Zero at the tip, full width at the nucleus: a true taper.
-      final w = halfWidth * math.pow(u, 1.6).toDouble();
-      left.add(point + normal * w);
-      right.add(point - normal * w);
-    }
-    if (left.length < 2) return;
-    // One closed contour: the left edge followed by the reversed
-    // right edge. (Separate addPolygon calls would start new
-    // subpaths and fill as two slivers with a gap.)
-    final path = Path()..addPolygon([...left, ...right.reversed], true);
-    final tailPoint = _pointOnCurve(start, control, end, tailT);
-    final headPoint = _pointOnCurve(start, control, end, headT);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = LinearGradient(
-          colors: [
-            const Color(0xFFD9A441).withValues(alpha: 0),
-            const Color(0xFFFFD97A).withValues(alpha: 0.55 * opacity),
-            const Color(0xFFFFE9A8).withValues(alpha: opacity),
-          ],
-          stops: const [0, 0.55, 1],
-        ).createShader(Rect.fromPoints(tailPoint, headPoint)),
-    );
-  }
-
-  /// One ring of sparks thrown off by the bloom — they travel
-  /// outward once and fade; nothing repeats.
-  void _paintSparks(Canvas canvas, Offset center, double unit, double bloomQ) {
-    final since = _millis - approachMs;
-    final rise = math.sin(math.pi / 2 * math.min(1.0, since / 70));
-    final spread = _easeOutCubic(bloomQ);
-    final fade = math.pow(1 - bloomQ, 1.4).toDouble();
-    final paint = Paint()..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 18; i++) {
-      final angle = i * math.pi / 9 + math.sin(i * 12.4) * 0.16;
-      final ray = Offset(math.cos(angle), 0.59 * math.sin(angle));
-      final speed = (28 + (i * 19 % 41)) * unit;
-      final start = center + ray * (8 * unit + speed * spread);
-      paint
-        ..color = (i % 3 == 0
-                ? const Color(0xFFFFE9A8)
-                : i % 3 == 1
-                    ? const Color(0xFFFFD97A)
-                    : const Color(0xFFD9A441))
-            .withValues(alpha: 0.82 * rise * fade)
-        ..strokeWidth = (i % 3 == 0 ? 1.8 : 1.2) * unit;
-      canvas.drawLine(start, start + ray * (9 * unit * (1 - bloomQ)), paint);
-    }
-  }
-
-  double _easeOutCubic(double x) => 1 - math.pow(1 - x, 3).toDouble();
-
-  Offset _pointOnCurve(Offset start, Offset control, Offset end, double t) {
-    final inverse = 1 - t;
-    return Offset(
-      inverse * inverse * start.dx +
-          2 * inverse * t * control.dx +
-          t * t * end.dx,
-      inverse * inverse * start.dy +
-          2 * inverse * t * control.dy +
-          t * t * end.dy,
-    );
-  }
-
-  Offset _tangentOnCurve(Offset start, Offset control, Offset end, double t) {
-    return Offset(
-      2 * (1 - t) * (control.dx - start.dx) + 2 * t * (end.dx - control.dx),
-      2 * (1 - t) * (control.dy - start.dy) + 2 * t * (end.dy - control.dy),
-    );
+    CelestialStarPainter(
+      departing: false,
+      progress: progress,
+      bloom: bloomEnvelope,
+      settle: settleGlintOpacity,
+    ).paint(canvas, size);
   }
 
   @override
