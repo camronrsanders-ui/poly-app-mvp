@@ -56,20 +56,45 @@ class PolycircleApp extends StatelessWidget {
           child: content,
         );
       },
-      home: const _SessionGate(),
+      home: const SessionGate(),
     );
   }
 }
 
-class _SessionGate extends StatefulWidget {
-  const _SessionGate();
+/// Routes a signed-in session by its trusted account record.
+///
+/// Public only so tests can drive it with fakes. Production builds it with no
+/// arguments (see [PolycircleApp]); every parameter defaults to the real
+/// service or screen, so behaviour without them is unchanged.
+@visibleForTesting
+class SessionGate extends StatefulWidget {
+  const SessionGate({
+    super.key,
+    this.authService,
+    this.profileService,
+    this.onboardingBuilder,
+    this.shellBuilder,
+    this.requestAdultSignal,
+    this.recordPolicyAcceptance,
+    this.birthDatePicker,
+  });
+
+  final AuthService? authService;
+  final ProfileService? profileService;
+  final WidgetBuilder? onboardingBuilder;
+  final WidgetBuilder? shellBuilder;
+  final AdultSignalRequester? requestAdultSignal;
+  final PolicyAcceptanceRecorder? recordPolicyAcceptance;
+  final BirthDatePicker? birthDatePicker;
+
   @override
-  State<_SessionGate> createState() => _SessionGateState();
+  State<SessionGate> createState() => _SessionGateState();
 }
 
-class _SessionGateState extends State<_SessionGate> {
-  final _auth = AuthService();
-  final _profiles = ProfileService();
+class _SessionGateState extends State<SessionGate> {
+  late final AuthService _auth = widget.authService ?? AuthService();
+  late final ProfileService _profiles =
+      widget.profileService ?? ProfileService();
   bool _showSignUp = false;
   int _refresh = 0;
 
@@ -142,16 +167,37 @@ class _SessionGateState extends State<_SessionGate> {
               final useAcceptanceAdultSignal = kDebugMode &&
                   useFirebaseEmulators &&
                   _acceptanceAdultSignalEnabled;
+              AdultSignalRequester? adultSignal = widget.requestAdultSignal;
+              if (adultSignal == null && useAcceptanceAdultSignal) {
+                adultSignal = _requestAcceptanceAdultSignal;
+              }
               return ComplianceGateScreen(
                 onSignOut: _auth.signOut,
-                requestAdultSignal: useAcceptanceAdultSignal
-                    ? _requestAcceptanceAdultSignal
-                    : null,
+                requestAdultSignal: adultSignal,
+                recordPolicyAcceptance: widget.recordPolicyAcceptance,
+                birthDatePicker: widget.birthDatePicker,
+                // If the live account stream is late or silent after a
+                // successful acceptance, the gate reads the saved account from
+                // the server and asks this session gate to re-subscribe. The
+                // callable's answer alone never advances the member: the
+                // account record stays the only authority.
+                checkSavedCompliance: () async {
+                  final saved = await _profiles.getAccountFromServer(user.uid);
+                  return accountHasCurrentCompliance(saved);
+                },
+                onAccountRefresh: () {
+                  if (!mounted || _auth.currentUser?.uid != user.uid) return;
+                  setState(() => _refresh++);
+                },
               );
             }
             if (account['onboardingComplete'] != true) {
+              final onboardingBuilder = widget.onboardingBuilder;
+              if (onboardingBuilder != null) return onboardingBuilder(context);
               return const OnboardingScreen(onComplete: _noop);
             }
+            final shellBuilder = widget.shellBuilder;
+            if (shellBuilder != null) return shellBuilder(context);
             return const MainShell();
           },
         );

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 
 import '../../config/compliance_policy.dart';
@@ -17,6 +20,64 @@ typedef BirthDatePicker = Future<DateTime?> Function(
   DateTime? currentBirthDate,
 );
 
+/// Reads the member's own account record from the server (not the local
+/// cache) and reports whether it already carries current adult-access
+/// compliance. Throws when the server cannot be reached.
+typedef SavedComplianceChecker = Future<bool> Function();
+
+/// How long the native age-signal request may run before the gate takes
+/// control back. That call can show a system consent sheet and wait on the
+/// member, so the bound is generous: it exists to end a hung bridge, not to
+/// hurry a person who is reading the prompt.
+const Duration complianceAgeSignalTimeout = Duration(seconds: 90);
+
+/// How long the client waits for the acceptance callable before treating its
+/// outcome as unknown. The server normally answers in well under a second.
+const Duration complianceRecorderTimeout = Duration(seconds: 20);
+
+/// How long, after the callable reports success, the gate waits for the
+/// account stream to deliver current compliance before it offers recovery.
+const Duration complianceRefreshWait = Duration(seconds: 10);
+
+/// How long a saved-status check (the Retry read) may take.
+const Duration complianceStatusCheckTimeout = Duration(seconds: 15);
+
+const String _saveFailedMessage =
+    'We could not save your age and policy confirmation. Nothing was stored from your date of birth. Please try again.';
+
+/// Whether [error] means the server (or this app's own validation) definitively
+/// refused the acceptance, so nothing was saved.
+///
+/// Anything else (a client-side timeout, a dropped connection, a deadline, an
+/// internal error) leaves the outcome unknown: the server may have saved the
+/// acceptance after the client stopped waiting, so the gate checks the saved
+/// account instead of claiming that nothing was stored.
+bool isDefiniteAcceptanceRejection(Object error) {
+  if (error is ArgumentError) return true;
+  if (error is FirebaseFunctionsException) {
+    switch (error.code) {
+      case 'invalid-argument':
+      case 'failed-precondition':
+      case 'permission-denied':
+      case 'unauthenticated':
+        return true;
+    }
+  }
+  return false;
+}
+
+enum _GatePhase { form, submitting, waitingForAccount, recovery }
+
+enum _RecoveryKind { savedSlow, unconfirmed, notFound, checkFailed }
+
+/// The adult-access and community-rules gate.
+///
+/// The account document is the only authority on whether a member may enter:
+/// this screen never advances on the callable's answer alone. After a
+/// successful acceptance it waits a bounded time for the parent session gate to
+/// see current compliance on the account stream. If that update is missed or
+/// late, it offers Retry, which reads the saved account from the server and
+/// asks the parent to refresh its account stream. Sign out is always available.
 class ComplianceGateScreen extends StatefulWidget {
   const ComplianceGateScreen({
     super.key,
@@ -24,12 +85,30 @@ class ComplianceGateScreen extends StatefulWidget {
     this.requestAdultSignal,
     this.recordPolicyAcceptance,
     this.birthDatePicker,
+    this.checkSavedCompliance,
+    this.onAccountRefresh,
+    this.ageSignalTimeout = complianceAgeSignalTimeout,
+    this.recorderTimeout = complianceRecorderTimeout,
+    this.refreshWait = complianceRefreshWait,
+    this.statusCheckTimeout = complianceStatusCheckTimeout,
   });
 
   final Future<void> Function() onSignOut;
   final AdultSignalRequester? requestAdultSignal;
   final PolicyAcceptanceRecorder? recordPolicyAcceptance;
   final BirthDatePicker? birthDatePicker;
+
+  /// Reads the saved account from the server. When null the gate cannot verify
+  /// a saved confirmation and stays guarded.
+  final SavedComplianceChecker? checkSavedCompliance;
+
+  /// Asks the parent session gate to re-subscribe to the account stream.
+  final VoidCallback? onAccountRefresh;
+
+  final Duration ageSignalTimeout;
+  final Duration recorderTimeout;
+  final Duration refreshWait;
+  final Duration statusCheckTimeout;
 
   @override
   State<ComplianceGateScreen> createState() => _ComplianceGateScreenState();
@@ -42,9 +121,29 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
   DateTime? _birthDate;
   bool _acceptTerms = false;
   bool _acceptGuidelines = false;
-  bool _busy = false;
   bool _blocked = false;
   String? _message;
+
+  _GatePhase _phase = _GatePhase.form;
+  _RecoveryKind _recovery = _RecoveryKind.savedSlow;
+  bool _checking = false;
+
+  // Work started by this screen belongs to one attempt. Signing out (or
+  // confirming again) ends every attempt in flight, so a late answer from a
+  // session that has ended can never touch this screen or the account gate.
+  int _generation = 0;
+  Timer? _refreshTimer;
+
+  bool get _working =>
+      _phase == _GatePhase.submitting || _phase == _GatePhase.waitingForAccount;
+
+  bool _isCurrent(int generation) => mounted && generation == _generation;
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _chooseBirthDate() async {
     final injectedPicker = widget.birthDatePicker;
@@ -88,8 +187,15 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
     return 'self_attested:${signal.decision.name}';
   }
 
+  void _returnToForm(String message) {
+    setState(() {
+      _phase = _GatePhase.form;
+      _message = message;
+    });
+  }
+
   Future<void> _continue() async {
-    if (_busy) return;
+    if (_phase != _GatePhase.form) return;
     final birthDate = _birthDate;
     if (birthDate == null) {
       setState(() => _message = 'Choose your date of birth to continue.');
@@ -111,80 +217,180 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       return;
     }
 
+    final generation = ++_generation;
     setState(() {
-      _busy = true;
+      _phase = _GatePhase.submitting;
       _message = null;
     });
 
+    AgeAssuranceResult? signal;
     try {
       final injectedSignal = widget.requestAdultSignal;
-      final AgeAssuranceResult signal;
+      final Future<AgeAssuranceResult> pendingSignal;
       if (injectedSignal != null) {
-        signal = await injectedSignal();
+        pendingSignal = injectedSignal();
       } else {
         _ageAssurance ??= AgeAssuranceService();
-        signal = await _ageAssurance!.requestAdultSignal();
+        pendingSignal = _ageAssurance!.requestAdultSignal();
       }
-      if (!mounted) return;
+      signal = await pendingSignal.timeout(widget.ageSignalTimeout);
+    } on TimeoutException {
+      // The age check never answered. Nothing was recorded, and a missing
+      // signal is never downgraded to self-attestation: return to the guarded
+      // form so the member can try again.
+      if (!_isCurrent(generation)) return;
+      _returnToForm(
+        'The age check is taking too long to respond. Please try again.',
+      );
+      return;
+    } catch (_) {
+      if (!_isCurrent(generation)) return;
+      _returnToForm(_saveFailedMessage);
+      return;
+    }
+    if (!_isCurrent(generation) || signal == null) return;
 
-      if (signal.confirmsMinor) {
-        setState(() {
-          _busy = false;
-          _blocked = true;
-          _message =
-              'Your device or app-store age signal indicates that this account is under 18, so Polycircle access is blocked.';
-        });
-        return;
-      }
+    if (signal.confirmsMinor) {
+      setState(() {
+        _phase = _GatePhase.form;
+        _blocked = true;
+        _message =
+            'Your device or app-store age signal indicates that this account is under 18, so Polycircle access is blocked.';
+      });
+      return;
+    }
 
-      if (signal.decision == AgeAssuranceDecision.verificationRequired) {
-        setState(() {
-          _busy = false;
-          _message =
-              'Your app store requires age verification before Polycircle can continue. Complete the age-verification step in your app-store account, then try again.';
-        });
-        return;
-      }
+    if (signal.decision == AgeAssuranceDecision.verificationRequired) {
+      _returnToForm(
+        'Your app store requires age verification before Polycircle can continue. Complete the age-verification step in your app-store account, then try again.',
+      );
+      return;
+    }
 
-      // In a regulated region, do not downgrade a required platform check to a
-      // self-attested fallback merely because sharing failed or was declined.
-      if (signal.regulatedRegion && !signal.confirmsAdult) {
-        setState(() {
-          _busy = false;
-          _message =
-              'Age assurance is required for this account or region. Complete the device age-sharing/verification step, then try again.';
-        });
-        return;
-      }
+    // In a regulated region, do not downgrade a required platform check to a
+    // self-attested fallback merely because sharing failed or was declined.
+    if (signal.regulatedRegion && !signal.confirmsAdult) {
+      _returnToForm(
+        'Age assurance is required for this account or region. Complete the device age-sharing/verification step, then try again.',
+      );
+      return;
+    }
 
-      final method =
-          signal.confirmsAdult ? signal.method : 'self_attested_dob_fallback';
+    final method =
+        signal.confirmsAdult ? signal.method : 'self_attested_dob_fallback';
+    final status = _recordableSignalStatus(signal);
 
+    try {
       final injectedRecorder = widget.recordPolicyAcceptance;
-      final status = _recordableSignalStatus(signal);
+      final Future<void> pendingRecord;
       if (injectedRecorder != null) {
-        await injectedRecorder(
+        pendingRecord = injectedRecorder(
           ageAssuranceMethod: method,
           ageSignalStatus: status,
         );
       } else {
         _compliance ??= ComplianceService();
-        await _compliance!.recordAdultPolicyAcceptance(
+        pendingRecord = _compliance!.recordAdultPolicyAcceptance(
           ageAssuranceMethod: method,
           ageSignalStatus: status,
         );
       }
-      // The parent session gate watches the account document. Once the trusted
-      // callable records the policy fields it automatically advances to
-      // onboarding/app shell.
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _message =
-            'We could not save your age and policy confirmation. Nothing was stored from your date of birth. Please try again.';
-      });
+      await pendingRecord.timeout(widget.recorderTimeout);
+    } catch (error) {
+      if (!_isCurrent(generation)) return;
+      if (isDefiniteAcceptanceRejection(error)) {
+        _returnToForm(_saveFailedMessage);
+        return;
+      }
+      // A timeout or transport failure does not say whether the server saved
+      // the acceptance after the client stopped waiting. Check the saved
+      // account instead of claiming that nothing was stored or asking the
+      // member to submit again blindly.
+      _enterRecovery(_RecoveryKind.unconfirmed);
+      unawaited(_checkSavedStatus());
+      return;
     }
+    if (!_isCurrent(generation)) return;
+
+    // The server accepted the confirmation. The account document is still the
+    // authority: the parent session gate advances only when it delivers current
+    // compliance, so wait for that, but only for a bounded time.
+    setState(() => _phase = _GatePhase.waitingForAccount);
+    _startRefreshTimer(generation);
+  }
+
+  void _startRefreshTimer(int generation) {
+    _refreshTimer?.cancel();
+    _refreshTimer = Timer(widget.refreshWait, () {
+      if (!_isCurrent(generation)) return;
+      _enterRecovery(_RecoveryKind.savedSlow);
+    });
+  }
+
+  void _enterRecovery(_RecoveryKind kind) {
+    _refreshTimer?.cancel();
+    setState(() {
+      _phase = _GatePhase.recovery;
+      _recovery = kind;
+      _checking = false;
+      _message = null;
+    });
+  }
+
+  /// Reads the saved account from the server. When it already shows current
+  /// compliance, hands over to the parent gate (which re-subscribes to the
+  /// account stream and advances through its normal check). Otherwise keeps the
+  /// member guarded with an honest next action. Never resubmits anything.
+  Future<void> _checkSavedStatus() async {
+    if (_checking) return;
+    final generation = _generation;
+    setState(() => _checking = true);
+
+    bool? saved;
+    try {
+      final check = widget.checkSavedCompliance;
+      saved = check == null
+          ? false
+          : await check().timeout(widget.statusCheckTimeout);
+    } catch (_) {
+      saved = null;
+    }
+    if (!_isCurrent(generation)) return;
+
+    if (saved == true) {
+      _startRefreshTimer(generation);
+      widget.onAccountRefresh?.call();
+      return;
+    }
+    setState(() {
+      _checking = false;
+      _recovery =
+          saved == null ? _RecoveryKind.checkFailed : _RecoveryKind.notFound;
+    });
+  }
+
+  void _confirmAgain() {
+    _refreshTimer?.cancel();
+    _generation++;
+    setState(() {
+      _phase = _GatePhase.form;
+      _checking = false;
+      _message = null;
+    });
+  }
+
+  Future<void> _signOut() async {
+    await widget.onSignOut();
+    // Everything started before this point belongs to the session that has just
+    // ended: its late answers must not touch this screen or the account gate.
+    _generation++;
+    _refreshTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _phase = _GatePhase.form;
+      _checking = false;
+      _message = null;
+    });
   }
 
   String _formattedBirthDate(DateTime date) =>
@@ -192,18 +398,96 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       '${date.day.toString().padLeft(2, '0')}/'
       '${date.year}';
 
+  String _recoveryTitle() {
+    switch (_recovery) {
+      case _RecoveryKind.savedSlow:
+        return 'Your confirmation was saved';
+      case _RecoveryKind.unconfirmed:
+        return 'Checking your confirmation';
+      case _RecoveryKind.notFound:
+        return 'We could not find your confirmation yet';
+      case _RecoveryKind.checkFailed:
+        return 'We could not check right now';
+    }
+  }
+
+  String _recoveryBody() {
+    switch (_recovery) {
+      case _RecoveryKind.savedSlow:
+        return 'The app is taking longer than expected to refresh. Tap Retry to check your account again.';
+      case _RecoveryKind.unconfirmed:
+        return 'We did not hear back in time, so we are checking whether your confirmation reached your account. You do not need to confirm again.';
+      case _RecoveryKind.notFound:
+        return 'Your account does not show a saved confirmation yet. If you just tapped Verify & continue it may still be arriving. Retry to check again, or confirm again.';
+      case _RecoveryKind.checkFailed:
+        return 'We could not reach Polycircle to check your account. Your confirmation may already be saved. Check your connection, then tap Retry.';
+    }
+  }
+
+  AppBar _buildAppBar() {
+    return AppBar(
+      title: const Text('Adult access & community rules'),
+      actions: [
+        TextButton(
+          onPressed: _signOut,
+          child: const Text('Sign out'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecovery(BuildContext context) {
+    return Scaffold(
+      appBar: _buildAppBar(),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const Icon(Icons.sync_problem_outlined, size: 58),
+            const SizedBox(height: 14),
+            Semantics(
+              liveRegion: true,
+              child: Column(
+                children: [
+                  Text(
+                    _recoveryTitle(),
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(_recoveryBody(), textAlign: TextAlign.center),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            FilledButton.icon(
+              onPressed: _checking ? null : _checkSavedStatus,
+              icon: _checking
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+              label: Text(_checking ? 'Checking…' : 'Retry'),
+            ),
+            if (_recovery == _RecoveryKind.notFound) ...[
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _checking ? null : _confirmAgain,
+                child: const Text('Confirm again'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_phase == _GatePhase.recovery) return _buildRecovery(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Adult access & community rules'),
-        actions: [
-          TextButton(
-            onPressed: _busy ? null : () async => widget.onSignOut(),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
+      appBar: _buildAppBar(),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -236,7 +520,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
                       : _formattedBirthDate(_birthDate!),
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: _busy ? null : _chooseBirthDate,
+                onTap: _working ? null : _chooseBirthDate,
               ),
             ),
             const SizedBox(height: 14),
@@ -267,7 +551,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             const SizedBox(height: 8),
             CheckboxListTile(
               value: _acceptTerms,
-              onChanged: _busy
+              onChanged: _working
                   ? null
                   : (value) => setState(() => _acceptTerms = value == true),
               controlAffinity: ListTileControlAffinity.leading,
@@ -276,7 +560,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             ),
             CheckboxListTile(
               value: _acceptGuidelines,
-              onChanged: _busy
+              onChanged: _working
                   ? null
                   : (value) =>
                       setState(() => _acceptGuidelines = value == true),
@@ -297,19 +581,19 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             ],
             const SizedBox(height: 18),
             FilledButton.icon(
-              onPressed: _busy || _blocked ? null : _continue,
-              icon: _busy
+              onPressed: _working || _blocked ? null : _continue,
+              icon: _working
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.verified_outlined),
-              label: Text(_busy ? 'Checking…' : 'Verify & continue'),
+              label: Text(_working ? 'Checking…' : 'Verify & continue'),
             ),
             if (_blocked) ...[
               const SizedBox(height: 8),
               TextButton(
-                onPressed: _busy ? null : () async => widget.onSignOut(),
+                onPressed: _signOut,
                 child: const Text('Return to sign in'),
               ),
             ],

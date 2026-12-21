@@ -189,3 +189,42 @@ test('release gates keep manual store and trusted moderation work explicit', () 
   assert.match(releaseGates, /published support\/contact/i);
   assert.match(releaseGates, /final public legal document/i);
 });
+
+test('adult gate recovers from a missed account update without weakening the gate', () => {
+  // The account record stays the only authority. The saved-status read lives in
+  // ProfileService (the compliance service must not touch Firestore) and asks
+  // the server, not the local cache that may be repeating the stale answer.
+  assert.match(profile, /Future<Map<String, dynamic>\?> getAccountFromServer\(String uid\)/);
+  assert.match(profile, /\.get\(const GetOptions\(source: Source\.server\)\)/);
+  assert.doesNotMatch(complianceService, /FirebaseFirestore/);
+
+  // The parent decides with the same predicate it always used, and ignores a
+  // refresh request that no longer belongs to the signed-in member.
+  assert.match(
+    app,
+    /checkSavedCompliance: \(\) async \{[\s\S]{0,120}_profiles\.getAccountFromServer\(user\.uid\)[\s\S]{0,120}accountHasCurrentCompliance\(saved\)/,
+  );
+  assert.match(app, /onAccountRefresh: \(\) \{[\s\S]{0,120}_auth\.currentUser\?\.uid != user\.uid/);
+
+  // The gate never advances the route or reads Firestore itself.
+  assert.doesNotMatch(gate, /Navigator\./);
+  assert.doesNotMatch(gate, /cloud_firestore/);
+
+  // Both slow calls are bounded.
+  assert.match(gate, /\.timeout\(widget\.ageSignalTimeout\)/);
+  assert.match(gate, /\.timeout\(widget\.recorderTimeout\)/);
+
+  // Only a definite refusal is reported as "nothing was stored"; a timeout or a
+  // transport failure leaves the outcome unknown and goes to the saved check.
+  const definite = gate.match(/bool isDefiniteAcceptanceRejection\(Object error\) \{[\s\S]*?\n\}/);
+  assert.ok(definite, 'isDefiniteAcceptanceRejection must exist');
+  assert.doesNotMatch(definite[0], /deadline-exceeded|unavailable|internal|TimeoutException/);
+
+  // Retry reads saved state and never resubmits the acceptance or the date of birth.
+  const statusCheck = gate.match(/Future<void> _checkSavedStatus\(\) async \{[\s\S]*?\n  \}\n/);
+  assert.ok(statusCheck, '_checkSavedStatus must exist');
+  assert.doesNotMatch(statusCheck[0], /recordPolicyAcceptance|recordAdultPolicyAcceptance|_continue|_birthDate/);
+
+  // Sign out is never disabled while the gate is working.
+  assert.match(gate, /onPressed: _signOut,\s*child: const Text\('Sign out'\)/);
+});
