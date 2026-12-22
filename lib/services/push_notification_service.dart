@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 
+import 'auth_session_generation.dart';
 import 'callable_http.dart';
 
 /// The member's own push notification preferences (X7), exactly as
@@ -56,6 +56,25 @@ class MemberNotificationSettings {
   }
 }
 
+/// The one lane for every device-token operation in this process: the token
+/// read, the registration call, the unregister call and the token deletion.
+///
+/// Each operation starts only after the previous one has physically completed.
+/// The lane never releases on a timeout. Sign-out's UI wait can give up, but it
+/// cannot release the lane, so a deletion that is still running cannot overlap
+/// the next member's registration.
+///
+/// The lane is top-level because sign-out builds its own
+/// [PushNotificationService]. A per-instance lane would not order the two.
+Future<void> _deviceTokenLane = Future<void>.value();
+
+Future<T> _inDeviceTokenLane<T>(Future<T> Function() operation) {
+  final run = _deviceTokenLane.then((_) => operation());
+  // The stored tail never errors, so one failed operation cannot wedge the lane.
+  _deviceTokenLane = run.then<void>((_) {}, onError: (_) {});
+  return run;
+}
+
 /// Client for the X7 push notification callables plus the device-side
 /// Firebase Messaging wiring.
 ///
@@ -71,23 +90,38 @@ class MemberNotificationSettings {
 /// every device operation is best-effort and swallows its own
 /// errors — a push failure must never break sign-out, shell startup,
 /// or any other flow that touches this service.
+///
+/// Session identity: every operation captures [AuthSessionGeneration] when it
+/// is requested and re-checks it before each step. A session change means the
+/// step is skipped. A step that is already in flight cannot be cancelled, so
+/// its effects are ordered by the lane instead.
 class PushNotificationService {
   PushNotificationService({
-    FirebaseAuth? auth,
     FirebaseMessaging? messaging,
-  })  : _auth = auth,
-        _messaging = messaging;
+    @visibleForTesting this.tokenOverride,
+    @visibleForTesting this.callableOverride,
+    @visibleForTesting this.deleteTokenOverride,
+  }) : _messaging = messaging;
 
-  FirebaseAuth? _auth;
+  // Test seams. Production code leaves them null and uses Firebase directly.
+  @visibleForTesting
+  final Future<String?> Function()? tokenOverride;
+  @visibleForTesting
+  final Future<dynamic> Function(String name, Map<String, dynamic>? data)?
+      callableOverride;
+  @visibleForTesting
+  final Future<void> Function()? deleteTokenOverride;
+
   FirebaseMessaging? _messaging;
 
-  FirebaseAuth get _authOrDefault => _auth ??= FirebaseAuth.instance;
   FirebaseMessaging get _messagingOrDefault =>
       _messaging ??= FirebaseMessaging.instance;
 
   StreamSubscription<String>? _tokenRefreshSubscription;
 
-  bool get _signedIn => _authOrDefault.currentUser != null;
+  static int get _generation => AuthSessionGeneration.instance.current;
+
+  bool get _signedIn => AuthSessionGeneration.instance.signedIn;
 
   String get _platform {
     return switch (defaultTargetPlatform) {
@@ -95,6 +129,27 @@ class PushNotificationService {
       TargetPlatform.android => 'android',
       _ => 'web',
     };
+  }
+
+  Future<String?> _readToken() =>
+      tokenOverride != null ? tokenOverride!() : _messagingOrDefault.getToken();
+
+  Future<void> _deleteToken() => deleteTokenOverride != null
+      ? deleteTokenOverride!()
+      : _messagingOrDefault.deleteToken();
+
+  /// The test seam for the two token callables. Every `callFunction` site
+  /// names its Functions export literally, as the callable-entry guard
+  /// requires; the override receives the same name from the caller.
+  Future<dynamic> _invoke(String name, Map<String, dynamic> data) {
+    if (callableOverride != null) return callableOverride!(name, data);
+    if (name == 'registerPushToken') {
+      return callFunction('registerPushToken', data);
+    }
+    if (name == 'unregisterPushToken') {
+      return callFunction('unregisterPushToken', data);
+    }
+    throw ArgumentError.value(name, 'name', 'not a push token callable');
   }
 
   // ---------------------------------------------------------------------
@@ -168,28 +223,37 @@ class PushNotificationService {
   /// rotations. Idempotent; safe to call once at shell startup.
   void startTokenRefreshSync() {
     _tokenRefreshSubscription ??= _messagingOrDefault.onTokenRefresh.listen(
-      (token) => unawaited(_registerToken(token)),
+      // The refreshed value is not used directly: registration reads the
+      // current token inside the lane, at the point it runs.
+      (_) => unawaited(_registerCurrentToken()),
       onError: (_) {},
     );
   }
 
-  Future<void> _syncCurrentToken() async {
-    try {
-      final token = await _messagingOrDefault.getToken();
-      if (token != null && token.isNotEmpty) {
-        await _registerToken(token);
-      }
-    } catch (_) {
-      // Best-effort, as above.
-    }
-  }
+  Future<void> _syncCurrentToken() => _registerCurrentToken();
 
-  Future<void> _registerToken(String token) async {
+  /// Registers this device's token for the member who is signed in now.
+  ///
+  /// The token is read inside the lane, not before queueing. A token read
+  /// queued earlier could be a token that a deletion ahead of it then removes.
+  Future<void> _registerCurrentToken() async {
+    if (!_signedIn) return;
+    final generation = _generation;
     try {
-      if (!_signedIn) return;
-      await callFunction('registerPushToken', {
-        'token': token,
-        'platform': _platform,
+      await _inDeviceTokenLane(() async {
+        // Before reading the token: the session may have changed while queued.
+        if (_generation != generation) return;
+        final token = await _readToken();
+        if (token == null || token.isEmpty) return;
+        // Before the callable: a registration for a session that has ended
+        // must not write its token.
+        if (_generation != generation) return;
+        // Cannot be cancelled once invoked. The lane keeps the next token
+        // operation behind this write, so the write cannot land after it.
+        await _invoke('registerPushToken', {
+          'token': token,
+          'platform': _platform,
+        });
       });
     } catch (_) {
       // Registration retries naturally on the next app start or
@@ -197,36 +261,60 @@ class PushNotificationService {
     }
   }
 
-  /// Sign-out hygiene: remove this device's token from the member's
-  /// server-side record, then delete the device token itself so a
-  /// different member signing in on this device can never receive the
-  /// previous member's pushes. Fully self-guarding — it cannot throw
-  /// into a sign-out flow.
+  /// Sign-out hygiene for the member who is signed in when this is called.
+  /// Removes this device's token from that member's server-side record, then
+  /// deletes the device token itself.
+  ///
+  /// Each step is fenced on the session that started it:
+  /// - before the token read, if the session changed while queued, nothing runs;
+  /// - before the unregister callable, a changed session skips it;
+  /// - before the token deletion, a changed session skips it. The FCM token
+  ///   belongs to the installation, so deleting it would drop the next member's
+  ///   registration.
+  ///
+  /// The lane releases only when each step has physically completed. A
+  /// callable that is already in flight cannot be cancelled. Its server write
+  /// is ordered before the next lane operation, not stopped. This method does
+  /// not bound the work, and it never throws into sign-out.
   Future<void> unregisterCurrentDevice() async {
+    if (!_signedIn) return;
+    final generation = _generation;
     try {
-      String? token;
-      try {
-        token = await _messagingOrDefault.getToken();
-      } catch (_) {
-        token = null;
-      }
-      if (token != null && token.isNotEmpty && _signedIn) {
+      await _inDeviceTokenLane(() async {
+        if (_generation != generation) return;
+        String? token;
         try {
-          await callFunction('unregisterPushToken', {'token': token});
+          token = await _readToken();
         } catch (_) {
-          // The server-side record also dies with sign-out's session;
-          // deletion below still protects this device.
+          token = null;
         }
-      }
-      try {
-        await _messagingOrDefault.deleteToken();
-      } catch (_) {
-        // Nothing more can be done on this device; sign-out proceeds.
-      }
+        if (token == null || token.isEmpty) return;
+        if (_generation != generation) return;
+
+        try {
+          await _invoke('unregisterPushToken', {'token': token});
+        } catch (_) {
+          // The server record is left as it is. Ownership still protects
+          // the member: the send-time binding check excludes a token that
+          // another account has since claimed.
+        }
+
+        if (_generation != generation) return;
+        try {
+          await _deleteToken();
+        } catch (_) {
+          // Nothing more can be done on this device; sign-out proceeds.
+        }
+      });
     } catch (_) {
       // Unregistering is hygiene, never a gate on signing out.
     }
   }
+
+  /// Test-only: runs the registration path that token refresh and permission
+  /// grant use, so the lane ordering can be tested without a messaging fake.
+  @visibleForTesting
+  Future<void> registerCurrentDeviceForTest() => _registerCurrentToken();
 
   // ---------------------------------------------------------------------
   // Tap handling

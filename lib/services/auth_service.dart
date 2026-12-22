@@ -1,17 +1,32 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'auth_session_generation.dart';
 import 'push_notification_service.dart';
 
+/// How long sign-out waits for the best-effort device unregister.
+const Duration pushUnregisterDeadline = Duration(seconds: 5);
+
 class AuthService {
-  AuthService({FirebaseAuth? auth, FirebaseFirestore? firestore})
-      : _auth = auth ?? FirebaseAuth.instance,
-        _firestore = firestore ?? FirebaseFirestore.instance;
+  AuthService({
+    FirebaseAuth? auth,
+    FirebaseFirestore? firestore,
+    PushNotificationService Function()? pushServiceFactory,
+  })  : _auth = auth ?? FirebaseAuth.instance,
+        _firestore = firestore ?? FirebaseFirestore.instance,
+        _pushServiceFactory = pushServiceFactory ?? _defaultPushService;
+
+  static PushNotificationService _defaultPushService() =>
+      PushNotificationService();
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
+  final PushNotificationService Function() _pushServiceFactory;
 
-  Stream<User?> get authStateChanges => _auth.authStateChanges();
+  /// Every transition is counted into the shared session generation. The
+  /// session gate is the one subscriber, so each event is counted once.
+  Stream<User?> get authStateChanges =>
+      observedAuthStates(_auth.authStateChanges());
   User? get currentUser => _auth.currentUser;
 
   Future<UserCredential> signUp(
@@ -94,10 +109,29 @@ class AuthService {
       _auth.sendPasswordResetEmail(email: email.trim());
 
   Future<void> signOut() async {
-    // Stop pushes to this device before the session ends (X7). The
-    // unregister is best-effort and self-guarding, so it can never
-    // block or break a sign-out.
-    await PushNotificationService(auth: _auth).unregisterCurrentDevice();
+    // The session this exit belongs to. Everything below is checked against it.
+    final generation = AuthSessionGeneration.instance.current;
+
+    // Stop pushes to this device before the session ends (X7). The unregister
+    // is best-effort, and the UI does not wait on it forever. Future.timeout
+    // never cancels the work it times out: the cleanup keeps running after the
+    // wait gives up. Its own steps are fenced by the session generation, and
+    // the device-token lane orders them, so the deadline only bounds how long
+    // sign-out waits. It does not bound the cleanup or make it harmless.
+    try {
+      await _pushServiceFactory()
+          .unregisterCurrentDevice()
+          .timeout(pushUnregisterDeadline);
+    } catch (_) {
+      // Hygiene only: never a gate on signing out.
+    }
+
+    // Fence: if a newer session started while this exit waited, this exit must
+    // not sign out that session. The check and the native call have no await
+    // between them, so no transition can land between them. Once the native
+    // sign-out is invoked, the SDK call cannot be cancelled. Its effect on the
+    // platform is not fenced by this code.
+    if (AuthSessionGeneration.instance.current != generation) return;
     await _auth.signOut();
   }
 }

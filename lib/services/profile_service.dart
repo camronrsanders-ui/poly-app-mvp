@@ -13,6 +13,20 @@ class ProfileService {
     return doc.data();
   }
 
+  /// Reads the account record from the server, bypassing the local cache.
+  ///
+  /// The adult-access gate uses this to learn what the server has actually
+  /// saved when the live [watchAccount] stream is late or silent. A cached
+  /// read could repeat the same stale answer the stream gave, so this either
+  /// returns the server's current record or throws (for example when offline).
+  Future<Map<String, dynamic>?> getAccountFromServer(String uid) async {
+    final doc = await _firestore
+        .collection('users')
+        .doc(uid)
+        .get(const GetOptions(source: Source.server));
+    return doc.data();
+  }
+
   Stream<Map<String, dynamic>?> watchAccount(String uid) => _firestore
       .collection('users')
       .doc(uid)

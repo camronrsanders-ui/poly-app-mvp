@@ -35,6 +35,8 @@ const androidActivity = read('android/app/src/main/kotlin/com/polycircle/app/Mai
 const iosDelegate = read('ios/Runner/AppDelegate.swift');
 const iosEntitlements = read('ios/Runner/Runner.entitlements');
 const releaseGates = read('docs/release-gates.md');
+const recovery = read('lib/screens/compliance/compliance_recovery.dart');
+const authService = read('lib/services/auth_service.dart');
 
 test('session routes through current adult and policy compliance before onboarding', () => {
   assert.match(app, /accountHasCurrentCompliance\(account\)/);
@@ -188,4 +190,109 @@ test('release gates keep manual store and trusted moderation work explicit', () 
   assert.match(releaseGates, /Trusted moderation\/enforcement/);
   assert.match(releaseGates, /published support\/contact/i);
   assert.match(releaseGates, /final public legal document/i);
+});
+
+test('adult gate recovers from a missed account update without weakening the gate', () => {
+  // The account record stays the only authority. The saved-status read lives in
+  // ProfileService (the compliance service must not touch Firestore) and asks
+  // the server, not the local cache that may be repeating the stale answer.
+  assert.match(profile, /Future<Map<String, dynamic>\?> getAccountFromServer\(String uid\)/);
+  assert.match(profile, /\.get\(const GetOptions\(source: Source\.server\)\)/);
+  assert.doesNotMatch(complianceService, /FirebaseFirestore/);
+
+  // The parent decides with the same predicate it always used, and ignores a
+  // refresh request that no longer belongs to the signed-in member.
+  assert.match(
+    app,
+    /checkSavedCompliance: \(\) async \{[\s\S]{0,120}_profiles\.getAccountFromServer\(user\.uid\)[\s\S]{0,120}accountHasCurrentCompliance\(saved\)/,
+  );
+  assert.match(app, /onAccountRefresh: \(\) \{[\s\S]{0,120}_auth\.currentUser\?\.uid != user\.uid/);
+
+  // The gate never advances the route or reads Firestore itself.
+  assert.doesNotMatch(gate, /Navigator\./);
+  assert.doesNotMatch(gate, /cloud_firestore/);
+
+  // Both slow calls are bounded.
+  assert.match(gate, /\.timeout\(widget\.ageSignalTimeout\)/);
+  assert.match(gate, /\.timeout\(widget\.recorderTimeout\)/);
+
+  // Only a definite refusal is reported as "nothing was stored"; a timeout or a
+  // transport failure leaves the outcome unknown and goes to the saved check.
+  const definite = gate.match(/bool isDefiniteAcceptanceRejection\(Object error\) \{[\s\S]*?\n\}/);
+  assert.ok(definite, 'isDefiniteAcceptanceRejection must exist');
+  assert.doesNotMatch(definite[0], /deadline-exceeded|unavailable|internal|TimeoutException/);
+
+  // Retry reads saved state and never resubmits the acceptance or the date of birth.
+  const statusCheck = recovery.match(/Future<void> checkSaved\(\{[\s\S]*?\n  \}\n/);
+  assert.ok(statusCheck, 'checkSaved must exist');
+  assert.doesNotMatch(statusCheck[0], /recordPolicyAcceptance|recordAdultPolicyAcceptance|_continue|_birthDate/);
+
+  // Sign out is never disabled while the gate is working.
+  assert.match(gate, /onPressed: _signOut,\s*child: const Text\('Sign out'\)/);
+});
+
+test('recovery is owned by the session gate, so a re-subscribed account watch cannot strand it', () => {
+  // The session gate holds the recovery for its whole lifetime and passes it in.
+  assert.match(app, /final ComplianceRecovery _recovery = ComplianceRecovery\(\);/);
+  assert.match(app, /recovery: _recovery,/);
+  // A re-subscribed account watch that is still waiting keeps the gate on screen.
+  assert.match(app, /if \(_recovery\.active\) return _complianceGate\(user\);/);
+  // The auth stream is created once, so refreshing the account does not re-subscribe it.
+  assert.match(app, /late final Stream<User\?> _authChanges = _auth\.authStateChanges;/);
+  assert.match(app, /stream: _authChanges,/);
+  // Recovery ends on every branch that leaves the gate, after the frame.
+  assert.match(app, /void _endRecoveryAfterFrame\(\) \{[\s\S]{0,200}addPostFrameCallback/);
+  assert.match(app, /if \(deletionPending\) \{\s*_endRecoveryAfterFrame\(\);/);
+  // Retry's positive result asks for a refresh and never opens the gate itself.
+  const checkBody = recovery.match(/Future<void> checkSaved\(\{[\s\S]*?\n  \}\n/)[0];
+  assert.match(checkBody, /saved == true[\s\S]{0,200}requestRefresh\?\.call\(\)/);
+  assert.doesNotMatch(checkBody, /invalidate\(\)/);
+});
+
+test('sign-out ends in-flight attempts before awaiting anything and bounds its cleanup', () => {
+  // Invalidate on tap, before the first await.
+  const signOut = gate.match(/Future<void> _signOut\(\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(signOut, '_signOut must exist');
+  assert.match(signOut[0], /_recovery\.invalidate\(\);/);
+  assert.doesNotMatch(signOut[0], /await /);
+  // Repeat taps while exit is pending return the same future; the attempt is serialized.
+  assert.match(signOut[0], /final pending = _exitFuture;\s*if \(pending != null\) return pending;/);
+  // The session exit itself is bounded and a failure is never reported as success.
+  assert.match(gate, /\.timeout\(widget\.signOutTimeout\)/);
+  assert.match(gate, /We could not finish signing out/);
+  // Sign-out in the auth service bounds the best-effort device unregister and
+  // still ends the session afterwards.
+  assert.match(authService, /unregisterCurrentDevice\(\)\s*\.timeout\(pushUnregisterDeadline\)/);
+  assert.match(authService, /await _auth\.signOut\(\);/);
+});
+
+test('the session gate owns the one sign-out and routes nothing while it is pending', () => {
+  // Every sign-out entry in the session goes through the owned, single-flight path.
+  assert.doesNotMatch(app, /onSignOut: _auth\.signOut/);
+  assert.match(app, /Future<void> _requestSignOut\(\) async/);
+  assert.match(app, /await _auth\.signOut\(\);/);
+  // Pending or unconfirmed exits hold the screen before any member routing.
+  assert.match(app, /final exit = _governingExit\(user\);\s*if \(exit != null && \(!exit\.finished \|\| exit\.unconfirmed\)\)/);
+  // Session identity comes from the shared generation, not from a counter
+  // mutated during build.
+  assert.doesNotMatch(app, /_sessionEpoch\+\+/);
+  assert.match(app, /AuthSessionGeneration\.instance\.current/);
+  // A late sign-out result never overwrites a newer attempt.
+  assert.match(app, /if \(!mounted \|\| !identical\(_exit, attempt\)\) return;/);
+});
+
+test('device-token operations are fenced by the shared generation and ordered by one lane', () => {
+  const push = read('lib/services/push_notification_service.dart');
+  const auth = read('lib/services/auth_service.dart');
+  // The session identity is the shared generation; wrapper identity is never compared.
+  assert.doesNotMatch(push, /identical\(_session/);
+  assert.match(push, /static int get _generation => AuthSessionGeneration\.instance\.current;/);
+  assert.match(push, /if \(_generation != generation\) return;\s*String\?|if \(_generation != generation\) return;\s*final token/);
+  // One process-wide lane, released on completion, never on a timeout.
+  assert.match(push, /Future<void> _deviceTokenLane = Future<void>\.value\(\);/);
+  assert.doesNotMatch(push, /_deviceTokenDeadline/);
+  // The token is read inside the lane, never before queueing.
+  assert.match(push, /await _inDeviceTokenLane\(\(\) async \{\s*\/\/ Before reading the token[\s\S]*?final token = await _readToken\(\);/);
+  // Native sign-out is fenced by the same generation, with no await between check and call.
+  assert.match(auth, /if \(AuthSessionGeneration\.instance\.current != generation\) return;\s*await _auth\.signOut\(\);/);
 });
