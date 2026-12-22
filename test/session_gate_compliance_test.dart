@@ -7,7 +7,8 @@
 // separately, so a test can make them disagree.
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart' show User;
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth, User;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/app.dart';
@@ -16,7 +17,9 @@ import 'package:polycircle/screens/auth/login_screen.dart';
 import 'package:polycircle/screens/compliance/compliance_gate_screen.dart';
 import 'package:polycircle/services/age_assurance_service.dart';
 import 'package:polycircle/services/auth_service.dart';
+import 'package:polycircle/services/auth_session_generation.dart';
 import 'package:polycircle/services/profile_service.dart';
+import 'package:polycircle/services/push_notification_service.dart';
 
 const String _shellText = 'APP SHELL';
 
@@ -47,8 +50,11 @@ class _FakeAuthService implements AuthService {
   @override
   User? get currentUser => _current;
 
+  // Like AuthService, every transition goes through the shared generation.
   @override
-  Stream<User?> get authStateChanges async* {
+  Stream<User?> get authStateChanges => observedAuthStates(_transitions());
+
+  Stream<User?> _transitions() async* {
     yield _current;
     yield* _changes.stream;
   }
@@ -56,18 +62,16 @@ class _FakeAuthService implements AuthService {
   /// When set, [signOut] fails with this error after any hold.
   Object? signOutError;
 
+  // Unconditional, like firebase_auth: the native sign-out ends whichever
+  // session is current when it runs. The fence against a stale exit lives in
+  // AuthService.signOut, and the real-service group below tests that fence.
   @override
   Future<void> signOut() async {
     signOutCalls += 1;
-    final endingUid = _current?.uid;
     final hold = holdSignOut;
     if (hold != null) await hold.future;
     final error = signOutError;
     if (error != null) throw error;
-    // Modelled assumption: a sign-out that finishes late only ends the member it
-    // started for. Real Firebase may not honour this; the session layer's
-    // routing does not depend on it, and that is the point of the A to B test.
-    if (_current?.uid != endingUid) return;
     _current = null;
     _changes.add(null);
   }
@@ -730,27 +734,6 @@ void main() {
     );
 
     testWidgets(
-      'a different member signing in during a held exit is routed on their own '
-      'account, and the old exit does not sign them out',
-      (tester) async {
-        final rig = await _pumpSession(tester);
-        rig.profiles.seed('uid-b', _account(compliant: true));
-        rig.auth.holdSignOut = Completer<void>();
-        await tester.tap(find.text('Sign out').first);
-        await tester.pump();
-
-        rig.auth.switchTo('uid-b');
-        await tester.pumpAndSettle();
-        expect(find.text(_shellText), findsOneWidget);
-
-        rig.auth.holdSignOut!.complete();
-        await tester.pumpAndSettle();
-        expect(rig.auth.currentUser?.uid, 'uid-b');
-        expect(find.text(_shellText), findsOneWidget);
-      },
-    );
-
-    testWidgets(
       'the same member signing back in while an exit is held does not route '
       'past the exit',
       (tester) async {
@@ -771,5 +754,221 @@ void main() {
         expect(find.text(_shellText), findsNothing);
       },
     );
+
+    testWidgets(
+      'a failed exit after a frozen replacement watch is shown as unconfirmed, '
+      'never as success',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        await _submitAdultForm(tester);
+        // The replacement watch stays silent, so the recovery runs out.
+        await tester.pump(const Duration(seconds: 11));
+
+        rig.auth.signOutError = StateError('network');
+        await tester.tap(find.text('Sign out').first);
+        await tester.pumpAndSettle();
+
+        expect(find.text(unconfirmed), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+        expect(find.byType(LoginScreen), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a non-active account while an exit is held stays on the hold screen, '
+      'and is not routed to the unavailable screen',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.auth.holdSignOut = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.profiles.emit('uid-a', {
+          'accountStatus': 'suspended',
+          'onboardingComplete': true,
+        });
+        await tester.pump();
+
+        expect(find.text('Signing out…'), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+
+        rig.auth.holdSignOut!.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(LoginScreen), findsOneWidget);
+      },
+    );
   });
+
+  group('the real AuthService fences the native sign-out', () {
+    testWidgets(
+      'a held cleanup for A does not sign out B when B signs in first, and A '
+      'never invokes the native sign-out',
+      (tester) async {
+        final rig = await _pumpRealSession(tester);
+        rig.profiles.seed('uid-b', _account(compliant: true));
+        rig.heldCleanup = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.fb.signIn('uid-b');
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(_shellText), findsOneWidget);
+
+        rig.heldCleanup!.complete();
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump();
+
+        expect(rig.fb.signOutCalls, 0);
+        expect(rig.fb.currentUser?.uid, 'uid-b');
+        expect(find.text(_shellText), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a same-UID sign-out and sign-in during a held cleanup is a new session, '
+      'and the old exit does not sign it out',
+      (tester) async {
+        final rig = await _pumpRealSession(tester);
+        rig.profiles.seed('uid-a', _account(compliant: true));
+        rig.heldCleanup = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.fb.endExternally();
+        await tester.pump();
+        rig.fb.signIn('uid-a');
+        await tester.pump();
+        await tester.pump();
+
+        rig.heldCleanup!.complete();
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump();
+
+        expect(rig.fb.signOutCalls, 0);
+        expect(rig.fb.currentUser?.uid, 'uid-a');
+        expect(find.text(_shellText), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'positive control: with no session change, the exit signs out once and '
+      'reaches the login screen',
+      (tester) async {
+        final rig = await _pumpRealSession(tester);
+        await tester.tap(find.text('Sign out').first);
+        await tester.pumpAndSettle();
+
+        expect(rig.fb.signOutCalls, 1);
+        expect(rig.fb.currentUser, isNull);
+        expect(find.byType(LoginScreen), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _FakeFirebaseAuth implements FirebaseAuth {
+  _FakeFirebaseAuth(this._uid);
+
+  String? _uid;
+  final StreamController<User?> _changes = StreamController<User?>.broadcast();
+  int signOutCalls = 0;
+
+  /// firebase_auth 6.5.7 builds a new wrapper on every non-null read, so each
+  /// read returns a different object for the same session.
+  @override
+  User? get currentUser => _uid == null ? null : _FakeUser(_uid!);
+
+  @override
+  Stream<User?> authStateChanges() async* {
+    yield currentUser;
+    yield* _changes.stream;
+  }
+
+  /// Unconditional, like firebase_auth: ends whichever session is current.
+  @override
+  Future<void> signOut() async {
+    signOutCalls += 1;
+    _uid = null;
+    _changes.add(null);
+  }
+
+  void signIn(String uid) {
+    _uid = uid;
+    _changes.add(currentUser);
+  }
+
+  /// A sign-out that did not come from the app, such as a revoked session.
+  void endExternally() {
+    _uid = null;
+    _changes.add(null);
+  }
+
+  void dispose() {
+    unawaited(_changes.close());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeFirestore implements FirebaseFirestore {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _RealRig {
+  _RealRig({required this.fb, required this.profiles});
+
+  final _FakeFirebaseAuth fb;
+  final _FakeProfileService profiles;
+
+  /// When set, the push cleanup waits here before reading the token.
+  Completer<void>? heldCleanup;
+}
+
+Future<void> _noRecorder({
+  required String ageAssuranceMethod,
+  required String ageSignalStatus,
+}) async {}
+
+Future<_RealRig> _pumpRealSession(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1000, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  final fb = _FakeFirebaseAuth('uid-a');
+  addTearDown(fb.dispose);
+  final profiles = _FakeProfileService()..seed('uid-a', _account());
+  final rig = _RealRig(fb: fb, profiles: profiles);
+  final auth = AuthService(
+    auth: fb,
+    firestore: _FakeFirestore(),
+    pushServiceFactory: () => PushNotificationService(
+      tokenOverride: () async {
+        await rig.heldCleanup?.future;
+        return 'tok-installation';
+      },
+      callableOverride: (name, data) async {},
+      deleteTokenOverride: () async {},
+    ),
+  );
+
+  await tester.pumpWidget(
+    MaterialApp(
+      home: SessionGate(
+        authService: auth,
+        profileService: profiles,
+        shellBuilder: (context) => const Scaffold(body: Text(_shellText)),
+        onboardingBuilder: (context) =>
+            const Scaffold(body: Text('ONBOARDING')),
+        requestAdultSignal: _adultSignal,
+        birthDatePicker: (context, current) async => _adultBirthDate(),
+        recordPolicyAcceptance: _noRecorder,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return rig;
 }

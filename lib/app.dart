@@ -14,6 +14,7 @@ import 'screens/main_shell.dart';
 import 'screens/onboarding/onboarding_screen.dart';
 import 'services/account_service.dart';
 import 'services/auth_service.dart';
+import 'services/auth_session_generation.dart';
 import 'services/age_assurance_service.dart';
 import 'services/profile_service.dart';
 import 'theme/app_theme.dart';
@@ -103,13 +104,14 @@ const String _signOutUnconfirmedMessage =
 /// One underlying `AuthService.signOut()` call, owned by the session gate.
 /// Joining an attempt never starts a second underlying call.
 class _SignOutAttempt {
-  _SignOutAttempt({required this.uid, required this.epoch});
+  _SignOutAttempt({required this.uid, required this.generation});
 
   /// The member who was signed in when the exit started.
   final String? uid;
 
-  /// The session epoch the exit started in. A later session makes it stale.
-  final int epoch;
+  /// The shared session generation when the exit started. Its own sign-out
+  /// adds one transition; any later transition belongs to a newer session.
+  final int generation;
   Future<void>? underlying;
   bool finished = false;
   bool timedOut = false;
@@ -125,11 +127,6 @@ class _SessionGateState extends State<SessionGate> {
       widget.profileService ?? ProfileService();
   bool _showSignUp = false;
   int _refresh = 0;
-
-  // Session identity. The epoch moves when a different member signs in, so an
-  // exit started for the previous session cannot fence the next one.
-  int _sessionEpoch = 0;
-  String? _sessionUid;
 
   // The session's one sign-out, if any. Member routing is suppressed while it
   // is pending, so a compliant emission cannot reach onboarding or the shell.
@@ -166,14 +163,20 @@ class _SessionGateState extends State<SessionGate> {
   Future<void> _requestSignOut() async {
     final uid = _auth.currentUser?.uid;
     var attempt = _exit;
+    // A null user inside the same-session window is this exit's own
+    // sign-out, not a different member, so a retry joins it. A different
+    // member's transition moves the generation past that window.
     final reusable = attempt != null &&
         attempt.failure == null &&
-        attempt.uid == uid &&
-        attempt.epoch == _sessionEpoch;
+        (uid == null || uid == attempt.uid) &&
+        _stillSameSession(attempt);
     if (!reusable) {
       // Any recovery still running belongs to the session that is ending.
       _recovery.invalidate();
-      attempt = _SignOutAttempt(uid: uid, epoch: _sessionEpoch);
+      attempt = _SignOutAttempt(
+        uid: uid,
+        generation: AuthSessionGeneration.instance.current,
+      );
       _exit = attempt;
       attempt.underlying = _runSignOut(attempt);
     }
@@ -215,10 +218,15 @@ class _SessionGateState extends State<SessionGate> {
     }
   }
 
+  /// True while no transition has happened since [attempt] started, apart from
+  /// the one its own sign-out causes. Any other transition is a newer session.
+  bool _stillSameSession(_SignOutAttempt attempt) =>
+      AuthSessionGeneration.instance.current <= attempt.generation + 1;
+
   /// The exit that governs what is shown for [user], or null when none does.
   _SignOutAttempt? _governingExit(User? user) {
     final exit = _exit;
-    if (exit == null || exit.epoch != _sessionEpoch) return null;
+    if (exit == null || !_stillSameSession(exit)) return null;
     if (user != null && user.uid != exit.uid) return null;
     return exit;
   }
@@ -267,10 +275,6 @@ class _SessionGateState extends State<SessionGate> {
           );
         }
         final user = authSnapshot.data;
-        if (user != null && user.uid != _sessionUid) {
-          _sessionUid = user.uid;
-          _sessionEpoch++;
-        }
         _recovery.bindTo(user?.uid);
         final exit = _governingExit(user);
         if (exit != null && (!exit.finished || exit.unconfirmed)) {

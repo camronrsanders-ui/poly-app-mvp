@@ -273,18 +273,26 @@ test('the session gate owns the one sign-out and routes nothing while it is pend
   assert.match(app, /await _auth\.signOut\(\);/);
   // Pending or unconfirmed exits hold the screen before any member routing.
   assert.match(app, /final exit = _governingExit\(user\);\s*if \(exit != null && \(!exit\.finished \|\| exit\.unconfirmed\)\)/);
-  assert.match(app, /if \(user != null && user\.uid != _sessionUid\) \{\s*_sessionUid = user\.uid;\s*_sessionEpoch\+\+;/);
+  // Session identity comes from the shared generation, not from a counter
+  // mutated during build.
+  assert.doesNotMatch(app, /_sessionEpoch\+\+/);
+  assert.match(app, /AuthSessionGeneration\.instance\.current/);
   // A late sign-out result never overwrites a newer attempt.
   assert.match(app, /if \(!mounted \|\| !identical\(_exit, attempt\)\) return;/);
 });
 
-test('device-token cleanup is fenced on the session that started it', () => {
+test('device-token operations are fenced by the shared generation and ordered by one lane', () => {
   const push = read('lib/services/push_notification_service.dart');
-  // The unregister call and the token deletion both check the owning session.
-  assert.match(push, /bool stillOwner\(\) => identical\(_session\(\), owner\);/);
-  assert.match(push, /if \(token == null \|\| token\.isEmpty \|\| !stillOwner\(\)\) return;/);
-  assert.match(push, /await _queuedDeviceToken\(\(\) async \{\s*if \(!stillOwner\(\)\) return;/);
-  // Registration and deletion share one queue, so a registration cannot land
-  // before a previous member's deletion and then be deleted by it.
-  assert.match(push, /Future<void> _deviceTokenQueue = Future<void>\.value\(\);/);
+  const auth = read('lib/services/auth_service.dart');
+  // The session identity is the shared generation; wrapper identity is never compared.
+  assert.doesNotMatch(push, /identical\(_session/);
+  assert.match(push, /static int get _generation => AuthSessionGeneration\.instance\.current;/);
+  assert.match(push, /if \(_generation != generation\) return;\s*String\?|if \(_generation != generation\) return;\s*final token/);
+  // One process-wide lane, released on completion, never on a timeout.
+  assert.match(push, /Future<void> _deviceTokenLane = Future<void>\.value\(\);/);
+  assert.doesNotMatch(push, /_deviceTokenDeadline/);
+  // The token is read inside the lane, never before queueing.
+  assert.match(push, /await _inDeviceTokenLane\(\(\) async \{\s*\/\/ Before reading the token[\s\S]*?final token = await _readToken\(\);/);
+  // Native sign-out is fenced by the same generation, with no await between check and call.
+  assert.match(auth, /if \(AuthSessionGeneration\.instance\.current != generation\) return;\s*await _auth\.signOut\(\);/);
 });
