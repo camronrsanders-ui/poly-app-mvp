@@ -6,7 +6,9 @@ import 'package:polycircle/services/push_notification_service.dart';
 /// Fakes for the device and the server. [session] stands for the signed-in
 /// session: a fresh sign-in is a fresh object, even for the same uid.
 class _Rig {
-  _Rig() : session = firstSession;
+  _Rig() {
+    session = firstSession;
+  }
 
   final Object firstSession = Object();
   Object? session;

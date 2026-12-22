@@ -121,16 +121,14 @@ class PushNotificationService {
 
   /// The signed-in session right now. A fresh sign-in is a new object, so a
   /// member who signs out and straight back in is still a new session.
-  Object? _session() =>
-      currentSessionOverride != null
-          ? currentSessionOverride!()
-          : _authOrDefault.currentUser;
+  Object? _session() => currentSessionOverride != null
+      ? currentSessionOverride!()
+      : _authOrDefault.currentUser;
 
   bool get _signedIn => _session() != null;
 
-  Future<String?> _readToken() => tokenOverride != null
-      ? tokenOverride!()
-      : _messagingOrDefault.getToken();
+  Future<String?> _readToken() =>
+      tokenOverride != null ? tokenOverride!() : _messagingOrDefault.getToken();
 
   Future<void> _deleteToken() => deleteTokenOverride != null
       ? deleteTokenOverride!()
