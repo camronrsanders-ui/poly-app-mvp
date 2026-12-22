@@ -248,7 +248,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       _returnToForm(_saveFailedMessage);
       return;
     }
-    if (!_isCurrent(generation) || signal == null) return;
+    if (!_isCurrent(generation)) return;
 
     if (signal.confirmsMinor) {
       setState(() {

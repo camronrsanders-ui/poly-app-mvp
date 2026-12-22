@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/app.dart';
 import 'package:polycircle/config/compliance_policy.dart';
+import 'package:polycircle/screens/compliance/compliance_gate_screen.dart';
 import 'package:polycircle/services/age_assurance_service.dart';
 import 'package:polycircle/services/auth_service.dart';
 import 'package:polycircle/services/profile_service.dart';
