@@ -7,6 +7,7 @@ import '../../config/compliance_policy.dart';
 import '../../services/age_assurance_service.dart';
 import '../../services/compliance_service.dart';
 import '../../theme/app_theme.dart';
+import 'compliance_recovery.dart';
 
 typedef AdultSignalRequester = Future<AgeAssuranceResult> Function();
 
@@ -35,15 +36,16 @@ const Duration complianceAgeSignalTimeout = Duration(seconds: 90);
 /// outcome as unknown. The server normally answers in well under a second.
 const Duration complianceRecorderTimeout = Duration(seconds: 20);
 
-/// How long, after the callable reports success, the gate waits for the
-/// account stream to deliver current compliance before it offers recovery.
-const Duration complianceRefreshWait = Duration(seconds: 10);
-
-/// How long a saved-status check (the Retry read) may take.
-const Duration complianceStatusCheckTimeout = Duration(seconds: 15);
+/// How long a sign-out may take before the gate reports that it did not
+/// finish. The session's own cleanup is bounded separately, so this only
+/// stops a hung call from trapping the member on this screen.
+const Duration complianceSignOutTimeout = Duration(seconds: 15);
 
 const String _saveFailedMessage =
     'We could not save your age and policy confirmation. Nothing was stored from your date of birth. Please try again.';
+
+const String _signOutFailedMessage =
+    'We could not finish signing out, so you may still be signed in. Check your connection and tap Sign out again.';
 
 /// Whether [error] means the server (or this app's own validation) definitively
 /// refused the acceptance, so nothing was saved.
@@ -66,18 +68,16 @@ bool isDefiniteAcceptanceRejection(Object error) {
   return false;
 }
 
-enum _GatePhase { form, submitting, waitingForAccount, recovery }
-
-enum _RecoveryKind { savedSlow, unconfirmed, notFound, checkFailed }
+enum _GatePhase { form, submitting }
 
 /// The adult-access and community-rules gate.
 ///
 /// The account document is the only authority on whether a member may enter:
 /// this screen never advances on the callable's answer alone. After a
-/// successful acceptance it waits a bounded time for the parent session gate to
-/// see current compliance on the account stream. If that update is missed or
-/// late, it offers Retry, which reads the saved account from the server and
-/// asks the parent to refresh its account stream. Sign out is always available.
+/// successful acceptance the recovery state (held by [recovery], which the
+/// session gate keeps for the whole session) waits a bounded time for the
+/// account stream. If that update is missed or late, Retry reads the saved
+/// account from the server. Sign out is always available.
 class ComplianceGateScreen extends StatefulWidget {
   const ComplianceGateScreen({
     super.key,
@@ -87,10 +87,10 @@ class ComplianceGateScreen extends StatefulWidget {
     this.birthDatePicker,
     this.checkSavedCompliance,
     this.onAccountRefresh,
+    this.recovery,
     this.ageSignalTimeout = complianceAgeSignalTimeout,
     this.recorderTimeout = complianceRecorderTimeout,
-    this.refreshWait = complianceRefreshWait,
-    this.statusCheckTimeout = complianceStatusCheckTimeout,
+    this.signOutTimeout = complianceSignOutTimeout,
   });
 
   final Future<void> Function() onSignOut;
@@ -105,10 +105,14 @@ class ComplianceGateScreen extends StatefulWidget {
   /// Asks the parent session gate to re-subscribe to the account stream.
   final VoidCallback? onAccountRefresh;
 
+  /// Owns the bounded wait and the Retry check. The session gate passes its
+  /// own, so the state survives the account watch being re-subscribed. When
+  /// omitted, the screen keeps its own.
+  final ComplianceRecovery? recovery;
+
   final Duration ageSignalTimeout;
   final Duration recorderTimeout;
-  final Duration refreshWait;
-  final Duration statusCheckTimeout;
+  final Duration signOutTimeout;
 
   @override
   State<ComplianceGateScreen> createState() => _ComplianceGateScreenState();
@@ -117,6 +121,7 @@ class ComplianceGateScreen extends StatefulWidget {
 class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
   AgeAssuranceService? _ageAssurance;
   ComplianceService? _compliance;
+  ComplianceRecovery? _ownRecovery;
 
   DateTime? _birthDate;
   bool _acceptTerms = false;
@@ -125,23 +130,28 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
   String? _message;
 
   _GatePhase _phase = _GatePhase.form;
-  _RecoveryKind _recovery = _RecoveryKind.savedSlow;
-  bool _checking = false;
 
-  // Work started by this screen belongs to one attempt. Signing out (or
-  // confirming again) ends every attempt in flight, so a late answer from a
-  // session that has ended can never touch this screen or the account gate.
-  int _generation = 0;
-  Timer? _refreshTimer;
+  // The sign-out in flight, if any. A repeat tap while it is pending is a
+  // no-op. The token tells an abandoned attempt apart from the current one.
+  Future<void>? _exitFuture;
+  Object? _exitToken;
 
-  bool get _working =>
-      _phase == _GatePhase.submitting || _phase == _GatePhase.waitingForAccount;
+  ComplianceRecovery get _recovery =>
+      widget.recovery ?? (_ownRecovery ??= ComplianceRecovery());
 
-  bool _isCurrent(int generation) => mounted && generation == _generation;
+  bool get _exiting => _exitFuture != null;
+
+  bool get _working => _phase == _GatePhase.submitting;
+
+  bool get _formBusy => _working || _exiting;
+
+  /// Whether [owner]'s [epoch] is still this screen's live attempt.
+  bool _stillOwns(ComplianceRecovery owner, int epoch) =>
+      mounted && identical(owner, _recovery) && owner.epoch == epoch;
 
   @override
   void dispose() {
-    _refreshTimer?.cancel();
+    _ownRecovery?.dispose();
     super.dispose();
   }
 
@@ -195,7 +205,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
   }
 
   Future<void> _continue() async {
-    if (_phase != _GatePhase.form) return;
+    if (_phase != _GatePhase.form || _exiting) return;
     final birthDate = _birthDate;
     if (birthDate == null) {
       setState(() => _message = 'Choose your date of birth to continue.');
@@ -217,13 +227,14 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       return;
     }
 
-    final generation = ++_generation;
+    final owner = _recovery;
+    final epoch = owner.epoch;
     setState(() {
       _phase = _GatePhase.submitting;
       _message = null;
     });
 
-    AgeAssuranceResult? signal;
+    final AgeAssuranceResult signal;
     try {
       final injectedSignal = widget.requestAdultSignal;
       final Future<AgeAssuranceResult> pendingSignal;
@@ -238,17 +249,17 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       // The age check never answered. Nothing was recorded, and a missing
       // signal is never downgraded to self-attestation: return to the guarded
       // form so the member can try again.
-      if (!_isCurrent(generation)) return;
+      if (!_stillOwns(owner, epoch)) return;
       _returnToForm(
         'The age check is taking too long to respond. Please try again.',
       );
       return;
     } catch (_) {
-      if (!_isCurrent(generation)) return;
+      if (!_stillOwns(owner, epoch)) return;
       _returnToForm(_saveFailedMessage);
       return;
     }
-    if (!_isCurrent(generation)) return;
+    if (!_stillOwns(owner, epoch)) return;
 
     if (signal.confirmsMinor) {
       setState(() {
@@ -297,99 +308,87 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       }
       await pendingRecord.timeout(widget.recorderTimeout);
     } catch (error) {
-      if (!_isCurrent(generation)) return;
+      if (!_stillOwns(owner, epoch)) return;
       if (isDefiniteAcceptanceRejection(error)) {
         _returnToForm(_saveFailedMessage);
         return;
       }
       // A timeout or transport failure does not say whether the server saved
-      // the acceptance after the client stopped waiting. Check the saved
-      // account instead of claiming that nothing was stored or asking the
-      // member to submit again blindly.
-      _enterRecovery(_RecoveryKind.unconfirmed);
-      unawaited(_checkSavedStatus());
+      // the acceptance after the client stopped waiting. The recovery state
+      // checks the saved account instead of claiming that nothing was stored
+      // or asking the member to submit again blindly.
+      setState(() => _phase = _GatePhase.form);
+      owner.unknownOutcome(
+        check: widget.checkSavedCompliance,
+        requestRefresh: widget.onAccountRefresh,
+      );
       return;
     }
-    if (!_isCurrent(generation)) return;
+    if (!_stillOwns(owner, epoch)) return;
 
     // The server accepted the confirmation. The account document is still the
-    // authority: the parent session gate advances only when it delivers current
-    // compliance, so wait for that, but only for a bounded time.
-    setState(() => _phase = _GatePhase.waitingForAccount);
-    _startRefreshTimer(generation);
+    // authority: the session gate advances only when it delivers current
+    // compliance, so the recovery state waits for that, but only for a bounded
+    // time.
+    setState(() => _phase = _GatePhase.form);
+    owner.awaitAccount();
   }
 
-  void _startRefreshTimer(int generation) {
-    _refreshTimer?.cancel();
-    _refreshTimer = Timer(widget.refreshWait, () {
-      if (!_isCurrent(generation)) return;
-      _enterRecovery(_RecoveryKind.savedSlow);
-    });
-  }
-
-  void _enterRecovery(_RecoveryKind kind) {
-    _refreshTimer?.cancel();
-    setState(() {
-      _phase = _GatePhase.recovery;
-      _recovery = kind;
-      _checking = false;
-      _message = null;
-    });
-  }
-
-  /// Reads the saved account from the server. When it already shows current
-  /// compliance, hands over to the parent gate (which re-subscribes to the
-  /// account stream and advances through its normal check). Otherwise keeps the
-  /// member guarded with an honest next action. Never resubmits anything.
-  Future<void> _checkSavedStatus() async {
-    if (_checking) return;
-    final generation = _generation;
-    setState(() => _checking = true);
-
-    bool? saved;
-    try {
-      final check = widget.checkSavedCompliance;
-      saved = check == null
-          ? false
-          : await check().timeout(widget.statusCheckTimeout);
-    } catch (_) {
-      saved = null;
-    }
-    if (!_isCurrent(generation)) return;
-
-    if (saved == true) {
-      _startRefreshTimer(generation);
-      widget.onAccountRefresh?.call();
-      return;
-    }
-    setState(() {
-      _checking = false;
-      _recovery =
-          saved == null ? _RecoveryKind.checkFailed : _RecoveryKind.notFound;
-    });
+  void _retry() {
+    if (_exiting) return;
+    unawaited(
+      _recovery.checkSaved(
+        check: widget.checkSavedCompliance,
+        requestRefresh: widget.onAccountRefresh,
+      ),
+    );
   }
 
   void _confirmAgain() {
-    _refreshTimer?.cancel();
-    _generation++;
+    if (_exiting) return;
+    _recovery.invalidate();
     setState(() {
       _phase = _GatePhase.form;
-      _checking = false;
       _message = null;
     });
   }
 
-  Future<void> _signOut() async {
-    await widget.onSignOut();
-    // Everything started before this point belongs to the session that has just
-    // ended: its late answers must not touch this screen or the account gate.
-    _generation++;
-    _refreshTimer?.cancel();
-    if (!mounted) return;
+  /// Ends the session. Every attempt in flight is invalidated before anything
+  /// is awaited, so a late answer cannot start acceptance, a check or a refresh
+  /// for the session that is ending. A repeat tap while the first is pending
+  /// is a no-op.
+  Future<void> _signOut() {
+    final pending = _exitFuture;
+    if (pending != null) return pending;
+
+    _recovery.invalidate();
+    final token = Object();
+    _exitToken = token;
+    final exit = _runSignOut(token);
+    _exitFuture = exit;
     setState(() {
       _phase = _GatePhase.form;
-      _checking = false;
       _message = null;
+    });
+    return exit;
+  }
+
+  Future<void> _runSignOut(Object token) async {
+    Object? failure;
+    try {
+      await widget.onSignOut().timeout(widget.signOutTimeout);
+    } catch (error) {
+      failure = error;
+    }
+    // An attempt that was abandoned (it timed out and the member tried again)
+    // must not write its outcome over the current one.
+    if (!identical(_exitToken, token)) return;
+    _exitToken = null;
+    _exitFuture = null;
+    if (!mounted) return;
+    setState(() {
+      // A sign-out that did not finish is never presented as a success.
+      _message = failure == null ? null : _signOutFailedMessage;
     });
   }
 
@@ -399,27 +398,30 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
       '${date.year}';
 
   String _recoveryTitle() {
-    switch (_recovery) {
-      case _RecoveryKind.savedSlow:
+    switch (_recovery.kind) {
+      case ComplianceRecoveryKind.waiting:
+      case ComplianceRecoveryKind.savedSlow:
         return 'Your confirmation was saved';
-      case _RecoveryKind.unconfirmed:
+      case ComplianceRecoveryKind.unconfirmed:
         return 'Checking your confirmation';
-      case _RecoveryKind.notFound:
+      case ComplianceRecoveryKind.notFound:
         return 'We could not find your confirmation yet';
-      case _RecoveryKind.checkFailed:
+      case ComplianceRecoveryKind.checkFailed:
         return 'We could not check right now';
     }
   }
 
   String _recoveryBody() {
-    switch (_recovery) {
-      case _RecoveryKind.savedSlow:
+    switch (_recovery.kind) {
+      case ComplianceRecoveryKind.waiting:
+        return 'Confirming that your account has updated. This should only take a moment.';
+      case ComplianceRecoveryKind.savedSlow:
         return 'The app is taking longer than expected to refresh. Tap Retry to check your account again.';
-      case _RecoveryKind.unconfirmed:
+      case ComplianceRecoveryKind.unconfirmed:
         return 'We did not hear back in time, so we are checking whether your confirmation reached your account. You do not need to confirm again.';
-      case _RecoveryKind.notFound:
+      case ComplianceRecoveryKind.notFound:
         return 'Your account does not show a saved confirmation yet. If you just tapped Verify & continue it may still be arriving. Retry to check again, or confirm again.';
-      case _RecoveryKind.checkFailed:
+      case ComplianceRecoveryKind.checkFailed:
         return 'We could not reach Polycircle to check your account. Your confirmation may already be saved. Check your connection, then tap Retry.';
     }
   }
@@ -437,6 +439,9 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
   }
 
   Widget _buildRecovery(BuildContext context) {
+    final recovery = _recovery;
+    final waiting = recovery.kind == ComplianceRecoveryKind.waiting;
+    final busy = recovery.checking || waiting;
     return Scaffold(
       appBar: _buildAppBar(),
       body: SafeArea(
@@ -461,19 +466,19 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             ),
             const SizedBox(height: 22),
             FilledButton.icon(
-              onPressed: _checking ? null : _checkSavedStatus,
-              icon: _checking
+              onPressed: busy || _exiting ? null : _retry,
+              icon: busy
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.refresh),
-              label: Text(_checking ? 'Checking…' : 'Retry'),
+              label: Text(busy ? 'Checking…' : 'Retry'),
             ),
-            if (_recovery == _RecoveryKind.notFound) ...[
+            if (recovery.kind == ComplianceRecoveryKind.notFound) ...[
               const SizedBox(height: 8),
               TextButton(
-                onPressed: _checking ? null : _confirmAgain,
+                onPressed: busy || _exiting ? null : _confirmAgain,
                 child: const Text('Confirm again'),
               ),
             ],
@@ -483,9 +488,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_phase == _GatePhase.recovery) return _buildRecovery(context);
+  Widget _buildForm(BuildContext context) {
     return Scaffold(
       appBar: _buildAppBar(),
       body: SafeArea(
@@ -520,7 +523,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
                       : _formattedBirthDate(_birthDate!),
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: _working ? null : _chooseBirthDate,
+                onTap: _formBusy ? null : _chooseBirthDate,
               ),
             ),
             const SizedBox(height: 14),
@@ -551,7 +554,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             const SizedBox(height: 8),
             CheckboxListTile(
               value: _acceptTerms,
-              onChanged: _working
+              onChanged: _formBusy
                   ? null
                   : (value) => setState(() => _acceptTerms = value == true),
               controlAffinity: ListTileControlAffinity.leading,
@@ -560,7 +563,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             ),
             CheckboxListTile(
               value: _acceptGuidelines,
-              onChanged: _working
+              onChanged: _formBusy
                   ? null
                   : (value) =>
                       setState(() => _acceptGuidelines = value == true),
@@ -581,7 +584,7 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
             ],
             const SizedBox(height: 18),
             FilledButton.icon(
-              onPressed: _working || _blocked ? null : _continue,
+              onPressed: _formBusy || _blocked ? null : _continue,
               icon: _working
                   ? const SizedBox.square(
                       dimension: 18,
@@ -605,6 +608,17 @@ class _ComplianceGateScreenState extends State<ComplianceGateScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _recovery,
+      builder: (context, _) {
+        if (_recovery.active) return _buildRecovery(context);
+        return _buildForm(context);
+      },
     );
   }
 }

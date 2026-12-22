@@ -35,8 +35,13 @@ class _FakeUser implements User {
 class _FakeAuthService implements AuthService {
   _FakeAuthService(String uid) : _current = _FakeUser(uid);
 
-  User _current;
+  User? _current;
   final StreamController<User?> _changes = StreamController<User?>.broadcast();
+  int signOutCalls = 0;
+
+  /// When set, [signOut] waits on it before ending the session, the way the
+  /// real sign-out waits on its device cleanup.
+  Completer<void>? holdSignOut;
 
   @override
   User? get currentUser => _current;
@@ -45,6 +50,15 @@ class _FakeAuthService implements AuthService {
   Stream<User?> get authStateChanges async* {
     yield _current;
     yield* _changes.stream;
+  }
+
+  @override
+  Future<void> signOut() async {
+    signOutCalls += 1;
+    final hold = holdSignOut;
+    if (hold != null) await hold.future;
+    _current = null;
+    _changes.add(null);
   }
 
   /// Another member signs in on the same device, replacing the current user.
@@ -74,6 +88,14 @@ class _FakeProfileService implements ProfileService {
   Completer<void>? holdServerRead;
   bool serverReadFails = false;
 
+  /// When true, listeners opened from now on deliver nothing: the replacement
+  /// account watch is silent.
+  bool muteNewListeners = false;
+
+  /// When set, the next listener replays this record instead of the cache:
+  /// a replacement watch that delivers stale data.
+  Map<String, dynamic>? staleReplay;
+
   int get totalServerReads =>
       serverReads.values.fold<int>(0, (sum, reads) => sum + reads);
 
@@ -97,8 +119,9 @@ class _FakeProfileService implements ProfileService {
     controller = StreamController<Map<String, dynamic>?>(
       onListen: () {
         (_live[uid] ??= []).add(controller);
-        final cached = cache[uid];
-        if (cached != null) controller.add(cached);
+        final replay = staleReplay ?? cache[uid];
+        staleReplay = null;
+        if (!muteNewListeners && replay != null) controller.add(replay);
       },
       onCancel: () {
         _live[uid]?.remove(controller);
@@ -460,4 +483,163 @@ void main() {
       expect(rig.profiles.totalServerReads, 0);
     },
   );
+
+  testWidgets(
+    'a late acceptance from a signed-out session cannot advance the next '
+    'sign-in of the same member',
+    (tester) async {
+      final release = Completer<void>();
+      var recorderCalls = 0;
+      final rig = await _pumpSession(
+        tester,
+        recorder: ({
+          required ageAssuranceMethod,
+          required ageSignalStatus,
+        }) {
+          recorderCalls += 1;
+          return release.future;
+        },
+      );
+
+      await _submitAdultForm(tester);
+      expect(recorderCalls, 1);
+
+      // Sign out while the acceptance is still pending, then sign in again.
+      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.pump();
+      await tester.pump();
+      expect(rig.auth.signOutCalls, 1);
+      rig.auth.switchTo('uid-a');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Before you enter Polycircle'), findsOneWidget);
+
+      // The first session's acceptance answers late, and the server saved it.
+      rig.profiles.server['uid-a'] = _account(compliant: true);
+      release.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+
+      expect(find.text(_shellText), findsNothing);
+      expect(find.text('Before you enter Polycircle'), findsOneWidget);
+      expect(find.text('Your confirmation was saved'), findsNothing);
+      expect(rig.profiles.totalServerReads, 0);
+    },
+  );
+
+  group('when the replacement account watch is silent or stale', () {
+    testWidgets(
+      'a frozen replacement watch keeps Retry and Sign out reachable, with no '
+      'shell and no second acceptance',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.onRecord = () {
+          rig.profiles.server['uid-a'] = _account(compliant: true);
+        };
+        await _submitAdultForm(tester);
+        await tester.pump(const Duration(seconds: 11));
+
+        rig.profiles.muteNewListeners = true;
+        await tester.tap(_filledButtonWithText('Retry'));
+        await tester.pump();
+        // The replacement watch is subscribed but silent: the wait is bounded.
+        expect(_filledButtonWithText('Checking…'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 11));
+
+        expect(find.text(_shellText), findsNothing);
+        expect(find.textContaining('taking longer than expected'),
+            findsOneWidget);
+        expect(
+          tester
+              .widget<FilledButton>(_filledButtonWithText('Retry'))
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+              .onPressed,
+          isNotNull,
+        );
+        expect(rig.recorderCalls, 1);
+        expect(rig.profiles.serverReads['uid-a'], 1);
+      },
+    );
+
+    testWidgets(
+      'a replacement watch that replays stale data keeps the saved '
+      'confirmation on screen, then advances on the compliant update',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.onRecord = () {
+          rig.profiles.server['uid-a'] = _account(compliant: true);
+        };
+        await _submitAdultForm(tester);
+        await tester.pump(const Duration(seconds: 11));
+
+        rig.profiles.staleReplay = _account();
+        await tester.tap(_filledButtonWithText('Retry'));
+        await tester.pump();
+        await tester.pump();
+
+        // Stale data must not bring back a fresh form or drop the saved state.
+        expect(find.text('Verify & continue'), findsNothing);
+        expect(find.text('Your confirmation was saved'), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+        expect(rig.recorderCalls, 1);
+
+        rig.profiles.emit('uid-a', _account(compliant: true));
+        await tester.pumpAndSettle();
+        expect(find.text(_shellText), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a suspended account reached through Retry is refused by the parent '
+      'checks',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.onRecord = () {
+          rig.profiles.server['uid-a'] = {
+            ..._account(compliant: true),
+            'accountStatus': 'suspended',
+          };
+        };
+        await _submitAdultForm(tester);
+        await tester.pump(const Duration(seconds: 11));
+
+        await tester.tap(_filledButtonWithText('Retry'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('This account is unavailable'), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+        expect(rig.recorderCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'an outdated policy version on the saved account is not treated as '
+      'confirmation',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.onRecord = () {
+          rig.profiles.server['uid-a'] = _account(
+            compliant: true,
+            termsVersion: 'an-older-terms-version',
+          );
+        };
+        await _submitAdultForm(tester);
+        await tester.pump(const Duration(seconds: 11));
+
+        await tester.tap(_filledButtonWithText('Retry'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('We could not find your confirmation yet'),
+          findsOneWidget,
+        );
+        expect(find.text(_shellText), findsNothing);
+      },
+    );
+  });
 }

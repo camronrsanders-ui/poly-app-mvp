@@ -959,4 +959,194 @@ void main() {
       },
     );
   });
+
+  group('sign-out is final for the attempts in flight', () {
+    testWidgets(
+      'a Retry check that answers after sign-out requests no refresh',
+      (tester) async {
+        final check = Completer<bool>();
+        var checks = 0;
+        var refreshes = 0;
+
+        await pumpCompliance(
+          tester,
+          onSignOut: () async {},
+          birthDatePicker: pickAdult,
+          requestAdultSignal: adultSignal,
+          recordPolicyAcceptance: recordSucceeds,
+          checkSavedCompliance: () {
+            checks += 1;
+            return check.future;
+          },
+          onAccountRefresh: () {
+            refreshes += 1;
+          },
+        );
+
+        await reachSlowRecovery(tester);
+        await tester.tap(retryButton());
+        await tester.pump();
+        expect(checks, 1);
+
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump();
+
+        check.complete(true);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 30));
+
+        expect(refreshes, 0);
+        expect(
+          find.textContaining('taking longer than expected'),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'an age signal that arrives during sign-out starts no acceptance, and '
+      'sign-out runs once under repeated taps',
+      (tester) async {
+        final signal = Completer<AgeAssuranceResult>();
+        final exit = Completer<void>();
+        var records = 0;
+        var signOutCalls = 0;
+
+        await pumpCompliance(
+          tester,
+          onSignOut: () {
+            signOutCalls += 1;
+            return exit.future;
+          },
+          birthDatePicker: pickAdult,
+          requestAdultSignal: () => signal.future,
+          recordPolicyAcceptance: ({
+            required ageAssuranceMethod,
+            required ageSignalStatus,
+          }) async {
+            records += 1;
+          },
+        );
+
+        await submitAdultForm(tester);
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump();
+        await tester.tap(
+          find.widgetWithText(TextButton, 'Sign out'),
+          warnIfMissed: false,
+        );
+        await tester.pump();
+
+        signal.complete(
+          const AgeAssuranceResult(
+            decision: AgeAssuranceDecision.adult,
+            method: 'play_age_signals',
+            platformStatus: 'adult_range',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 30));
+
+        expect(records, 0);
+        expect(signOutCalls, 1);
+
+        exit.complete();
+        await tester.pump();
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'a sign-out that hangs ends in an actionable message, never a spinner, '
+      'and a deliberate second attempt is allowed',
+      (tester) async {
+        final first = Completer<void>();
+        final second = Completer<void>();
+        var attempts = 0;
+
+        await pumpCompliance(
+          tester,
+          onSignOut: () {
+            attempts += 1;
+            return attempts == 1 ? first.future : second.future;
+          },
+        );
+
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump(const Duration(seconds: 14));
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsNothing,
+        );
+
+        await tester.pump(const Duration(seconds: 2));
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsOneWidget,
+        );
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+              .onPressed,
+          isNotNull,
+        );
+
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump();
+        expect(attempts, 2);
+
+        second.complete();
+        await tester.pump();
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsNothing,
+        );
+
+        // The abandoned attempt finishing now cannot write its outcome.
+        first.complete();
+        await tester.pump();
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'a rejected sign-out is never presented as success',
+      (tester) async {
+        var attempts = 0;
+
+        await pumpCompliance(
+          tester,
+          onSignOut: () async {
+            attempts += 1;
+            throw StateError('offline');
+          },
+        );
+
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump();
+
+        expect(
+          find.textContaining('We could not finish signing out'),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
+              .onPressed,
+          isNotNull,
+        );
+
+        await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+        await tester.pump();
+        expect(attempts, 2);
+      },
+    );
+  });
 }

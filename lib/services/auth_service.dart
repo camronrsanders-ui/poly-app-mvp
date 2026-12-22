@@ -3,6 +3,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'push_notification_service.dart';
 
+/// How long sign-out waits for the best-effort device unregister.
+const Duration pushUnregisterDeadline = Duration(seconds: 5);
+
 class AuthService {
   AuthService({FirebaseAuth? auth, FirebaseFirestore? firestore})
       : _auth = auth ?? FirebaseAuth.instance,
@@ -94,10 +97,17 @@ class AuthService {
       _auth.sendPasswordResetEmail(email: email.trim());
 
   Future<void> signOut() async {
-    // Stop pushes to this device before the session ends (X7). The
-    // unregister is best-effort and self-guarding, so it can never
-    // block or break a sign-out.
-    await PushNotificationService(auth: _auth).unregisterCurrentDevice();
+    // Stop pushes to this device before the session ends (X7). The unregister
+    // is best-effort, and it is bounded: a hung token call must not trap the
+    // member on the sign-out screen. Work it has not finished by the deadline
+    // carries on in the background, and the session still ends.
+    try {
+      await PushNotificationService(auth: _auth)
+          .unregisterCurrentDevice()
+          .timeout(pushUnregisterDeadline);
+    } catch (_) {
+      // Hygiene only: never a gate on signing out.
+    }
     await _auth.signOut();
   }
 }

@@ -7,6 +7,7 @@ import 'config/firebase_runtime.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
 import 'screens/compliance/compliance_gate_screen.dart';
+import 'screens/compliance/compliance_recovery.dart';
 import 'screens/main_shell.dart';
 import 'screens/onboarding/onboarding_screen.dart';
 import 'services/account_service.dart';
@@ -98,10 +99,63 @@ class _SessionGateState extends State<SessionGate> {
   bool _showSignUp = false;
   int _refresh = 0;
 
+  // One auth stream for the life of this gate. Re-subscribing it on every
+  // rebuild would show the loading screen and tear down the compliance gate
+  // whenever the account watch is refreshed.
+  late final Stream<User?> _authChanges = _auth.authStateChanges;
+
+  // Compliance recovery is owned here, not by the gate screen, so the bounded
+  // wait and any Retry survive the account watch being re-subscribed.
+  final ComplianceRecovery _recovery = ComplianceRecovery();
+
+  @override
+  void dispose() {
+    _recovery.dispose();
+    super.dispose();
+  }
+
+  /// Ends any open compliance recovery once this frame is done. Only the
+  /// compliance gate shows recovery, so a branch that leaves the gate must not
+  /// keep a wait running. Done after the frame, never while building.
+  void _endRecoveryAfterFrame() {
+    if (!_recovery.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _recovery.invalidate();
+    });
+  }
+
+  Widget _complianceGate(User user) {
+    final useAcceptanceAdultSignal =
+        kDebugMode && useFirebaseEmulators && _acceptanceAdultSignalEnabled;
+    AdultSignalRequester? adultSignal = widget.requestAdultSignal;
+    if (adultSignal == null && useAcceptanceAdultSignal) {
+      adultSignal = _requestAcceptanceAdultSignal;
+    }
+    return ComplianceGateScreen(
+      onSignOut: _auth.signOut,
+      requestAdultSignal: adultSignal,
+      recordPolicyAcceptance: widget.recordPolicyAcceptance,
+      birthDatePicker: widget.birthDatePicker,
+      recovery: _recovery,
+      // If the live account stream is late or silent after a successful
+      // acceptance, the gate reads the saved account from the server and asks
+      // this session gate to re-subscribe. The callable's answer alone never
+      // advances the member: the account record stays the only authority.
+      checkSavedCompliance: () async {
+        final saved = await _profiles.getAccountFromServer(user.uid);
+        return accountHasCurrentCompliance(saved);
+      },
+      onAccountRefresh: () {
+        if (!mounted || _auth.currentUser?.uid != user.uid) return;
+        setState(() => _refresh++);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
-      stream: _auth.authStateChanges,
+      stream: _authChanges,
       builder: (context, authSnapshot) {
         if (authSnapshot.connectionState == ConnectionState.waiting) {
           return const _LoadingScreen();
@@ -114,6 +168,7 @@ class _SessionGateState extends State<SessionGate> {
           );
         }
         final user = authSnapshot.data;
+        _recovery.bindTo(user?.uid);
         if (user == null) {
           return _showSignUp
               ? SignUpScreen(
@@ -132,9 +187,14 @@ class _SessionGateState extends State<SessionGate> {
           stream: _profiles.watchAccount(user.uid),
           builder: (context, accountSnapshot) {
             if (accountSnapshot.connectionState == ConnectionState.waiting) {
+              // A re-subscribed account watch starts out waiting. Keep the
+              // compliance recovery on screen rather than a spinner with no
+              // exit.
+              if (_recovery.active) return _complianceGate(user);
               return const _LoadingScreen();
             }
             if (accountSnapshot.hasError) {
+              _endRecoveryAfterFrame();
               return _SessionErrorScreen(
                 onRetry: () => setState(() => _refresh++),
                 onSignOut: _auth.signOut,
@@ -143,6 +203,9 @@ class _SessionGateState extends State<SessionGate> {
             }
 
             final account = accountSnapshot.data;
+            if (account == null && _recovery.active) {
+              return _complianceGate(user);
+            }
             if (account == null) {
               return _SessionErrorScreen(
                 onRetry: () => setState(() => _refresh++),
@@ -155,42 +218,21 @@ class _SessionGateState extends State<SessionGate> {
             final deletionPending =
                 status == 'paused' && account['deletionRequestedAt'] != null;
             if (deletionPending) {
+              _endRecoveryAfterFrame();
               return DeletionRecoveryScreen(
                 onFinished: _auth.signOut,
                 onSignOut: _auth.signOut,
               );
             }
             if (status != 'active') {
+              _endRecoveryAfterFrame();
               return _AccountUnavailableScreen(onSignOut: _auth.signOut);
             }
             if (!accountHasCurrentCompliance(account)) {
-              final useAcceptanceAdultSignal = kDebugMode &&
-                  useFirebaseEmulators &&
-                  _acceptanceAdultSignalEnabled;
-              AdultSignalRequester? adultSignal = widget.requestAdultSignal;
-              if (adultSignal == null && useAcceptanceAdultSignal) {
-                adultSignal = _requestAcceptanceAdultSignal;
-              }
-              return ComplianceGateScreen(
-                onSignOut: _auth.signOut,
-                requestAdultSignal: adultSignal,
-                recordPolicyAcceptance: widget.recordPolicyAcceptance,
-                birthDatePicker: widget.birthDatePicker,
-                // If the live account stream is late or silent after a
-                // successful acceptance, the gate reads the saved account from
-                // the server and asks this session gate to re-subscribe. The
-                // callable's answer alone never advances the member: the
-                // account record stays the only authority.
-                checkSavedCompliance: () async {
-                  final saved = await _profiles.getAccountFromServer(user.uid);
-                  return accountHasCurrentCompliance(saved);
-                },
-                onAccountRefresh: () {
-                  if (!mounted || _auth.currentUser?.uid != user.uid) return;
-                  setState(() => _refresh++);
-                },
-              );
+              return _complianceGate(user);
             }
+            // Compliance has arrived, so any recovery still open is finished.
+            _endRecoveryAfterFrame();
             if (account['onboardingComplete'] != true) {
               final onboardingBuilder = widget.onboardingBuilder;
               if (onboardingBuilder != null) return onboardingBuilder(context);
