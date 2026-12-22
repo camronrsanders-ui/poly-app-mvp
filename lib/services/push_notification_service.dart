@@ -56,6 +56,23 @@ class MemberNotificationSettings {
   }
 }
 
+/// Longest a single device-token operation may hold the shared queue. Dart's
+/// `Future.timeout` does not cancel the work it times out, so the queue moves on
+/// after this bound while the abandoned call finishes in the background.
+const Duration _deviceTokenDeadline = Duration(seconds: 5);
+
+/// One queue for every registering or destructive device-token operation in
+/// this process. Sign-out builds its own [PushNotificationService], so the queue
+/// cannot live on the instance: otherwise a cleanup and the next member's
+/// registration could run side by side.
+Future<void> _deviceTokenQueue = Future<void>.value();
+
+Future<T> _queuedDeviceToken<T>(Future<T> Function() operation) {
+  final run = _deviceTokenQueue.then((_) => operation());
+  _deviceTokenQueue = run.then<void>((_) {}, onError: (_) {});
+  return run;
+}
+
 /// Client for the X7 push notification callables plus the device-side
 /// Firebase Messaging wiring.
 ///
@@ -75,8 +92,23 @@ class PushNotificationService {
   PushNotificationService({
     FirebaseAuth? auth,
     FirebaseMessaging? messaging,
+    @visibleForTesting this.currentSessionOverride,
+    @visibleForTesting this.tokenOverride,
+    @visibleForTesting this.callableOverride,
+    @visibleForTesting this.deleteTokenOverride,
   })  : _auth = auth,
         _messaging = messaging;
+
+  // Test seams. Production code leaves them null and uses Firebase directly.
+  @visibleForTesting
+  final Object? Function()? currentSessionOverride;
+  @visibleForTesting
+  final Future<String?> Function()? tokenOverride;
+  @visibleForTesting
+  final Future<dynamic> Function(String name, Map<String, dynamic>? data)?
+      callableOverride;
+  @visibleForTesting
+  final Future<void> Function()? deleteTokenOverride;
 
   FirebaseAuth? _auth;
   FirebaseMessaging? _messaging;
@@ -87,7 +119,39 @@ class PushNotificationService {
 
   StreamSubscription<String>? _tokenRefreshSubscription;
 
-  bool get _signedIn => _authOrDefault.currentUser != null;
+  /// The signed-in session right now. A fresh sign-in is a new object, so a
+  /// member who signs out and straight back in is still a new session.
+  Object? _session() =>
+      currentSessionOverride != null
+          ? currentSessionOverride!()
+          : _authOrDefault.currentUser;
+
+  bool get _signedIn => _session() != null;
+
+  Future<String?> _readToken() => tokenOverride != null
+      ? tokenOverride!()
+      : _messagingOrDefault.getToken();
+
+  Future<void> _deleteToken() => deleteTokenOverride != null
+      ? deleteTokenOverride!()
+      : _messagingOrDefault.deleteToken();
+
+  Future<dynamic> _invoke(String name, Map<String, dynamic> data) =>
+      callableOverride != null
+          ? callableOverride!(name, data)
+          : callFunction(name, data);
+
+  /// Calls a token callable only while [owner] still signs in. Every token
+  /// operation names the member it was started for, so a late answer for one
+  /// member can never act under the next.
+  Future<void> _invokeFor(
+    Object owner,
+    String name,
+    Map<String, dynamic> data,
+  ) async {
+    if (!identical(_session(), owner)) return;
+    await _invoke(name, data);
+  }
 
   String get _platform {
     return switch (defaultTargetPlatform) {
@@ -175,7 +239,7 @@ class PushNotificationService {
 
   Future<void> _syncCurrentToken() async {
     try {
-      final token = await _messagingOrDefault.getToken();
+      final token = await _readToken();
       if (token != null && token.isNotEmpty) {
         await _registerToken(token);
       }
@@ -185,44 +249,60 @@ class PushNotificationService {
   }
 
   Future<void> _registerToken(String token) async {
+    final owner = _session();
+    if (owner == null) return;
     try {
-      if (!_signedIn) return;
-      await callFunction('registerPushToken', {
-        'token': token,
-        'platform': _platform,
-      });
+      // Queued behind any cleanup, so a registration can never land before a
+      // previous member's device-token deletion and then be deleted by it.
+      await _queuedDeviceToken(() => _invokeFor(owner, 'registerPushToken', {
+            'token': token,
+            'platform': _platform,
+          }).timeout(_deviceTokenDeadline));
     } catch (_) {
       // Registration retries naturally on the next app start or
       // token refresh; never surface it.
     }
   }
 
-  /// Sign-out hygiene: remove this device's token from the member's
-  /// server-side record, then delete the device token itself so a
-  /// different member signing in on this device can never receive the
-  /// previous member's pushes. Fully self-guarding — it cannot throw
-  /// into a sign-out flow.
+  /// Sign-out hygiene for the member who is signed in when this is called.
+  /// Removes this device's token from that member's server-side record, then
+  /// deletes the device token itself.
+  ///
+  /// Every step is fenced on the member it started for. The unregister callable
+  /// runs only while that member is still signed in. The token deletion never
+  /// runs once another member is signed in, because the FCM token belongs to
+  /// the installation and deleting it would drop the new member's registration.
+  /// Both steps are bounded, and the call never throws into sign-out.
   Future<void> unregisterCurrentDevice() async {
+    final owner = _session();
+    if (owner == null) return;
+    bool stillOwner() => identical(_session(), owner);
     try {
       String? token;
       try {
-        token = await _messagingOrDefault.getToken();
+        token = await _readToken();
       } catch (_) {
         token = null;
       }
-      if (token != null && token.isNotEmpty && _signedIn) {
-        try {
-          await callFunction('unregisterPushToken', {'token': token});
-        } catch (_) {
-          // The server-side record also dies with sign-out's session;
-          // deletion below still protects this device.
-        }
-      }
+      if (token == null || token.isEmpty || !stillOwner()) return;
+
       try {
-        await _messagingOrDefault.deleteToken();
+        await _invokeFor(owner, 'unregisterPushToken', {'token': token})
+            .timeout(_deviceTokenDeadline);
       } catch (_) {
-        // Nothing more can be done on this device; sign-out proceeds.
+        // The server record is left as it is. Ownership still protects the
+        // member: the send-time binding check excludes a token that another
+        // account has since claimed.
       }
+
+      await _queuedDeviceToken(() async {
+        if (!stillOwner()) return;
+        try {
+          await _deleteToken().timeout(_deviceTokenDeadline);
+        } catch (_) {
+          // Nothing more can be done on this device; sign-out proceeds.
+        }
+      });
     } catch (_) {
       // Unregistering is hygiene, never a gate on signing out.
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -78,6 +80,7 @@ class SessionGate extends StatefulWidget {
     this.requestAdultSignal,
     this.recordPolicyAcceptance,
     this.birthDatePicker,
+    this.signOutTimeout = complianceSignOutTimeout,
   });
 
   final AuthService? authService;
@@ -87,9 +90,33 @@ class SessionGate extends StatefulWidget {
   final AdultSignalRequester? requestAdultSignal;
   final PolicyAcceptanceRecorder? recordPolicyAcceptance;
   final BirthDatePicker? birthDatePicker;
+  final Duration signOutTimeout;
 
   @override
   State<SessionGate> createState() => _SessionGateState();
+}
+
+/// Shown while the sign-out is pending or unconfirmed. Never a success message.
+const String _signOutUnconfirmedMessage =
+    'We could not finish signing out, so you may still be signed in. Check your connection and tap Sign out again.';
+
+/// One underlying `AuthService.signOut()` call, owned by the session gate.
+/// Joining an attempt never starts a second underlying call.
+class _SignOutAttempt {
+  _SignOutAttempt({required this.uid, required this.epoch});
+
+  /// The member who was signed in when the exit started.
+  final String? uid;
+
+  /// The session epoch the exit started in. A later session makes it stale.
+  final int epoch;
+  Future<void>? underlying;
+  bool finished = false;
+  bool timedOut = false;
+  Object? failure;
+
+  /// True while the exit must not be shown as a success.
+  bool get unconfirmed => timedOut || failure != null;
 }
 
 class _SessionGateState extends State<SessionGate> {
@@ -98,6 +125,15 @@ class _SessionGateState extends State<SessionGate> {
       widget.profileService ?? ProfileService();
   bool _showSignUp = false;
   int _refresh = 0;
+
+  // Session identity. The epoch moves when a different member signs in, so an
+  // exit started for the previous session cannot fence the next one.
+  int _sessionEpoch = 0;
+  String? _sessionUid;
+
+  // The session's one sign-out, if any. Member routing is suppressed while it
+  // is pending, so a compliant emission cannot reach onboarding or the shell.
+  _SignOutAttempt? _exit;
 
   // One auth stream for the life of this gate. Re-subscribing it on every
   // rebuild would show the loading screen and tear down the compliance gate
@@ -124,6 +160,69 @@ class _SessionGateState extends State<SessionGate> {
     });
   }
 
+  /// Starts, or joins, the one underlying sign-out for the current session.
+  /// Throws when the exit is not confirmed in time or fails, so the gate can
+  /// show its own message. The exit itself stays owned here.
+  Future<void> _requestSignOut() async {
+    final uid = _auth.currentUser?.uid;
+    var attempt = _exit;
+    final reusable = attempt != null &&
+        attempt.failure == null &&
+        attempt.uid == uid &&
+        attempt.epoch == _sessionEpoch;
+    if (!reusable) {
+      // Any recovery still running belongs to the session that is ending.
+      _recovery.invalidate();
+      attempt = _SignOutAttempt(uid: uid, epoch: _sessionEpoch);
+      _exit = attempt;
+      attempt.underlying = _runSignOut(attempt);
+    }
+    attempt.timedOut = false;
+    if (mounted) setState(() {});
+    try {
+      await attempt.underlying!.timeout(widget.signOutTimeout);
+    } on TimeoutException {
+      // The underlying call is not cancelled. It stays the one exit in flight,
+      // and the next tap joins it rather than starting a second one.
+      attempt.timedOut = true;
+      if (mounted) setState(() {});
+      rethrow;
+    }
+    final failure = attempt.failure;
+    if (failure != null) throw failure;
+  }
+
+  Future<void> _runSignOut(_SignOutAttempt attempt) async {
+    try {
+      await _auth.signOut();
+    } catch (error) {
+      attempt.failure = error;
+    }
+    attempt.finished = true;
+    // An attempt superseded by a newer one must not write over it.
+    if (!mounted || !identical(_exit, attempt)) return;
+    if (attempt.failure == null) _exit = null;
+    setState(() {});
+  }
+
+  /// Sign-out entry for screens that report their own failure. A failed exit
+  /// is shown by the session, so this never throws into a button handler.
+  Future<void> _signOutFromScreen() async {
+    try {
+      await _requestSignOut();
+    } catch (_) {
+      // The unconfirmed-exit screen carries the message and the retry.
+    }
+  }
+
+  /// The exit that governs what is shown for [user], or null when none does.
+  _SignOutAttempt? _governingExit(User? user) {
+    final exit = _exit;
+    if (exit == null || exit.epoch != _sessionEpoch) return null;
+    if (user != null && user.uid != exit.uid) return null;
+    return exit;
+  }
+
   Widget _complianceGate(User user) {
     final useAcceptanceAdultSignal =
         kDebugMode && useFirebaseEmulators && _acceptanceAdultSignalEnabled;
@@ -132,7 +231,7 @@ class _SessionGateState extends State<SessionGate> {
       adultSignal = _requestAcceptanceAdultSignal;
     }
     return ComplianceGateScreen(
-      onSignOut: _auth.signOut,
+      onSignOut: _requestSignOut,
       requestAdultSignal: adultSignal,
       recordPolicyAcceptance: widget.recordPolicyAcceptance,
       birthDatePicker: widget.birthDatePicker,
@@ -163,12 +262,25 @@ class _SessionGateState extends State<SessionGate> {
         if (authSnapshot.hasError) {
           return _SessionErrorScreen(
             onRetry: () => setState(() => _refresh++),
-            onSignOut: _auth.signOut,
+            onSignOut: _signOutFromScreen,
             debugError: authSnapshot.error,
           );
         }
         final user = authSnapshot.data;
+        if (user != null && user.uid != _sessionUid) {
+          _sessionUid = user.uid;
+          _sessionEpoch++;
+        }
         _recovery.bindTo(user?.uid);
+        final exit = _governingExit(user);
+        if (exit != null && (!exit.finished || exit.unconfirmed)) {
+          // No member routing while the exit is pending. A compliant emission
+          // during the hold must not reach onboarding or the shell.
+          return _SignOutHoldScreen(
+            unconfirmed: exit.unconfirmed,
+            onRetry: () => unawaited(_signOutFromScreen()),
+          );
+        }
         if (user == null) {
           return _showSignUp
               ? SignUpScreen(
@@ -197,7 +309,7 @@ class _SessionGateState extends State<SessionGate> {
               _endRecoveryAfterFrame();
               return _SessionErrorScreen(
                 onRetry: () => setState(() => _refresh++),
-                onSignOut: _auth.signOut,
+                onSignOut: _signOutFromScreen,
                 debugError: accountSnapshot.error,
               );
             }
@@ -209,7 +321,7 @@ class _SessionGateState extends State<SessionGate> {
             if (account == null) {
               return _SessionErrorScreen(
                 onRetry: () => setState(() => _refresh++),
-                onSignOut: _auth.signOut,
+                onSignOut: _signOutFromScreen,
                 debugError: StateError('Account record is unavailable.'),
               );
             }
@@ -220,13 +332,13 @@ class _SessionGateState extends State<SessionGate> {
             if (deletionPending) {
               _endRecoveryAfterFrame();
               return DeletionRecoveryScreen(
-                onFinished: _auth.signOut,
-                onSignOut: _auth.signOut,
+                onFinished: _signOutFromScreen,
+                onSignOut: _signOutFromScreen,
               );
             }
             if (status != 'active') {
               _endRecoveryAfterFrame();
-              return _AccountUnavailableScreen(onSignOut: _auth.signOut);
+              return _AccountUnavailableScreen(onSignOut: _signOutFromScreen);
             }
             if (!accountHasCurrentCompliance(account)) {
               return _complianceGate(user);
@@ -249,6 +361,47 @@ class _SessionGateState extends State<SessionGate> {
 }
 
 void _noop() {}
+
+/// Holds the screen while the session's sign-out is pending, or after it could
+/// not be confirmed. Shows no member content and no success.
+class _SignOutHoldScreen extends StatelessWidget {
+  const _SignOutHoldScreen({required this.unconfirmed, required this.onRetry});
+
+  final bool unconfirmed;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: unconfirmed
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(_signOutUnconfirmedMessage,
+                        textAlign: TextAlign.center),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: onRetry,
+                      child: const Text('Sign out'),
+                    ),
+                  ],
+                )
+              : const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Signing out…'),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
 
 class _LoadingScreen extends StatelessWidget {
   const _LoadingScreen();

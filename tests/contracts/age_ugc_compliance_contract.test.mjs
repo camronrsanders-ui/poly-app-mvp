@@ -265,3 +265,26 @@ test('sign-out ends in-flight attempts before awaiting anything and bounds its c
   assert.match(authService, /unregisterCurrentDevice\(\)\s*\.timeout\(pushUnregisterDeadline\)/);
   assert.match(authService, /await _auth\.signOut\(\);/);
 });
+
+test('the session gate owns the one sign-out and routes nothing while it is pending', () => {
+  // Every sign-out entry in the session goes through the owned, single-flight path.
+  assert.doesNotMatch(app, /onSignOut: _auth\.signOut/);
+  assert.match(app, /Future<void> _requestSignOut\(\) async/);
+  assert.match(app, /await _auth\.signOut\(\);/);
+  // Pending or unconfirmed exits hold the screen before any member routing.
+  assert.match(app, /final exit = _governingExit\(user\);\s*if \(exit != null && \(!exit\.finished \|\| exit\.unconfirmed\)\)/);
+  assert.match(app, /if \(user != null && user\.uid != _sessionUid\) \{\s*_sessionUid = user\.uid;\s*_sessionEpoch\+\+;/);
+  // A late sign-out result never overwrites a newer attempt.
+  assert.match(app, /if \(!mounted \|\| !identical\(_exit, attempt\)\) return;/);
+});
+
+test('device-token cleanup is fenced on the session that started it', () => {
+  const push = read('lib/services/push_notification_service.dart');
+  // The unregister call and the token deletion both check the owning session.
+  assert.match(push, /bool stillOwner\(\) => identical\(_session\(\), owner\);/);
+  assert.match(push, /if \(token == null \|\| token\.isEmpty \|\| !stillOwner\(\)\) return;/);
+  assert.match(push, /await _queuedDeviceToken\(\(\) async \{\s*if \(!stillOwner\(\)\) return;/);
+  // Registration and deletion share one queue, so a registration cannot land
+  // before a previous member's deletion and then be deleted by it.
+  assert.match(push, /Future<void> _deviceTokenQueue = Future<void>\.value\(\);/);
+});

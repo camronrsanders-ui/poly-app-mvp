@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:polycircle/app.dart';
 import 'package:polycircle/config/compliance_policy.dart';
+import 'package:polycircle/screens/auth/login_screen.dart';
 import 'package:polycircle/screens/compliance/compliance_gate_screen.dart';
 import 'package:polycircle/services/age_assurance_service.dart';
 import 'package:polycircle/services/auth_service.dart';
@@ -52,11 +53,21 @@ class _FakeAuthService implements AuthService {
     yield* _changes.stream;
   }
 
+  /// When set, [signOut] fails with this error after any hold.
+  Object? signOutError;
+
   @override
   Future<void> signOut() async {
     signOutCalls += 1;
+    final endingUid = _current?.uid;
     final hold = holdSignOut;
     if (hold != null) await hold.future;
+    final error = signOutError;
+    if (error != null) throw error;
+    // Modelled assumption: a sign-out that finishes late only ends the member it
+    // started for. Real Firebase may not honour this; the session layer's
+    // routing does not depend on it, and that is the point of the A to B test.
+    if (_current?.uid != endingUid) return;
     _current = null;
     _changes.add(null);
   }
@@ -192,6 +203,7 @@ Future<_Rig> _pumpSession(
   String uid = 'uid-a',
   Map<String, dynamic>? initialAccount,
   PolicyAcceptanceRecorder? recorder,
+  Duration? signOutTimeout,
 }) async {
   tester.view.physicalSize = const Size(1000, 1600);
   tester.view.devicePixelRatio = 1;
@@ -222,6 +234,7 @@ Future<_Rig> _pumpSession(
         requestAdultSignal: _adultSignal,
         birthDatePicker: (context, current) async => _adultBirthDate(),
         recordPolicyAcceptance: recorder ?? countingRecorder,
+        signOutTimeout: signOutTimeout ?? complianceSignOutTimeout,
       ),
     ),
   );
@@ -635,6 +648,126 @@ void main() {
           find.text('We could not find your confirmation yet'),
           findsOneWidget,
         );
+        expect(find.text(_shellText), findsNothing);
+      },
+    );
+  });
+
+  group('the session owns the one sign-out', () {
+    const unconfirmed =
+        'We could not finish signing out, so you may still be signed in. '
+        'Check your connection and tap Sign out again.';
+
+    testWidgets(
+      'a compliant emission during a held exit reaches neither onboarding nor '
+      'the shell, starts no recorder call, and signs out once',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.auth.holdSignOut = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.profiles.emit('uid-a', _account(compliant: true));
+        await tester.pump();
+
+        expect(find.text('ONBOARDING'), findsNothing);
+        expect(find.text(_shellText), findsNothing);
+        expect(rig.recorderCalls, 0);
+        expect(rig.auth.signOutCalls, 1);
+
+        rig.auth.holdSignOut!.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(LoginScreen), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'an exit that is not confirmed in time shows the honest message from the '
+      'session, and a second tap joins the same underlying call',
+      (tester) async {
+        final rig = await _pumpSession(
+          tester,
+          signOutTimeout: const Duration(seconds: 2),
+        );
+        rig.auth.holdSignOut = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump(const Duration(seconds: 3));
+
+        expect(find.text(unconfirmed), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+
+        await tester.tap(find.text('Sign out'));
+        await tester.pump(const Duration(seconds: 3));
+        expect(rig.auth.signOutCalls, 1);
+        expect(find.text(unconfirmed), findsOneWidget);
+
+        rig.auth.holdSignOut!.complete();
+        await tester.pumpAndSettle();
+        expect(find.text(unconfirmed), findsNothing);
+        expect(find.byType(LoginScreen), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a failed exit is never shown as a success, and a deliberate retry after '
+      'the failure starts a new attempt',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.auth.signOutError = StateError('network');
+        await tester.tap(find.text('Sign out').first);
+        await tester.pumpAndSettle();
+
+        expect(find.text(unconfirmed), findsOneWidget);
+        expect(find.text(_shellText), findsNothing);
+
+        rig.auth.signOutError = null;
+        await tester.tap(find.text('Sign out'));
+        await tester.pumpAndSettle();
+        expect(rig.auth.signOutCalls, 2);
+        expect(find.byType(LoginScreen), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a different member signing in during a held exit is routed on their own '
+      'account, and the old exit does not sign them out',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.profiles.seed('uid-b', _account(compliant: true));
+        rig.auth.holdSignOut = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.auth.switchTo('uid-b');
+        await tester.pumpAndSettle();
+        expect(find.text(_shellText), findsOneWidget);
+
+        rig.auth.holdSignOut!.complete();
+        await tester.pumpAndSettle();
+        expect(rig.auth.currentUser?.uid, 'uid-b');
+        expect(find.text(_shellText), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the same member signing back in while an exit is held does not route '
+      'past the exit',
+      (tester) async {
+        final rig = await _pumpSession(tester);
+        rig.profiles.seed('uid-a', _account(compliant: true));
+        rig.auth.holdSignOut = Completer<void>();
+        await tester.tap(find.text('Sign out').first);
+        await tester.pump();
+
+        rig.auth.switchTo('uid-a');
+        await tester.pump();
+        expect(find.text(_shellText), findsNothing);
+        expect(rig.auth.signOutCalls, 1);
+
+        rig.auth.holdSignOut!.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(LoginScreen), findsOneWidget);
         expect(find.text(_shellText), findsNothing);
       },
     );

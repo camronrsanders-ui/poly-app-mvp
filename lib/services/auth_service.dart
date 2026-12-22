@@ -100,7 +100,10 @@ class AuthService {
     // Stop pushes to this device before the session ends (X7). The unregister
     // is best-effort, and it is bounded: a hung token call must not trap the
     // member on the sign-out screen. Work it has not finished by the deadline
-    // carries on in the background, and the session still ends.
+    // is not cancelled (Future.timeout never cancels). It stays fenced instead:
+    // every later step checks that the member who started it is still the one
+    // signed in, so it can never act under the next session. The deadline bounds
+    // how long sign-out waits; it is not what keeps the work from acting.
     try {
       await PushNotificationService(auth: _auth)
           .unregisterCurrentDevice()
