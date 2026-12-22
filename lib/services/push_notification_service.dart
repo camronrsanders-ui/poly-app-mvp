@@ -101,7 +101,7 @@ class PushNotificationService {
     @visibleForTesting this.tokenOverride,
     @visibleForTesting this.callableOverride,
     @visibleForTesting this.deleteTokenOverride,
-  })  : _messaging = messaging;
+  }) : _messaging = messaging;
 
   // Test seams. Production code leaves them null and uses Firebase directly.
   @visibleForTesting
@@ -131,18 +131,26 @@ class PushNotificationService {
     };
   }
 
-  Future<String?> _readToken() => tokenOverride != null
-      ? tokenOverride!()
-      : _messagingOrDefault.getToken();
+  Future<String?> _readToken() =>
+      tokenOverride != null ? tokenOverride!() : _messagingOrDefault.getToken();
 
   Future<void> _deleteToken() => deleteTokenOverride != null
       ? deleteTokenOverride!()
       : _messagingOrDefault.deleteToken();
 
-  Future<dynamic> _invoke(String name, Map<String, dynamic> data) =>
-      callableOverride != null
-          ? callableOverride!(name, data)
-          : callFunction(name, data);
+  /// The test seam for the two token callables. Every `callFunction` site
+  /// names its Functions export literally, as the callable-entry guard
+  /// requires; the override receives the same name from the caller.
+  Future<dynamic> _invoke(String name, Map<String, dynamic> data) {
+    if (callableOverride != null) return callableOverride!(name, data);
+    if (name == 'registerPushToken') {
+      return callFunction('registerPushToken', data);
+    }
+    if (name == 'unregisterPushToken') {
+      return callFunction('unregisterPushToken', data);
+    }
+    throw ArgumentError.value(name, 'name', 'not a push token callable');
+  }
 
   // ---------------------------------------------------------------------
   // Preferences
