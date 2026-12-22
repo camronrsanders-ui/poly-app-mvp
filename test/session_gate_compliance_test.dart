@@ -510,8 +510,7 @@ void main() {
       await tester.pump();
       expect(rig.auth.signOutCalls, 1);
       rig.auth.switchTo('uid-a');
-      await tester.pump();
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Before you enter Polycircle'), findsOneWidget);
 
       // The first session's acceptance answers late, and the server saved it.
@@ -547,12 +546,10 @@ void main() {
         await tester.pump(const Duration(seconds: 11));
 
         expect(find.text(_shellText), findsNothing);
-        expect(find.textContaining('taking longer than expected'),
-            findsOneWidget);
         expect(
-          tester
-              .widget<FilledButton>(_filledButtonWithText('Retry'))
-              .onPressed,
+            find.textContaining('taking longer than expected'), findsOneWidget);
+        expect(
+          tester.widget<FilledButton>(_filledButtonWithText('Retry')).onPressed,
           isNotNull,
         );
         expect(
